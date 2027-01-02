@@ -65,6 +65,7 @@ fn root_set(tmp: &TempDir, tag: &str, algorithms: Vec<AlgorithmId>, generation: 
         cross_signing: CrossSigningMode::Both,
         not_before: ts("2026-01-01T00:00:00Z"),
         not_after: ts("2046-01-01T00:00:00Z"),
+        cross_not_after: None,
         allow_legacy_root_strength: false,
         private_store: None,
     };

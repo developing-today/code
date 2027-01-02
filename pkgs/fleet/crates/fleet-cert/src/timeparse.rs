@@ -241,6 +241,13 @@ fn days_in_month(year: i32, month: Month) -> u8 {
 
 /// Default lifetimes (spec §5.4 / §24.1(2)).
 pub const ROOT_DEFAULT_LIFETIME_YEARS: i64 = 20;
+/// Root cross-certificate lifetime cap (final PKI design
+/// 2027-01-02, #9163): cross-certificates live at most 15 years,
+/// however long the self-signed roots they cross-certify live
+/// (ceremony roots run to 2050-07-07). Narrowing belongs in the
+/// cross-certificate, so its validity is capped, never cloned
+/// from the subject root.
+pub const CROSS_MAX_LIFETIME_YEARS: i64 = 15;
 pub const ISSUER_DEFAULT_LIFETIME_YEARS: i64 = 5;
 pub const LEAF_DEFAULT_LIFETIME_DAYS: i64 = 90;
 
@@ -272,6 +279,36 @@ pub fn resolve_validity(
         )));
     }
     Ok((nb, na))
+}
+
+/// Resolve a root cross-certificate's not-after (#9163): the cap
+/// is `min(subject root not-after, not-before + 15y)`. With no
+/// explicit value the cross-certificate expires exactly at the
+/// cap; an explicit value must lie strictly after not-before and
+/// at or before the cap — a cross-certificate can never outlive
+/// its subject root or the 15-year design ceiling, so cloning a
+/// 2050 root expiry into a cross-certificate is refused, not
+/// silently clamped.
+pub fn resolve_cross_not_after(
+    not_before: Rfc3339,
+    subject_not_after: Rfc3339,
+    explicit: Option<Rfc3339>,
+) -> Result<Rfc3339> {
+    let ceiling = CalendarDuration::years(CROSS_MAX_LIFETIME_YEARS).add_to(not_before)?;
+    let cap = subject_not_after.min(ceiling);
+    match explicit {
+        None => Ok(cap),
+        Some(na) if na <= not_before => Err(CertError::usage(format!(
+            "cross-not-after ({na}) must be strictly after not-before ({not_before})"
+        ))),
+        Some(na) if na > cap => Err(CertError::usage(format!(
+            "cross-not-after ({na}) exceeds the cross-certificate cap ({cap}): \
+             cross-certificates live at most {CROSS_MAX_LIFETIME_YEARS}y from \
+             not-before and never past the subject root's not-after \
+             ({subject_not_after}) (final PKI design 2027-01-02, #9163)"
+        ))),
+        Some(na) => Ok(na),
+    }
 }
 
 #[cfg(test)]
@@ -362,5 +399,30 @@ mod tests {
         );
         // not-after <= not-before is an error.
         assert!(resolve_validity(Some(nb), None, Some(nb), CalendarDuration::years(5)).is_err());
+    }
+
+    #[test]
+    fn cross_not_after_cap_rules() {
+        // Oracle: final PKI design 2027-01-02 — roots to
+        // 2050-07-07, cross-certificates capped at 15y.
+        let nb = ts("2027-01-01T12:00:00Z");
+        let root_na = ts("2050-07-07T12:00:00Z");
+        // Default: not-before + 15y, never the cloned root expiry.
+        let na = resolve_cross_not_after(nb, root_na, None).unwrap();
+        assert_eq!(na.to_string_canonical(), "2042-01-01T12:00:00Z");
+        // A short-lived root caps the cross at its own not-after.
+        let short = ts("2037-01-01T12:00:00Z");
+        assert_eq!(resolve_cross_not_after(nb, short, None).unwrap(), short);
+        // Explicit values at/under the cap pass; the root expiry
+        // itself and anything past the cap are refused.
+        let ten = ts("2037-01-01T12:00:00Z");
+        assert_eq!(resolve_cross_not_after(nb, root_na, Some(ten)).unwrap(), ten);
+        assert!(resolve_cross_not_after(nb, root_na, Some(root_na)).is_err());
+        assert!(resolve_cross_not_after(nb, root_na, Some(nb)).is_err());
+        assert!(resolve_cross_not_after(nb, short, Some(ten)).is_ok());
+        assert!(
+            resolve_cross_not_after(nb, short, Some(ts("2038-01-01T12:00:00Z"))).is_err(),
+            "explicit cross expiry past the subject root is refused"
+        );
     }
 }
