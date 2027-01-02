@@ -141,6 +141,8 @@ fn broker_request(
         not_before: ts(NB),
         not_after: CalendarDuration::days(90).add_to(ts(NB)).unwrap(),
         private_store: None,
+        key_usage_override: Vec::new(),
+        extended_key_usage_override: Vec::new(),
     }
 }
 

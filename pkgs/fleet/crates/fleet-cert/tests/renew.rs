@@ -243,6 +243,8 @@ fn renewal_reissues_every_issuer_certificate_on_the_same_key() {
                 not_before: ts("2027-02-01T00:00:00Z"),
                 not_after: ts("2027-05-01T00:00:00Z"),
                 private_store: None,
+                key_usage_override: Vec::new(),
+                extended_key_usage_override: Vec::new(),
             },
             &leaf_dir,
         )
@@ -376,6 +378,8 @@ fn server_leaf(
             not_before: ts("2026-02-01T00:00:00Z"),
             not_after: ts("2026-05-01T00:00:00Z"),
             private_store: None,
+            key_usage_override: Vec::new(),
+            extended_key_usage_override: Vec::new(),
         },
         out,
     )
@@ -702,6 +706,8 @@ fn rotation_replaces_every_issuer_key_in_the_next_generation() {
         not_before: ts("2027-02-01T00:00:00Z"),
         not_after: ts("2027-05-01T00:00:00Z"),
         private_store: None,
+        key_usage_override: Vec::new(),
+        extended_key_usage_override: Vec::new(),
     };
     engine::issue_leaf(&req, &leaf_dir).unwrap();
     let report = engine::validate_leaf(
@@ -1151,6 +1157,8 @@ fn root_rotation_makes_new_keys_in_the_next_generation() {
             not_before: ts("2027-02-01T00:00:00Z"),
             not_after: ts("2027-05-01T00:00:00Z"),
             private_store: None,
+            key_usage_override: Vec::new(),
+            extended_key_usage_override: Vec::new(),
         },
         &leaf_dir,
     )
@@ -1194,6 +1202,8 @@ fn leaf_2027(issuer: &Path, out: &Path, algo: AlgorithmId) -> Bundle {
             not_before: ts("2027-02-01T00:00:00Z"),
             not_after: ts("2027-05-01T00:00:00Z"),
             private_store: None,
+            key_usage_override: Vec::new(),
+            extended_key_usage_override: Vec::new(),
         },
         out,
     )
