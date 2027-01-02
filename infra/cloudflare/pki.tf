@@ -69,7 +69,10 @@ locals {
     "pki.developing.today/roots/*",
     "pki.developing.today/cross/*",
     "pki.developing.today/bundles/*",
+    "pki.developing.today/cps",
+    "pki.developing.today/cps.txt",
     "pki.developing.today/cps/*",
+    "pki.developing.today/manifest.json.sig",
     "pki.developing.today/manifest.json",
     "pki.developing.today/index.json",
   ]

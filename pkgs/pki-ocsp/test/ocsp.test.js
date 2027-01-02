@@ -192,4 +192,7 @@ test("distribution: ca/crl/bundle artifacts serve with PKIX MIME, absence 404s",
   assert.equal(distributionKey("/ca/../ocsp/v1/x.der"), null);
   assert.equal(distributionKey("/private/keys/root.pk8"), null);
   assert.equal(distributionKey("/manifest.json"), "manifest.json");
+  assert.equal(distributionKey("/cps"), "cps");
+  assert.equal(distributionKey("/cps.txt"), "cps.txt");
+  assert.equal(distributionKey("/manifest.json.sig"), "manifest.json.sig");
 });
