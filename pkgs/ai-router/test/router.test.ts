@@ -417,7 +417,10 @@ describe("gpu-tuning route + queries size (#37476)", () => {
     expect(g.status).toBe(200);
     expect(((await g.json()) as any).config.max_runtime_seconds).toBe(1800);
     const p = await worker.fetch(
-      post("/gpu-tuning", { observations: { idle_billed_ratio: 0, queue_wait_p95_seconds: 0, utilization: 0 }, reviewed: true }),
+      post("/gpu-tuning", {
+        observations: { idle_billed_ratio: 0, queue_wait_p95_seconds: 0, utilization: 0 },
+        reviewed: true,
+      }),
       e,
     );
     const body = (await p.json()) as any;
@@ -431,7 +434,10 @@ describe("gpu-tuning route + queries size (#37476)", () => {
     const { e, kv } = kvEnv();
     kv.set("gpu:state", JSON.stringify({ on: false, month: new Date().toISOString().slice(0, 7), spend_month_usd: 5 }));
     const p = await worker.fetch(
-      post("/gpu-tuning", { observations: { idle_billed_ratio: 0.9, queue_wait_p95_seconds: 0, utilization: 0.1 }, reviewed: true }),
+      post("/gpu-tuning", {
+        observations: { idle_billed_ratio: 0.9, queue_wait_p95_seconds: 0, utilization: 0.1 },
+        reviewed: true,
+      }),
       e,
     );
     const body = (await p.json()) as any;
@@ -443,7 +449,10 @@ describe("gpu-tuning route + queries size (#37476)", () => {
   it("/queries summary strips params/meta, full=1 keeps them, content-length exact", async () => {
     const { e, kv } = kvEnv();
     for (let i = 0; i < 20; i++)
-      kv.set(`query:2027-01-02T00:00:${String(i).padStart(2, "0")}Z:${i}`, JSON.stringify({ id: String(i), params: "x".repeat(4000), meta: { a: 1 }, latency_ms: 1 }));
+      kv.set(
+        `query:2027-01-02T00:00:${String(i).padStart(2, "0")}Z:${i}`,
+        JSON.stringify({ id: String(i), params: "x".repeat(4000), meta: { a: 1 }, latency_ms: 1 }),
+      );
     const r = await worker.fetch(get("/queries?limit=20"), e);
     const text = await r.text();
     expect(Number(r.headers.get("content-length"))).toBe(new TextEncoder().encode(text).byteLength);
@@ -461,7 +470,10 @@ describe("colab batch claim/complete", () => {
   // hashed token, complete validates ids, sensitivity guard.
   it("submit colab -> claim -> complete -> retrieve", async () => {
     const { e } = kvEnv();
-    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }), e);
+    const sub = await worker.fetch(
+      post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }),
+      e,
+    );
     expect(sub.status).toBe(202);
     const { job_id, state } = (await sub.json()) as any;
     expect(state).toBe("held");
@@ -477,42 +489,274 @@ describe("colab batch claim/complete", () => {
     // second claim: nothing left
     expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
     // wrong token refused
-    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: "nope", results: { a: [1] } }), e)).status).toBe(409);
-    const done = await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { a: { vectors: [[0.1]] } } }), e);
+    expect(
+      (await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: "nope", results: { a: [1] } }), e)).status,
+    ).toBe(409);
+    const done = await worker.fetch(
+      post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { a: { vectors: [[0.1]] } } }),
+      e,
+    );
     expect(done.status).toBe(200);
-    const got = (await (await worker.fetch(new Request(`https://x/batch/${job_id}`, { headers: { authorization: "Bearer good" } }), e)).json()) as any;
+    const got = (await (
+      await worker.fetch(new Request(`https://x/batch/${job_id}`, { headers: { authorization: "Bearer good" } }), e)
+    ).json()) as any;
     expect(got.state).toBe("done");
     expect(got.results.a.vectors).toEqual([[0.1]]);
     expect(got.claim_token_hash).toBeUndefined();
   });
   it("refuses sensitive colab items and unknown result ids", async () => {
     const { e } = kvEnv();
-    expect((await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }] }), e)).status).toBe(400);
-    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }), e);
+    expect(
+      (
+        await worker.fetch(
+          post("/batch/submit", {
+            target: "colab",
+            items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }],
+          }),
+          e,
+        )
+      ).status,
+    ).toBe(400);
+    const sub = await worker.fetch(
+      post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }),
+      e,
+    );
     const { job_id } = (await sub.json()) as any;
     await worker.fetch(post(`/batch/${job_id}/release`, {}), e);
     const cj = (await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any;
-    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
-    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
+    expect(
+      (await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e))
+        .status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status,
+    ).toBe(400);
   });
 
   it("ingests Atlas node summaries (KV fallback, validation, cap)", async () => {
     const { e, kv } = kvEnv();
-    const node = { node_id: "code:pkgs/ai-router", node_kind: "dir",
-      path: "pkgs/ai-router", sensitivity: "internal", summary: "AI router",
+    const node = {
+      node_id: "code:pkgs/ai-router",
+      node_kind: "dir",
+      path: "pkgs/ai-router",
+      sensitivity: "internal",
+      summary: "AI router",
       classifications: [{ label: "worker", confidence: 0.9, source: "own" }],
-      content_hash: "abc123", embedding: Array(768).fill(0.01) };
+      content_hash: "abc123",
+      embedding: Array(768).fill(0.01),
+    };
     const r = await worker.fetch(post("/atlas/node-summaries", { nodes: [node] }), e);
     expect(r.status).toBe(202);
     const body = (await r.json()) as any;
-    expect(body.queued).toBe(1); expect(body.embeds_stored).toBe(1);
+    expect(body.queued).toBe(1);
+    expect(body.embeds_stored).toBe(1);
     expect([...kv.keys()].some((k) => k.startsWith("node-summary:"))).toBe(true);
     // bad sensitivity / wrong dims / missing cap refused
-    expect((await worker.fetch(post("/atlas/node-summaries",
-      { nodes: [{ ...node, sensitivity: "bogus" }] }), e)).status).toBe(400);
-    expect((await worker.fetch(post("/atlas/node-summaries",
-      { nodes: [{ ...node, embedding: [0.1] }] }), e)).status).toBe(400);
-    expect((await worker.fetch(post("/atlas/node-summaries",
-      { nodes: [node] }, "narrow"), e)).status).toBe(403);
+    expect(
+      (await worker.fetch(post("/atlas/node-summaries", { nodes: [{ ...node, sensitivity: "bogus" }] }), e)).status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(post("/atlas/node-summaries", { nodes: [{ ...node, embedding: [0.1] }] }), e)).status,
+    ).toBe(400);
+    expect((await worker.fetch(post("/atlas/node-summaries", { nodes: [node] }, "narrow"), e)).status).toBe(403);
+  });
+});
+
+describe("search preprocess/rerank (Luna)", () => {
+  it("preprocess pins gpt-6-luna low and validates labels", async () => {
+    const orig = globalThis.fetch;
+    let sent: any = null;
+    globalThis.fetch = async (_url: any, init: any) => {
+      sent = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"terms":["session"],"kind":"file","labels":["auth","bogus"]}' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        }),
+        { status: 200 },
+      );
+    };
+    try {
+      const e = env({ OPENAI_API_KEY: "k" });
+      const r = await worker.fetch(post("/search/preprocess", { text: "login stuff" }), e);
+      const j = (await r.json()) as any;
+      expect(sent.model).toBe("gpt-6-luna");
+      expect(sent.reasoning_effort).toBe("low");
+      expect(j.provider).toBe("openai");
+      expect(j.fallback).toBe(false);
+      expect(j.labels).toEqual(["auth"]);
+      expect(j.kind).toBe("file");
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("preprocess falls back deterministically without a key", async () => {
+    const r = await worker.fetch(
+      post("/search/preprocess", { text: "where is the login certificate handling in files" }),
+      env(),
+    );
+    const j = (await r.json()) as any;
+    expect(j.provider).toBe("deterministic-fallback");
+    expect(j.fallback).toBe(true);
+    expect(j.kind).toBe("file");
+    expect(new Set(j.labels)).toEqual(new Set(["auth", "pki"]));
+  });
+
+  it("rerank reorders ids, never filters, identity fallback", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '["c","a"]' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 3 },
+        }),
+        { status: 200 },
+      );
+    try {
+      const docs = [
+        { id: "a", summary: "one" },
+        { id: "b", summary: "two" },
+        { id: "c", summary: "three" },
+      ];
+      const r = await worker.fetch(
+        post("/search/rerank", { query: "q", documents: docs }),
+        env({ OPENAI_API_KEY: "k" }),
+      );
+      const j = (await r.json()) as any;
+      expect(j.order).toEqual(["c", "a", "b"]); // missing id appended
+      expect(j.fallback).toBe(false);
+      const r2 = await worker.fetch(post("/search/rerank", { query: "q", documents: docs }), env());
+      const j2 = (await r2.json()) as any;
+      expect(j2.order).toEqual(["a", "b", "c"]);
+      expect(j2.provider).toBe("deterministic-fallback");
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+// Oracle: DESIGN.md secret-trace rules (Drew 2027-01-02 11:57) — secret
+// traces never carry plaintext to the normal table/queue; Drive drain gets
+// the only full payload; fail closed with no secret sink; clearance pre-
+// filter hides secret traces below secret clearance.
+describe("search traces (secret routing)", () => {
+  type TursoCall = { sql: string; args: any[] };
+  function traceEnv(over: Partial<Env> = {}) {
+    const kv = new Map<string, string>();
+    const waits: Promise<unknown>[] = [];
+    const calls: TursoCall[] = [];
+    const e = env({
+      METER: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => {
+          kv.set(k, v);
+        },
+        list: async ({ prefix }: any) => ({
+          keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+        }),
+      } as unknown as KVNamespace,
+      ...over,
+    });
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => {
+        waits.push(p);
+      },
+    } as unknown as ExecutionContext;
+    return { e, kv, ctx, waits, calls };
+  }
+
+  it("normal rec -> normal table with payload; secret rec -> secret table without plaintext + Drive queue", async () => {
+    const orig = globalThis.fetch;
+    const { e, kv, calls } = traceEnv({ TURSO_ATLAS_TOKEN: "t" });
+    globalThis.fetch = async (_url: any, init: any) => {
+      const stmt = JSON.parse(init.body).requests[0].stmt;
+      calls.push({ sql: stmt.sql, args: stmt.args.map((a: any) => a.value ?? null) });
+      return new Response(JSON.stringify({ results: [{ type: "ok" }] }), { status: 200 });
+    };
+    try {
+      const { storeSearchTrace } = await import("../src/index");
+      const normal = await storeSearchTrace(e, {
+        kind: "preprocess-luna",
+        sensitivity: "internal",
+        model: "gpt-6-luna",
+        effort: "low",
+        input: { text: "login files" },
+        output: { terms: ["login"], kind: "file", labels: ["auth"] },
+      });
+      expect(normal.bucket).toBe("normal");
+      expect(normal.stored).toBe(1);
+      const normalInsert = calls.find((c) => c.sql.includes("INSERT OR REPLACE INTO search_traces VALUES"));
+      expect(normalInsert?.args).toContain(JSON.stringify({ text: "login files" }));
+
+      const secret = await storeSearchTrace(e, {
+        kind: "rerank-luna",
+        sensitivity: "secret",
+        input: { query: "secret q" },
+        output: { order: ["a"] },
+      });
+      expect(secret.bucket).toBe("secret");
+      const secretInsert = calls.find((c) => c.sql.includes("INSERT OR REPLACE INTO search_traces_secret VALUES"));
+      expect(secretInsert).toBeTruthy();
+      // metadata + payload hash + embedding only: no input/output plaintext
+      expect(secretInsert!.args.join("|")).not.toContain("secret q");
+      expect(secretInsert!.args[7]).toMatch(/^[0-9a-f]{64}$/); // payload_hash, no plaintext
+      // full payload, marked secret, only in the Drive drain queue
+      const driveKey = `trace-secret-drive:${secretInsert!.args[0]}`;
+      const drive = JSON.parse(kv.get(driveKey)!);
+      expect(drive.bucket).toBe("secret");
+      expect(drive.drive).toBe(true);
+      expect(drive.input).toEqual({ query: "secret q" });
+      expect([...kv.keys()].some((k) => k.startsWith("search-trace:"))).toBe(false);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("fails closed when no secret sink exists, never plaintext to normal keys", async () => {
+    const orig = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response("{}", { status: 200 });
+      const { storeSearchTrace } = await import("../src/index");
+      const bare = env(); // no METER, no Turso
+      const r = await storeSearchTrace(bare, {
+        kind: "preprocess-luna",
+        sensitivity: "local-only",
+        input: { text: "local q" },
+        output: { terms: ["local"] },
+      });
+      expect(r.bucket).toBe("secret");
+      expect(r.stored).toBe(0);
+      expect(r.queued).toBe(0);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("search handlers queue traces without blocking; secret bodies use only the secret keys", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () => new Response("nope", { status: 401 });
+    try {
+      const { e, kv, ctx, waits } = traceEnv();
+      await worker.fetch(post("/search/preprocess", { text: "login files" }), e, ctx);
+      await Promise.all(waits);
+      const traces = [...kv.entries()].filter(([k]) => k.startsWith("search-trace:"));
+      expect(traces.length).toBe(1);
+      expect(JSON.parse(traces[0][1]).bucket).toBe("normal");
+
+      const secretEnv = traceEnv();
+      await worker.fetch(
+        post("/search/rerank", { query: "q", documents: ["a"], sensitivity: "secret" }),
+        secretEnv.e,
+        secretEnv.ctx,
+      );
+      await Promise.all(secretEnv.waits);
+      const drive = [...secretEnv.kv.entries()].filter(([k]) => k.startsWith("trace-secret-drive:"));
+      expect(drive.length).toBe(1);
+      expect(JSON.parse(drive[0][1]).sensitivity).toBe("secret");
+      expect([...secretEnv.kv.keys()].some((k) => k.startsWith("search-trace:"))).toBe(false);
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
 });

@@ -36,7 +36,14 @@
  * leg absent, named in /providers, never a silent substitution.
  */
 
-import { DEFAULT_GPU_TUNING, reviewCadence, reviewDue, tuneGpu, type GpuObservations, type GpuTuningConfig } from "./gpu-tuning";
+import {
+  DEFAULT_GPU_TUNING,
+  reviewCadence,
+  reviewDue,
+  tuneGpu,
+  type GpuObservations,
+  type GpuTuningConfig,
+} from "./gpu-tuning";
 
 export interface Env {
   AI: Ai;
@@ -129,6 +136,7 @@ export const PRICE: Record<string, { in: number; out?: number }> = {
   "groq:decision": { in: 0 },
   "mistral:decision": { in: 0.15, out: 0.6 },
   "openai:decision": { in: 0.1, out: 0.4 },
+  "openai:rerank": { in: 0.1, out: 0.4 }, // Luna search rerank, decision-class price
   "anthropic:decision": { in: 1, out: 5 },
   "gemini:decision": { in: 0.1, out: 0.4 },
   // GPU cost is runtime hours against free credit, not tokens.
@@ -364,7 +372,12 @@ async function recordQuery(env: Env, r: QueryRecord): Promise<void> {
       capped = JSON.stringify({ ...r, params: "[truncated]", meta: { ...r.meta, redaction: { params: {} } } });
     }
     if (capped.length > 8192)
-      capped = JSON.stringify({ ...r, params: "[truncated]", routing: [], meta: { ...r.meta, redaction: { params: {} } } });
+      capped = JSON.stringify({
+        ...r,
+        params: "[truncated]",
+        routing: [],
+        meta: { ...r.meta, redaction: { params: {} } },
+      });
   }
   await kvPut(env, `query:${r.ts}:${r.id}`, capped, 60 * 60 * 24 * 30);
   await meterAdd(env, `spend:${today()}:${r.provider}`, r.cost_usd);
@@ -710,11 +723,16 @@ export async function storeEmbeds(
   return { stored: 0, queued: records.length };
 }
 
-
 export interface NodeSummaryRecord {
-  node_id: string; node_kind: string; path: string; sensitivity: string;
-  summary: string; classifications: unknown[]; content_hash: string;
-  source: string; created_at: string;
+  node_id: string;
+  node_kind: string;
+  path: string;
+  sensitivity: string;
+  summary: string;
+  classifications: unknown[];
+  content_hash: string;
+  source: string;
+  created_at: string;
 }
 const NODE_KINDS = new Set(["repo", "dir", "file", "part"]);
 const SENSITIVITIES = new Set(["public", "internal", "private", "sensitive"]);
@@ -725,55 +743,90 @@ const SENSITIVITIES = new Set(["public", "internal", "private", "sensitive"]);
  * nodes. Embeddings, when supplied, must be Atlas-space 768d and are
  * stored via storeEmbeds. */
 export async function storeNodeSummaries(
-  env: Env, nodes: Record<string, unknown>[],
+  env: Env,
+  nodes: Record<string, unknown>[],
 ): Promise<{ stored: number; queued: number; embeds_stored: number }> {
   const records: NodeSummaryRecord[] = [];
-  const embedTexts: string[] = []; const embedVecs: number[][] = [];
+  const embedTexts: string[] = [];
+  const embedVecs: number[][] = [];
   for (const n of nodes) {
     const node_id = String(n.node_id ?? n.id ?? "");
     const node_kind = String(n.node_kind ?? n.kind ?? "");
     const sensitivity = String(n.sensitivity ?? "");
     if (!node_id || !NODE_KINDS.has(node_kind) || !SENSITIVITIES.has(sensitivity))
-      throw new ProviderError(400, `node needs node_id, node_kind repo|dir|file|part, sensitivity public|internal|private|sensitive (got ${node_id}/${node_kind}/${sensitivity})`);
+      throw new ProviderError(
+        400,
+        `node needs node_id, node_kind repo|dir|file|part, sensitivity public|internal|private|sensitive (got ${node_id}/${node_kind}/${sensitivity})`,
+      );
     const summary = String(n.summary ?? "").slice(0, 16000);
     const classifications = Array.isArray(n.classifications) ? n.classifications : [];
-    records.push({ node_id, node_kind, path: String(n.path ?? "").slice(0, 1024),
-      sensitivity, summary, classifications,
+    records.push({
+      node_id,
+      node_kind,
+      path: String(n.path ?? "").slice(0, 1024),
+      sensitivity,
+      summary,
+      classifications,
       content_hash: String(n.content_hash ?? n.hash ?? "") || (await sha256hex(summary)),
       source: String(n.source ?? "colab-notebooks").slice(0, 128),
-      created_at: new Date().toISOString() });
+      created_at: new Date().toISOString(),
+    });
     const vec = n.embedding;
     if (Array.isArray(vec)) {
       if (vec.length !== ATLAS_DIMS)
         throw new ProviderError(400, `node ${node_id} embedding must be ${ATLAS_DIMS}d Atlas space, got ${vec.length}`);
-      if (summary) { embedTexts.push(summary); embedVecs.push(vec as number[]); }
+      if (summary) {
+        embedTexts.push(summary);
+        embedVecs.push(vec as number[]);
+      }
     }
   }
-  let stored = 0, queued = 0;
+  let stored = 0,
+    queued = 0;
   if (env.TURSO_ATLAS_TOKEN) {
     try {
-      await tursoExecute(env, `CREATE TABLE IF NOT EXISTS atlas_node_summaries (
+      await tursoExecute(
+        env,
+        `CREATE TABLE IF NOT EXISTS atlas_node_summaries (
         node_id TEXT NOT NULL, node_kind TEXT NOT NULL, path TEXT NOT NULL,
         sensitivity TEXT NOT NULL, summary TEXT NOT NULL,
         classifications_json TEXT NOT NULL, content_hash TEXT NOT NULL,
         source TEXT NOT NULL, created_at TEXT NOT NULL,
-        PRIMARY KEY (node_id, content_hash))`, []);
+        PRIMARY KEY (node_id, content_hash))`,
+        [],
+      );
       for (const r of records) {
-        await tursoExecute(env, `INSERT OR REPLACE INTO atlas_node_summaries VALUES (?,?,?,?,?,?,?,?,?)`,
-          [r.node_id, r.node_kind, r.path, r.sensitivity, r.summary,
-           JSON.stringify(r.classifications), r.content_hash, r.source, r.created_at]);
+        await tursoExecute(env, `INSERT OR REPLACE INTO atlas_node_summaries VALUES (?,?,?,?,?,?,?,?,?)`, [
+          r.node_id,
+          r.node_kind,
+          r.path,
+          r.sensitivity,
+          r.summary,
+          JSON.stringify(r.classifications),
+          r.content_hash,
+          r.source,
+          r.created_at,
+        ]);
         stored++;
       }
     } catch (e) {
-      await emitEvent(env, "atlas.node_summary_store_failed",
-        `Atlas node-summary Turso store failed, queued in KV: ${(e as Error).message}`, {});
+      await emitEvent(
+        env,
+        "atlas.node_summary_store_failed",
+        `Atlas node-summary Turso store failed, queued in KV: ${(e as Error).message}`,
+        {},
+      );
       stored = 0;
     }
   }
   if (!stored) {
     for (const r of records) {
-      await kvPut(env, `node-summary:${await sha256hex(r.node_id)}:${r.content_hash}`,
-        JSON.stringify(r), 60 * 60 * 24 * 90);
+      await kvPut(
+        env,
+        `node-summary:${await sha256hex(r.node_id)}:${r.content_hash}`,
+        JSON.stringify(r),
+        60 * 60 * 24 * 90,
+      );
       queued++;
     }
   }
@@ -785,6 +838,202 @@ export async function storeNodeSummaries(
   }
   await meterAdd(env, `node_summaries:${today()}`, records.length);
   return { stored, queued, embeds_stored };
+}
+
+// --- search traces (Drew 2027-01-02 11:57) -----------------------------------
+// Every deterministic/Luna preprocess+rerank I/O is stored with its
+// sensitivity. Normal tiers land in the Atlas `search_traces` table (KV
+// queue fallback `search-trace:<id>`). Secret tiers (secret, local-only,
+// secret-bearing) never carry plaintext into the normal table or normal
+// queue: Atlas keeps metadata + payload hash + embedding in
+// `search_traces_secret`, and the full payload queues for the Drive drain
+// under `trace-secret-drive:<id>` (bucket marked secret). The Worker holds
+// no Drive credentials; the drain lane pushes to the secret Drive folder.
+// Fail closed: with neither Atlas nor KV for a secret trace, the trace
+// is refused (event only), never written to a normal key. Traces are
+// uncacheable for secret tiers via BLOCKED_TIERS; embedding uses the
+// in-account Workers AI leg only (`@cf/baai/bge-m3`, the same leg the
+// embed pool already lists), null if that is unavailable — secret trace
+// text never reaches an external embed provider. NOTE: that leg is a
+// separate vector space from the Atlas Snowflake 768d space, so trace
+// similarity search must embed queries with bge-m3 too, never Atlas.
+export const SECRET_TRACE_TIERS = new Set(["secret", "local-only", "secret-bearing"]);
+
+export interface SearchTraceInput {
+  id?: string;
+  kind: string;
+  sensitivity?: string;
+  model?: string | null;
+  effort?: string | null;
+  cache?: string | null;
+  input: unknown;
+  output: unknown;
+  embedding?: number[] | null;
+}
+export interface SearchTraceStored {
+  id: string;
+  kind: string;
+  sensitivity: string;
+  bucket: "normal" | "secret";
+  model: string | null;
+  effort: string | null;
+  cache: string | null;
+  payload_hash: string;
+  input: unknown;
+  output: unknown;
+  embedding: number[] | null;
+  created_at: string;
+}
+async function traceEmbedding(env: Env, text: string): Promise<number[] | null> {
+  try {
+    const r = await embedWorkersAi(env, [text.slice(0, 8000)]);
+    return r.value[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+export async function storeSearchTrace(
+  env: Env,
+  rec: SearchTraceInput,
+): Promise<{ bucket: "normal" | "secret"; stored: number; queued: number; embedded: boolean }> {
+  const kind = String(rec.kind);
+  const sensitivity = String(rec.sensitivity ?? "internal") || "internal";
+  const secret = SECRET_TRACE_TIERS.has(sensitivity);
+  const bucket = secret ? "secret" : "normal";
+  const payload_hash = await sha256hex(canonical([rec.input, rec.output]));
+  const id = rec.id || (await sha256hex(canonical([kind, rec.input, rec.output]))).slice(0, 32);
+  const embedding = rec.embedding ?? (await traceEmbedding(env, canonical([rec.input, rec.output])));
+  const stored: SearchTraceStored = {
+    id,
+    kind,
+    sensitivity,
+    bucket,
+    model: rec.model ?? null,
+    effort: rec.effort ?? null,
+    cache: rec.cache ?? null,
+    payload_hash,
+    input: rec.input,
+    output: rec.output,
+    embedding,
+    created_at: new Date().toISOString(),
+  };
+
+  if (secret) {
+    if (!env.TURSO_ATLAS_TOKEN && !env.METER) {
+      await emitEvent(
+        env,
+        "search_trace.refused",
+        "secret search trace refused: no secret sink (Atlas shard and KV both absent)",
+        { kind, sensitivity },
+      );
+      return { bucket, stored: 0, queued: 0, embedded: Boolean(embedding) };
+    }
+    let secretStored = false;
+    if (env.TURSO_ATLAS_TOKEN) {
+      try {
+        await tursoExecute(
+          env,
+          `CREATE TABLE IF NOT EXISTS search_traces_secret (
+          id TEXT NOT NULL, kind TEXT NOT NULL, sensitivity TEXT NOT NULL,
+          bucket TEXT NOT NULL, model TEXT, effort TEXT, cache TEXT,
+          payload_hash TEXT NOT NULL, embedding_json TEXT,
+          drive_pointer TEXT NOT NULL, created_at TEXT NOT NULL,
+          PRIMARY KEY (id))`,
+          [],
+        );
+        await tursoExecute(env, `INSERT OR REPLACE INTO search_traces_secret VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [
+          stored.id,
+          stored.kind,
+          stored.sensitivity,
+          stored.bucket,
+          stored.model,
+          stored.effort,
+          stored.cache,
+          stored.payload_hash,
+          stored.embedding === null ? null : JSON.stringify(stored.embedding),
+          stored.id,
+          stored.created_at,
+        ]);
+        secretStored = true;
+      } catch (e) {
+        await emitEvent(
+          env,
+          "search_trace.store_failed",
+          `Atlas secret search-trace store failed: ${(e as Error).message}`,
+          { kind, sensitivity },
+        );
+      }
+    }
+    // Full payload, only here: the Drive drain owns the plaintext archive.
+    // Metadata (search_traces_secret) never carries input/output.
+    await kvPut(env, `trace-secret-drive:${stored.id}`, JSON.stringify({ ...stored, drive: true }), 60 * 60 * 24 * 90);
+    if (!env.METER) {
+      // Atlas-only: the archive has no queue to ride; say so, never reroute.
+      await emitEvent(
+        env,
+        "search_trace.drive_queue_unavailable",
+        "secret search trace stored in Atlas only: KV absent, Drive drain cannot take the payload",
+        { kind, sensitivity },
+      );
+    }
+    await meterAdd(env, `search_traces:secret:${today()}`, 1);
+    return { bucket, stored: secretStored ? 1 : 0, queued: env.METER ? 1 : 0, embedded: Boolean(embedding) };
+  }
+
+  if (env.TURSO_ATLAS_TOKEN) {
+    try {
+      await tursoExecute(
+        env,
+        `CREATE TABLE IF NOT EXISTS search_traces (
+        id TEXT NOT NULL, kind TEXT NOT NULL, sensitivity TEXT NOT NULL,
+        bucket TEXT NOT NULL, model TEXT, effort TEXT, cache TEXT,
+        payload_hash TEXT NOT NULL, input_json TEXT NOT NULL,
+        output_json TEXT NOT NULL, embedding_json TEXT, created_at TEXT NOT NULL,
+        PRIMARY KEY (id))`,
+        [],
+      );
+      await tursoExecute(env, `INSERT OR REPLACE INTO search_traces VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [
+        stored.id,
+        stored.kind,
+        stored.sensitivity,
+        stored.bucket,
+        stored.model,
+        stored.effort,
+        stored.cache,
+        stored.payload_hash,
+        JSON.stringify(stored.input),
+        JSON.stringify(stored.output),
+        stored.embedding === null ? null : JSON.stringify(stored.embedding),
+        stored.created_at,
+      ]);
+      await meterAdd(env, `search_traces:stored:${today()}`, 1);
+      return { bucket, stored: 1, queued: 0, embedded: Boolean(embedding) };
+    } catch (e) {
+      // Never lose a normal trace: fall through to the KV queue + event.
+      await emitEvent(
+        env,
+        "search_trace.store_failed",
+        `Atlas Turso search-trace store failed, queued in KV: ${(e as Error).message}`,
+        {
+          kind,
+          sensitivity,
+        },
+      );
+    }
+  }
+  await kvPut(env, `search-trace:${stored.id}`, JSON.stringify(stored), 60 * 60 * 24 * 90);
+  await meterAdd(env, `search_traces:queued:${today()}`, 1);
+  return { bucket, stored: 0, queued: env.METER ? 1 : 0, embedded: Boolean(embedding) };
+}
+/** Never block or fail a response on trace storage. */
+function queueSearchTrace(env: Env, ctx: ExecutionContext | undefined, rec: SearchTraceInput): void {
+  const p = storeSearchTrace(env, rec).catch(async (e) => {
+    await emitEvent(env, "search_trace.store_failed", `search trace store failed: ${(e as Error).message}`, {
+      kind: rec.kind,
+    });
+  });
+  if (ctx) ctx.waitUntil(p);
+  else void p;
 }
 
 class ProviderError extends Error {
@@ -1500,6 +1749,163 @@ async function decisionGcpGpu(env: Env, body: DecisionBody) {
   );
 }
 
+// --- search preprocess / rerank (Luna, Drew 2027-01-02) ----------------------
+// /decision's contract is {state, questions} -> {answers} with no
+// model/effort/prompt pin, so Luna search gets its own doors:
+// POST /search/preprocess (ai:decision) rewrites NL into
+// {terms, kind, labels}; POST /search/rerank (ai:rerank) reorders
+// top-N ids. Both pin gpt-6-luna at reasoning effort low on OpenAI
+// as a single-attempt pool leg (metering/cap/cooldown still apply)
+// and fall back deterministically on any failure — preprocess to
+// the synonym/filler rules mirrored from colab/search_query.py,
+// rerank to identity order. Fallback is named in the response,
+// never silent. Rerank never filters: unknown ids drop, missing
+// ids append in original order.
+export const LUNA_MODEL = "gpt-6-luna";
+export const LUNA_EFFORT = "low";
+export const SEARCH_TOPIC_LABELS = [
+  "auth",
+  "billing",
+  "build",
+  "ci",
+  "cli",
+  "config",
+  "crypto",
+  "data",
+  "deploy",
+  "docs",
+  "frontend",
+  "infra",
+  "mcp",
+  "networking",
+  "pki",
+  "queue",
+  "secrets",
+  "storage",
+  "testing",
+  "ui",
+  "worker",
+];
+const SEARCH_LABEL_SYNONYMS: Record<string, string> = {
+  login: "auth",
+  authentication: "auth",
+  oauth: "auth",
+  certificate: "pki",
+  certificates: "pki",
+  tls: "crypto",
+  encryption: "crypto",
+  database: "storage",
+  deploy: "deploy",
+  deployment: "deploy",
+  tests: "testing",
+  test: "testing",
+  pipeline: "ci",
+  frontend: "frontend",
+  interface: "ui",
+};
+const SEARCH_FILLER = new Set([
+  "the",
+  "a",
+  "an",
+  "where",
+  "is",
+  "are",
+  "how",
+  "does",
+  "do",
+  "find",
+  "show",
+  "me",
+  "in",
+  "of",
+  "for",
+  "to",
+  "what",
+  "which",
+]);
+export interface SearchIntent {
+  terms: string[];
+  kind: string;
+  labels: string[];
+}
+export function deterministicPreprocess(text: string): SearchIntent {
+  const words = text.toLowerCase().match(/[a-z0-9_./-]+/g) ?? [];
+  const kind = words.some((w) => ["folder", "directory", "directories", "folders"].includes(w))
+    ? "dir"
+    : words.some((w) => ["file", "files", "function", "class"].includes(w))
+      ? "file"
+      : "both";
+  const terms: string[] = [];
+  const labels: string[] = [];
+  for (const w of words) {
+    if (SEARCH_FILLER.has(w) || ["folder", "directory", "file", "files"].includes(w)) continue;
+    const label = SEARCH_LABEL_SYNONYMS[w];
+    if (label && !labels.includes(label)) labels.push(label);
+    terms.push(w);
+  }
+  return { terms, kind, labels };
+}
+function parseJsonLoose(text: string): any {
+  const cleaned = text.replace(/^```(?:json)?\s*|\s*```$/g, "");
+  const start = Math.min(...["{", "["].map((c) => cleaned.indexOf(c)).filter((i) => i >= 0));
+  const end = Math.max(cleaned.lastIndexOf("}"), cleaned.lastIndexOf("]"));
+  if (!Number.isFinite(start) || end < start) throw new Error("luna returned no JSON");
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+async function lunaChat(env: Env, prompt: string) {
+  const r = await httpJson(
+    "https://api.openai.com/v1/chat/completions",
+    {
+      method: "POST",
+      headers: bearer(env.OPENAI_API_KEY),
+      body: JSON.stringify({
+        model: LUNA_MODEL,
+        reasoning_effort: LUNA_EFFORT,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    },
+    "luna search",
+  );
+  const text = r.choices?.[0]?.message?.content;
+  if (!text) throw new ProviderError(502, "luna search returned no text");
+  return {
+    value: parseJsonLoose(text),
+    inTok: r.usage?.prompt_tokens,
+    outTok: r.usage?.completion_tokens,
+  };
+}
+async function searchPreprocess(env: Env, text: string, labels: string[]) {
+  const allowed = labels.length ? labels : SEARCH_TOPIC_LABELS;
+  const prompt =
+    `Rewrite this search request as JSON {terms:[],kind:"file|dir|both",labels:[]} ` +
+    `using ONLY labels from: ${allowed.join(",")}. Reply ONLY JSON.\n${text}`;
+  const r = await lunaChat(env, prompt);
+  const v = r.value as Partial<SearchIntent>;
+  const intent: SearchIntent = {
+    terms: Array.isArray(v.terms) ? v.terms.map(String).filter(Boolean) : [],
+    kind: ["file", "dir", "both"].includes(String(v.kind)) ? String(v.kind) : "both",
+    labels: Array.isArray(v.labels) ? v.labels.map(String).filter((l) => allowed.includes(l)) : [],
+  };
+  if (!intent.terms.length && !intent.labels.length)
+    throw new ProviderError(502, "luna preprocess returned empty intent");
+  return { value: intent, inTok: r.inTok, outTok: r.outTok };
+}
+async function searchRerank(env: Env, query: string, docs: { id: string; summary: string }[]) {
+  const prompt =
+    `Rank these search results for the query. Reply ONLY a JSON array of ids, best first.\n` +
+    `Query: ${query}\n` +
+    docs.map((d) => `${d.id}: ${d.summary.slice(0, 300)}`).join("\n");
+  const r = await lunaChat(env, prompt);
+  if (!Array.isArray(r.value)) throw new ProviderError(502, "luna rerank returned no id array");
+  const known = new Set(docs.map((d) => d.id));
+  const order: string[] = [];
+  for (const id of r.value.map(String)) {
+    if (known.has(id) && !order.includes(id)) order.push(id);
+  }
+  for (const d of docs) if (!order.includes(d.id)) order.push(d.id);
+  return { value: order, inTok: r.inTok, outTok: r.outTok };
+}
+
 // --- checks: provider health + Cloudflare API + free-tier rollover ------------
 const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
   cohere: async (env) => {
@@ -1696,7 +2102,9 @@ async function gpuTuningConfig(env: Env): Promise<GpuTuningConfig> {
   if (raw) {
     try {
       cfg = { ...cfg, ...(JSON.parse(raw) as Partial<GpuTuningConfig>) };
-    } catch { /* defaults */ }
+    } catch {
+      /* defaults */
+    }
   }
   cfg.max_runtime_seconds = Math.min(cfg.max_runtime_seconds || 1800, 1800);
   return cfg;
@@ -1937,6 +2345,140 @@ const worker = {
         });
       }
 
+      if (path === "/search/preprocess" && req.method === "POST") {
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
+        const b = await bodyJson(req);
+        const text = String(b.text ?? b.query ?? "");
+        if (!text) return err(400, "search preprocess needs text");
+        const labels = Array.isArray(b.labels) ? b.labels.map(String) : [];
+        try {
+          const { value, provider, model, tried, cost, query_id } = await pool(
+            env,
+            "decision",
+            estTokens(text),
+            b,
+            [{ provider: "openai", model: LUNA_MODEL, run: () => searchPreprocess(env, text, labels) }],
+            { keyParams: { search: "preprocess", text, labels }, cacheable: isCacheable(b) },
+            scopes,
+          );
+          const out = {
+            ...value,
+            label_boosts: value.labels.map((label) => ({ label, factor: 2.0 })),
+            provider,
+            model,
+            effort: LUNA_EFFORT,
+            fallback: false,
+            routing: tried,
+            estimated_cost_usd: cost,
+            query_id,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "preprocess-luna",
+            sensitivity: sensitivityOf(b) || "internal",
+            model,
+            effort: LUNA_EFFORT,
+            cache: isCacheable(b) ? "MISS" : "BYPASS",
+            input: { text, labels },
+            output: { terms: value.terms, kind: value.kind, labels: value.labels },
+          });
+          return json(out);
+        } catch (e) {
+          const intent = deterministicPreprocess(text);
+          const out = {
+            ...intent,
+            label_boosts: intent.labels.map((label) => ({ label, factor: 2.0 })),
+            provider: "deterministic-fallback",
+            model: "rules",
+            effort: LUNA_EFFORT,
+            fallback: true,
+            routing: [`openai:failed(${(e as Error).message.slice(0, 120)})`, "deterministic:ok"],
+            estimated_cost_usd: 0,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "preprocess-deterministic",
+            sensitivity: sensitivityOf(b) || "internal",
+            model: "rules",
+            effort: null,
+            input: { text, labels },
+            output: { terms: intent.terms, kind: intent.kind, labels: intent.labels },
+          });
+          return json(out);
+        }
+      }
+
+      if (path === "/search/rerank" && req.method === "POST") {
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:rerank")) return err(403, "this token does not hold the ai:rerank capability");
+        const b = await bodyJson(req);
+        const query = String(b.query ?? "");
+        const rawDocs = Array.isArray(b.documents) ? b.documents : [];
+        const docs = rawDocs.map((d: any, i: number) =>
+          typeof d === "string"
+            ? { id: String(i), summary: d }
+            : { id: String(d.id ?? i), summary: String(d.summary ?? d.text ?? d.document ?? "") },
+        );
+        if (!query || !docs.length) return err(400, "search rerank needs a query and at least one document");
+        if (docs.length > 200) return err(400, "search rerank takes at most 200 documents");
+        const topN = typeof b.top_n === "number" ? Math.max(1, Math.min(docs.length, b.top_n)) : 20;
+        const head = docs.slice(0, topN);
+        const tail = docs.slice(topN);
+        try {
+          const { value, provider, model, tried, cost, query_id } = await pool(
+            env,
+            "rerank",
+            estTokens(query + head.map((d) => d.summary).join(" ")),
+            b,
+            [{ provider: "openai", model: LUNA_MODEL, run: () => searchRerank(env, query, head) }],
+            { keyParams: { search: "rerank", query, documents: head }, cacheable: isCacheable(b) },
+            scopes,
+          );
+          const order = [...value, ...tail.map((d) => d.id)];
+          const out = {
+            order,
+            results: order.map((id, index) => ({ id, index })),
+            provider,
+            model,
+            effort: LUNA_EFFORT,
+            fallback: false,
+            routing: tried,
+            estimated_cost_usd: cost,
+            query_id,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "rerank-luna",
+            sensitivity: sensitivityOf(b) || "internal",
+            model,
+            effort: LUNA_EFFORT,
+            cache: isCacheable(b) ? "MISS" : "BYPASS",
+            input: { query, documents: head },
+            output: { order },
+          });
+          return json(out);
+        } catch (e) {
+          const order = docs.map((d) => d.id);
+          const out = {
+            order,
+            results: order.map((id, index) => ({ id, index })),
+            provider: "deterministic-fallback",
+            model: "identity",
+            effort: LUNA_EFFORT,
+            fallback: true,
+            routing: [`openai:failed(${(e as Error).message.slice(0, 120)})`, "identity:ok"],
+            estimated_cost_usd: 0,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "rerank-deterministic",
+            sensitivity: sensitivityOf(b) || "internal",
+            model: "identity",
+            effort: null,
+            input: { query, documents: head },
+            output: { order },
+          });
+          return json(out);
+        }
+      }
+
       if (path === "/batch/submit" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:batch")))
           return err(403, "this token does not hold the ai:batch capability");
@@ -1962,8 +2504,18 @@ const worker = {
         };
         await saveBatch(env, job);
         if (target === "pool" && ctx) ctx.waitUntil(processBatch(env, job));
-        return json({ job_id: job.id, state: job.state, target, items: items.length,
-          ...(target === "colab" ? { manual_release_required: true, release: `POST /batch/${job.id}/release (ai:admin)` } : {}) }, 202);
+        return json(
+          {
+            job_id: job.id,
+            state: job.state,
+            target,
+            items: items.length,
+            ...(target === "colab"
+              ? { manual_release_required: true, release: `POST /batch/${job.id}/release (ai:admin)` }
+              : {}),
+          },
+          202,
+        );
       }
       // External runner (Colab notebook) claim/complete. KV has no CAS,
       // so claim is lease + hashed token: a lost race surfaces as a
@@ -1984,11 +2536,14 @@ const worker = {
           const raw = await kvGet(env, k.name);
           if (!raw) continue;
           let job: BatchJob;
-          try { job = JSON.parse(raw) as BatchJob; } catch { continue; }
+          try {
+            job = JSON.parse(raw) as BatchJob;
+          } catch {
+            continue;
+          }
           if (job.target !== "colab") continue;
           const claimable =
-            job.state === "queued" ||
-            (job.state === "claimed" && Date.parse(job.lease_expires_at ?? "") < now);
+            job.state === "queued" || (job.state === "claimed" && Date.parse(job.lease_expires_at ?? "") < now);
           if (!claimable) continue;
           if (kinds && !job.items.every((i) => kinds.includes(i.kind))) continue;
           candidates.push(job);
@@ -2002,7 +2557,12 @@ const worker = {
         job.claim_token_hash = await sha256hex(claimToken);
         job.lease_expires_at = new Date(now + lease * 1000).toISOString();
         await saveBatch(env, job);
-        await emitEvent(env, "batch.claimed", `Colab runner ${runner} claimed batch ${job.id} (${job.items.length} items)`, { job_id: job.id, runner });
+        await emitEvent(
+          env,
+          "batch.claimed",
+          `Colab runner ${runner} claimed batch ${job.id} (${job.items.length} items)`,
+          { job_id: job.id, runner },
+        );
         return json({
           job: { job_id: job.id, items: job.items, created_at: job.created_at },
           claim_token: claimToken,
@@ -2025,7 +2585,10 @@ const worker = {
         job.released_by = String(b.released_by ?? "manual").slice(0, 128);
         job.released_at = new Date().toISOString();
         await saveBatch(env, job);
-        await emitEvent(env, "batch.released", `Colab batch ${job.id} manually released (${job.items.length} items)`, { job_id: job.id, released_by: job.released_by });
+        await emitEvent(env, "batch.released", `Colab batch ${job.id} manually released (${job.items.length} items)`, {
+          job_id: job.id,
+          released_by: job.released_by,
+        });
         return json({ job_id: job.id, state: job.state, released_by: job.released_by, released_at: job.released_at });
       }
       const completeMatch = path.match(/^\/batch\/([\w-]+)\/complete$/);
@@ -2045,8 +2608,7 @@ const worker = {
         if (typeof results !== "object" || Array.isArray(results))
           return err(400, "complete needs results: {<item_id>: <result>}");
         const ids = new Set(job.items.map((i) => i.id));
-        for (const id of Object.keys(results))
-          if (!ids.has(id)) return err(400, `result for unknown item id "${id}"`);
+        for (const id of Object.keys(results)) if (!ids.has(id)) return err(400, `result for unknown item id "${id}"`);
         const missing = [...ids].filter((id) => !(id in results));
         if (missing.length && b.partial !== true)
           return err(400, `missing results for ${missing.length} items (pass partial:true to accept)`);
@@ -2056,7 +2618,10 @@ const worker = {
         job.completed_at = new Date().toISOString();
         delete job.claim_token_hash;
         await saveBatch(env, job);
-        await emitEvent(env, "batch.completed", `Colab runner ${job.completed_by} completed batch ${job.id}`, { job_id: job.id, items: job.items.length });
+        await emitEvent(env, "batch.completed", `Colab runner ${job.completed_by} completed batch ${job.id}`, {
+          job_id: job.id,
+          items: job.items.length,
+        });
         return json({ job_id: job.id, state: "done", items: job.items.length, results: Object.keys(results).length });
       }
       const batchMatch = path.match(/^\/batch\/([\w-]+)(\/retrieve)?$/);
@@ -2070,16 +2635,23 @@ const worker = {
         return json(batchView(job));
       }
 
-
       if (path === "/atlas/node-summaries" && req.method === "POST") {
         if (!(await authorized(env, req, "ai:batch")))
           return err(403, "this token does not hold the ai:batch capability");
         const b = await bodyJson(req);
         const nodes = Array.isArray(b.nodes) ? (b.nodes as Record<string, unknown>[]) : [];
         if (!nodes.length || nodes.length > 500)
-          return err(400, "node-summaries needs 1..500 nodes {node_id, node_kind, path, sensitivity, summary, classifications, content_hash, embedding?}");
+          return err(
+            400,
+            "node-summaries needs 1..500 nodes {node_id, node_kind, path, sensitivity, summary, classifications, content_hash, embedding?}",
+          );
         const res = await storeNodeSummaries(env, nodes);
-        await emitEvent(env, "atlas.node_summaries", `Ingested ${nodes.length} Atlas node summaries (${res.stored} stored, ${res.queued} queued)`, { nodes: nodes.length, ...res });
+        await emitEvent(
+          env,
+          "atlas.node_summaries",
+          `Ingested ${nodes.length} Atlas node summaries (${res.stored} stored, ${res.queued} queued)`,
+          { nodes: nodes.length, ...res },
+        );
         return json({ ok: true, nodes: nodes.length, ...res }, 202);
       }
       if (path === "/cache/clear" && req.method === "POST") {
@@ -2191,7 +2763,10 @@ const worker = {
           utilization: num("utilization"),
         };
         if (Object.values(observations).some((v) => Number.isNaN(v)))
-          return err(400, "gpu-tuning needs observations {idle_billed_ratio, queue_wait_p95_seconds, utilization} as numbers");
+          return err(
+            400,
+            "gpu-tuning needs observations {idle_billed_ratio, queue_wait_p95_seconds, utilization} as numbers",
+          );
         const before = await gpuTuningConfig(env);
         const gst = await gpuState(env);
         const billed = num("billed_seconds");
@@ -2207,10 +2782,23 @@ const worker = {
         tuned.max_runtime_seconds = Math.min(tuned.max_runtime_seconds, 1800);
         if (b.reviewed === true) tuned.last_review_on = today();
         await kvPut(env, "gpu:tuning", JSON.stringify(tuned));
-        await emitEvent(env, "gpu.tuning", `GPU tuning review: min_queue_to_start ${before.min_queue_to_start} -> ${tuned.min_queue_to_start}${zeroBilled ? " (zero billed activity; unchanged)" : ""}`, {
-          before, after: tuned, observations, zero_billed: zeroBilled,
+        await emitEvent(
+          env,
+          "gpu.tuning",
+          `GPU tuning review: min_queue_to_start ${before.min_queue_to_start} -> ${tuned.min_queue_to_start}${zeroBilled ? " (zero billed activity; unchanged)" : ""}`,
+          {
+            before,
+            after: tuned,
+            observations,
+            zero_billed: zeroBilled,
+          },
+        );
+        return json({
+          config: tuned,
+          cadence: reviewCadence(tuned),
+          review_due: reviewDue(tuned),
+          zero_billed: zeroBilled,
         });
-        return json({ config: tuned, cadence: reviewCadence(tuned), review_due: reviewDue(tuned), zero_billed: zeroBilled });
       }
       if (path === "/queries" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage")))
@@ -2221,9 +2809,7 @@ const worker = {
         // each and truncated in transit above ~8 KB total (#37476).
         // ?full=1 returns the stored record verbatim.
         const queries =
-          url.searchParams.get("full") === "1"
-            ? rows
-            : rows.map(({ params: _p, meta: _m, ...rest }) => rest);
+          url.searchParams.get("full") === "1" ? rows : rows.map(({ params: _p, meta: _m, ...rest }) => rest);
         return json({ queries });
       }
       if (path === "/events" && req.method === "GET") {
@@ -2234,7 +2820,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
+        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;
