@@ -2287,7 +2287,7 @@ if (HAS_DOM) {
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-      sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
+      sprites.avatar(ctx,{...o,syncState,...(o.id===player.id?{stride:travel.stride(),moving:player.moving||travel.speed()>1}:{})});ctx.restore()
       const carriedId=o.id===player.id?(localCarried?.game?.id??carriedByActor.get(o.id)):carriedByActor.get(o.id)
       if(carriedId&&o.y<220){
         const carriedPl=livePlacements.get(carriedId)
