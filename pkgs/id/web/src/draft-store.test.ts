@@ -426,4 +426,3 @@ describe("DraftPersistenceNotice", () => {
     expect(document.querySelector("[data-id-draft-persistence-notice]")).toBeNull();
   });
 });
-
