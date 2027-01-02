@@ -205,9 +205,20 @@ function picnic(c, lines) {
 }
 
 function mountains(c, lines) {
-  const faces = lines[1].match(/\d+/g)?.map(Number);
-  const steps = lines[3].match(/\d+/g)?.map(Number);
-  if (faces?.length !== 2 || steps?.length !== 6) return;
+  if(!/^SUMMIT DICE Lv\d+ +Score \d+ +Pitch \d+\/\d+/.test(lines[0]??"")) return false;
+  const climbs=lines[5]??"", camps=lines[6]??"";
+  const dice=/^Dice ([1-6]) \/ ([1-6]) +Ropes \d+\/\d+/.exec(lines[7]??"");
+  if(!dice||!climbs.startsWith("Climb ")||!camps.startsWith("Lock  ")) return false;
+  const trails=Array.from({length:6},(_,i)=>{
+    const bar=climbs.slice(6+i*6,12+i*6), lock=camps.slice(6+i*6,12+i*6);
+    if(!/^ [=#.]{3}[\^ ] $/.test(bar)||!/^  [0-3]   $/.test(lock)) return null;
+    const marks=bar.slice(1,4), height=[...marks].filter(m=>m!==".").length, locked=Number(lock[2]);
+    if(locked>height||marks!=="=".repeat(locked)+"#".repeat(height-locked)+".".repeat(3-height)||
+       (bar[4]==="^")!==(height===3)) return null;
+    return {height,locked};
+  });
+  if(trails.some(t=>!t)||climbs.slice(42).trim()||camps.slice(42).trim()) return false;
+  const faces=[Number(dice[1]),Number(dice[2])], steps=trails.map(t=>t.height);
   box(c, 0, 0, 480, 288, 12, gradient(c, 0, 235, "#24345c", "#bf7aa1"));
   for (let i = 0; i < 36; i++) dot(c, 5 + i * 53 % 470, 8 + i * 31 % 98, 1 + i % 2 * .4, "#ffebbbce");
   dot(c, 425, 52, 30, "#ffbf7b4d");
@@ -240,12 +251,14 @@ function mountains(c, lines) {
     for (let step = 0; step < 3; step++) {
       const y = 217 - step * 32;
       dot(c, x, y, 13, "#0e182b");
-      dot(c, x, y, 10, step < steps[i] ? color : "#596a88");
+      dot(c, x, y, 10, step < trails[i].locked ? "#ffe28d" : step < steps[i] ? color : "#596a88");
       if (step >= steps[i]) dot(c, x, y, 6, "#182642");
     }
     box(c, x - 24, 240, 48, 37, 11, color);
     label(c, i + 1, x, 258, 23, "#132541");
+    if(trails[i].locked) label(c, "L"+trails[i].locked, x, 234, 10, "#ffe28d");
   }
+  return [5,6];
 }
 
 function harbor(c, lines) {
@@ -315,6 +328,6 @@ export function draw(ctx, id, lines) {
   if (id === "fleet-five") return harbor(ctx, lines);
   if (id === "shutter-nine") return shutters(ctx, lines);
   else if (id === "pig-picnic") return picnic(ctx, lines);
-  else if (id === "summit-dice") mountains(ctx, lines);
+  else if (id === "summit-dice") return mountains(ctx, lines);
   return [1, 3];
 }
