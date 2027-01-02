@@ -206,7 +206,7 @@ async function servePublished(env, certId) {
 
 // --- distribution artifacts (AIA / CDP / trust bundles / CPS) ---
 const DISTRIBUTION_PREFIXES = ["/ca/", "/crl/", "/roots/", "/cross/", "/bundles/", "/cps/"];
-const DISTRIBUTION_FILES = new Set(["/manifest.json", "/index.json"]);
+const DISTRIBUTION_FILES = new Set(["/manifest.json", "/manifest.json.sig", "/index.json", "/cps", "/cps.txt"]);
 
 export function distributionKey(path) {
   if (!DISTRIBUTION_FILES.has(path) && !DISTRIBUTION_PREFIXES.some((p) => path.startsWith(p))) {
@@ -227,7 +227,8 @@ function distributionMediaType(key) {
   }
   if (lower.endsWith(".p7c") || lower.endsWith(".p7b")) return "application/pkcs7-mime";
   if (lower.endsWith(".json")) return "application/json";
-  if (lower.endsWith(".md") || lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  if (lower === "cps" || lower.endsWith(".md") || lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  if (lower.endsWith(".sig")) return "application/octet-stream";
   if (lower.endsWith(".html")) return "text/html; charset=utf-8";
   return "application/pkix-cert";
 }

@@ -16,8 +16,11 @@ routes = [
   { pattern = "pki.developing.today/roots/*", zone_name = "developing.today" },
   { pattern = "pki.developing.today/cross/*", zone_name = "developing.today" },
   { pattern = "pki.developing.today/bundles/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps.txt", zone_name = "developing.today" },
   { pattern = "pki.developing.today/cps/*", zone_name = "developing.today" },
   { pattern = "pki.developing.today/manifest.json", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/manifest.json.sig", zone_name = "developing.today" },
   { pattern = "pki.developing.today/index.json", zone_name = "developing.today" },
 ]
 
