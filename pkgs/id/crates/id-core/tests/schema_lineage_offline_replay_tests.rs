@@ -110,20 +110,52 @@ fn derivative_new_rejects_same_type_unknown_schema_and_bad_migration()
     let key = [3u8; 32];
 
     assert!(matches!(
-        Derivative::new(&reg, ("note.post", 1), src, ("note.post", 2), dst, "m.v1", key),
+        Derivative::new(
+            &reg,
+            ("note.post", 1),
+            src,
+            ("note.post", 2),
+            dst,
+            "m.v1",
+            key
+        ),
         Err(LineageError::SameType(_))
     ));
     assert!(matches!(
-        Derivative::new(&reg, ("note.post", 99), src, ("note.article", 1), dst, "m.v1", key),
+        Derivative::new(
+            &reg,
+            ("note.post", 99),
+            src,
+            ("note.article", 1),
+            dst,
+            "m.v1",
+            key
+        ),
         Err(LineageError::UnknownSchema { version: 99, .. })
     ));
     assert!(matches!(
-        Derivative::new(&reg, ("note.post", 1), src, ("note.article", 1), dst, "", key),
+        Derivative::new(
+            &reg,
+            ("note.post", 1),
+            src,
+            ("note.article", 1),
+            dst,
+            "",
+            key
+        ),
         Err(LineageError::BadMigration)
     ));
     let too_long = "x".repeat(MAX_MIGRATION_BYTES + 1);
     assert!(matches!(
-        Derivative::new(&reg, ("note.post", 1), src, ("note.article", 1), dst, &too_long, key),
+        Derivative::new(
+            &reg,
+            ("note.post", 1),
+            src,
+            ("note.article", 1),
+            dst,
+            &too_long,
+            key
+        ),
         Err(LineageError::BadMigration)
     ));
     Ok(())
@@ -148,7 +180,9 @@ fn derivative_from_payload_rejects_equal_schemas_and_wrong_version()
     let same_schema_bytes = deriv.payload_bytes()?;
     assert!(matches!(
         Derivative::from_payload(&same_schema_bytes),
-        Err(LineageError::Malformed("source and target schema are the same"))
+        Err(LineageError::Malformed(
+            "source and target schema are the same"
+        ))
     ));
 
     let wrong_version = encode_canonical(&Value::Array(vec![
@@ -253,8 +287,25 @@ fn watch_registry_notifies_only_on_first_admission() {
         fields,
     };
 
-    assert_eq!(watches.fan_out(&submission, AdmitOutcome::Admitted(4)).len(), 1);
-    assert!(watches.fan_out(&submission, AdmitOutcome::Duplicate(4)).is_empty());
-    assert!(watches.fan_out(&submission, AdmitOutcome::Conflict).is_empty());
-    assert!(watches.fan_out(&submission, AdmitOutcome::StaleEpoch).is_empty());
+    assert_eq!(
+        watches
+            .fan_out(&submission, AdmitOutcome::Admitted(4))
+            .len(),
+        1
+    );
+    assert!(
+        watches
+            .fan_out(&submission, AdmitOutcome::Duplicate(4))
+            .is_empty()
+    );
+    assert!(
+        watches
+            .fan_out(&submission, AdmitOutcome::Conflict)
+            .is_empty()
+    );
+    assert!(
+        watches
+            .fan_out(&submission, AdmitOutcome::StaleEpoch)
+            .is_empty()
+    );
 }

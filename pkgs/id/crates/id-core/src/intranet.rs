@@ -94,6 +94,7 @@ impl NetworkMechanism {
 }
 
 /// An org identity-provider assertion as network evidence: who issued it and how
+///
 /// strongly the identity was established. The assertion's contents
 /// are not carried here — the boundary judges issuer and assurance.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,17 +367,13 @@ impl IntranetDeclaration {
         if self.ip_ranges.iter().any(|r| r.trim().is_empty()) {
             return Err(IntranetError::EmptyIdentity("ip range"));
         }
-        if self.overlay_peers.iter().any(std::string::String::is_empty) {
+        if self.overlay_peers.iter().any(String::is_empty) {
             return Err(IntranetError::EmptyIdentity("overlay peer"));
         }
-        if self
-            .mtls_identities
-            .iter()
-            .any(std::string::String::is_empty)
-        {
+        if self.mtls_identities.iter().any(String::is_empty) {
             return Err(IntranetError::EmptyIdentity("mTLS identity"));
         }
-        if self.idp_issuers.iter().any(std::string::String::is_empty) {
+        if self.idp_issuers.iter().any(String::is_empty) {
             return Err(IntranetError::EmptyIdentity("IdP issuer"));
         }
         if self
@@ -1005,6 +1002,7 @@ pub enum BreakGlassError {
 /// The break-glass capability in force for one declaration
 /// (§6.5). Stateless: the policy comes from the declaration, and a
 /// use produces both the gate record and its loud log entry.
+#[derive(Debug)]
 pub struct BreakGlass;
 
 impl BreakGlass {

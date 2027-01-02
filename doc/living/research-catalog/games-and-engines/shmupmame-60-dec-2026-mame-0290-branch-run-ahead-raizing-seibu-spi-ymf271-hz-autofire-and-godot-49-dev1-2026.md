@@ -16,21 +16,21 @@ Source: [Shmupmame WIP Changelog](https://shmupmame.wordpress.com/changelog/) (v
 ### Upstream Sync & Driver Fixes (Current MAME `0.290` Branch)
 
 - **CAVE CV1000 (`cv1k`):** Pulls timing updates from the current December 2026 MAME `0.290` branch (note: official MAME Release Dates wiki marks `0.290` as in-cycle as of Dec 22, 2026 per [MAME Release Dates](https://pleasuredome.miraheze.org/wiki/MAME_Release_Dates)).
-- **Konami GX:** Emulates the `ESC` chip for *Sexy Parodius*, *Salamander 2*, and *Gokujou Parodius*.
-- **Seibu SPI (*Raiden Fighters*, *Raiden Fighters 2*, *Raiden Fighters Jet*, *Viper Phase 1*):** Integrates a new `YMF271` sound core plus *Raiden Fighters Jet* speedup fixes.
-- **NMK16 & Jaleco Mega System 32 (`MS32`):** Fixes background bank and sound CPU clock for *Thunder Dragon 2* / *Macross II*, scroll and background bank for *Mustang*, and `MS32` sprite priority (*P-47 Aces*, *Gratia*, *Game Paradise*).
-- **Additional driver updates:** *Xexex* stage 4 boss colors, Irem/NEC CPU fixes (*Lethal Thunder*), SH-2 CPU fixes, and Sega ST-V video fixes.
+- **Konami GX:** Emulates the `ESC` chip for _Sexy Parodius_, _Salamander 2_, and _Gokujou Parodius_.
+- **Seibu SPI (_Raiden Fighters_, _Raiden Fighters 2_, _Raiden Fighters Jet_, _Viper Phase 1_):** Integrates a new `YMF271` sound core plus _Raiden Fighters Jet_ speedup fixes.
+- **NMK16 & Jaleco Mega System 32 (`MS32`):** Fixes background bank and sound CPU clock for _Thunder Dragon 2_ / _Macross II_, scroll and background bank for _Mustang_, and `MS32` sprite priority (_P-47 Aces_, _Gratia_, _Game Paradise_).
+- **Additional driver updates:** _Xexex_ stage 4 boss colors, Irem/NEC CPU fixes (_Lethal Thunder_), SH-2 CPU fixes, and Sega ST-V video fixes.
 
 ### Low-Latency & Input Design
 
-- **Scoped per-driver run-ahead:** Rather than blindly enabling global multi-frame run-ahead across arbitrary cores, `Shmupmame 6.0` applies bounded run-ahead only to sets where it removes internal lag without breaking gameplay side effects—explicitly adding **Raizing / 8ing** main sets: *Battle Garegga* (`bgaregga`), *Armed Police Batrider* (`batrider`, `batriderj`), and *Battle Bakraid* (`bbakraid`, `bbakraidj`). The changelog notes this trades CPU performance for latency with "no side effects otherwise."
-- **Reduced *Mars Matrix* input delay:** Cuts one frame of input delay and adds an optional autosword mapping on button 2 (mirroring the Dreamcast port).
-- **Toaplan sample audio backports:** Adds sample-based sound support for *Same! Same! Same!*, *Fire Shark*, *Vimana*, *Ghox*, and *Teki Paki* (crediting `thundermame` and `BPzeBanshee` for renaming MAME `v143` functions to `v148`).
+- **Scoped per-driver run-ahead:** Rather than blindly enabling global multi-frame run-ahead across arbitrary cores, `Shmupmame 6.0` applies bounded run-ahead only to sets where it removes internal lag without breaking gameplay side effects—explicitly adding **Raizing / 8ing** main sets: _Battle Garegga_ (`bgaregga`), _Armed Police Batrider_ (`batrider`, `batriderj`), and _Battle Bakraid_ (`bbakraid`, `bbakraidj`). The changelog notes this trades CPU performance for latency with "no side effects otherwise."
+- **Reduced _Mars Matrix_ input delay:** Cuts one frame of input delay and adds an optional autosword mapping on button 2 (mirroring the Dreamcast port).
+- **Toaplan sample audio backports:** Adds sample-based sound support for _Same! Same! Same!_, _Fire Shark_, _Vimana_, _Ghox_, and _Teki Paki_ (crediting `thundermame` and `BPzeBanshee` for renaming MAME `v143` functions to `v148`).
 - **Cabinet-ready autofire ergonomics:**
   - Persists autofire settings **per game** rather than globally.
   - Displays autofire rates in **Hz** in addition to raw frame-delay counts.
   - Supports **independent autofire rates** for main buttons vs. custom buttons (critical for arcade shmups with separate shot/rapid/bomb cadences).
-- **Artwork & set restoration:** Adds scanline overlays spaced every 4 lines and restores *1945k III* and *G-Stream G2020* (previously dropped in Shmupmame 4).
+- **Artwork & set restoration:** Adds scanline overlays spaced every 4 lines and restores _1945k III_ and _G-Stream G2020_ (previously dropped in Shmupmame 4).
 
 ## Relevance to ROC Arcade Catalog (`#28437`) & Host ABI
 
@@ -62,5 +62,5 @@ Source: [Godot Engine Download Archive](https://godotengine.org/download/archive
 ## Follow-Up Queue
 
 1. **MAME `0.290` official release notes:** Audit full `0.290` release changelog once published (beyond the `Shmupmame 6.0` branch sync).
-2. **`Seibu SPI` `YMF271` accuracy comparison:** Compare `Shmupmame 6.0`'s new `YMF271` sound core against upstream MAME `0.290` and FBNeo for *Raiden Fighters Jet*.
+2. **`Seibu SPI` `YMF271` accuracy comparison:** Compare `Shmupmame 6.0`'s new `YMF271` sound core against upstream MAME `0.290` and FBNeo for _Raiden Fighters Jet_.
 3. **Godot `4.9` dev→beta highlights:** Watch `4.9-dev2+` releases for rendering/WebGPU/Android changes impacting ROC Arcade tooling.

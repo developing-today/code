@@ -22,12 +22,12 @@ The note provides concrete size/latency measurements for Wasm vs. Chromium WebCr
 
 ## Cipher Suite Shift & Rationale
 
-| Layer | Before | Proposed Hybrid PQ (`pq` branch) | Notes |
-| --- | --- | --- | --- |
-| Identities & signatures | `Ed25519` | `MLDSA65-ECDSA-P384-SHA512` | `RFC 10073` composite (`P-384` variant instead of RFC default `P-256` per Dec 2, 2026 advisory) |
-| Group key agreement (BeeKEM) | `X25519` (NIKE) | `MLKEM768-ECDH-P384-SHA3-256` | Moves from DH NIKE to KEM; avoids `X-Wing` because `X-Wing` pairs with `X25519` |
-| Symmetric encryption | `XChaCha20-Poly1305` | `XChaCha20-Poly1305` | Unchanged; unaffected by advisory / quantum threat |
-| Hashing | `BLAKE3` | `BLAKE3` | Unchanged; retained for incremental verification & Wasm speed |
+| Layer                        | Before               | Proposed Hybrid PQ (`pq` branch) | Notes                                                                                           |
+| ---------------------------- | -------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Identities & signatures      | `Ed25519`            | `MLDSA65-ECDSA-P384-SHA512`      | `RFC 10073` composite (`P-384` variant instead of RFC default `P-256` per Dec 2, 2026 advisory) |
+| Group key agreement (BeeKEM) | `X25519` (NIKE)      | `MLKEM768-ECDH-P384-SHA3-256`    | Moves from DH NIKE to KEM; avoids `X-Wing` because `X-Wing` pairs with `X25519`                 |
+| Symmetric encryption         | `XChaCha20-Poly1305` | `XChaCha20-Poly1305`             | Unchanged; unaffected by advisory / quantum threat                                              |
+| Hashing                      | `BLAKE3`             | `BLAKE3`                         | Unchanged; retained for incremental verification & Wasm speed                                   |
 
 - **Why Category 3 (`65`/`768`):** Roughly equivalent to AES-192, matching the smallest ML-DSA composite paired with `P-384` in `RFC 10073` (no `ML-DSA-44 + P-384` composite exists). CNSA 2.0 (`ML-DSA-87` / `ML-KEM-1024`) was deemed unnecessarily expensive given that a structural break affects all lattice parameter sizes equally and `P-384` guards against that failure mode.
 - **Defense in depth:** Sync servers hold only `Relay` authority (store-and-forward ciphertext to authenticated principals proving at least `Relay` power) and already terminate TLS with Caddy's default `X25519MLKEM768` (since Caddy `2.10`).
@@ -38,18 +38,18 @@ The note provides concrete size/latency measurements for Wasm vs. Chromium WebCr
 PQ non-interactive key exchanges (`CSIDH`, `SWOOSH`, `MIKE`) remain young, large, slow, or unstandardized, so BeeKEM moves directly to a KEM:
 
 1. **DH (NIKE):** Alice combines `a` with Bob's `B` to derive `k`, locks new parent secret `p` under `k`, sends the box. Later, Alice can recompute `k` from `(a, B)` and reopen the same box.
-2. **KEM:** Alice encapsulates to Bob's public key `B`, producing fresh `(k, ct)`. Because re-encapsulating yields a *different* `k`, Alice **cannot** recompute `k` later. She must therefore encrypt a second copy of `p` under a key derived from her own secret `a` (**the child seal**) and send both the box and capsule `ct` to Bob.
+2. **KEM:** Alice encapsulates to Bob's public key `B`, producing fresh `(k, ct)`. Because re-encapsulating yields a _different_ `k`, Alice **cannot** recompute `k` later. She must therefore encrypt a second copy of `p` under a key derived from her own secret `a` (**the child seal**) and send both the box and capsule `ct` to Bob.
 3. **Tree shape preserved:** The tree topology stays identical, while update steps and message counts grow modestly. **Relays do not perform BeeKEM operations**, sparing high-throughput relay nodes from this CPU cost.
 
 ## Payload Size & Runtime Cost Measurements (Lab Note #09)
 
-| Artifact | Classical | Hybrid PQ (`ML-DSA-65`/`ML-KEM-768` + `P-384`) | Growth |
-| --- | --- | --- | --- |
-| Identity (verifying key) | `32 bytes` | `~2 KB` | ~64× |
-| Signature | `64 bytes` | `~3.4 KB` | ~53× |
-| Prekey / BeeKEM node key | `32 bytes` | `~1.3 KB` | ~41× |
-| BeeKEM update (256 members) | `~2.3 KB` | `~30 KB` | ~13× (`P-384` adds only ~7% over pure PQ) |
-| Signed Keyline delegation | `~170 bytes` | `~9.6 KB` | > 50× |
+| Artifact                    | Classical    | Hybrid PQ (`ML-DSA-65`/`ML-KEM-768` + `P-384`) | Growth                                    |
+| --------------------------- | ------------ | ---------------------------------------------- | ----------------------------------------- |
+| Identity (verifying key)    | `32 bytes`   | `~2 KB`                                        | ~64×                                      |
+| Signature                   | `64 bytes`   | `~3.4 KB`                                      | ~53×                                      |
+| Prekey / BeeKEM node key    | `32 bytes`   | `~1.3 KB`                                      | ~41×                                      |
+| BeeKEM update (256 members) | `~2.3 KB`    | `~30 KB`                                       | ~13× (`P-384` adds only ~7% over pure PQ) |
+| Signed Keyline delegation   | `~170 bytes` | `~9.6 KB`                                      | > 50×                                     |
 
 - **Where the CPU cost lives:** Most byte overhead comes from lattices, while most **time** overhead comes from `P-384` (1.5× operand width + Chromium lacks hand-tuned P-384 paths equivalent to P-256). A 256-member hybrid BeeKEM update takes **2–5× longer** than pure PQ (~**8–12 ms** natively), triggered only on membership/key changes rather than per-edit.
 - **WebCrypto performance flip:**
@@ -66,12 +66,12 @@ Because append-only CRDTs retain membership/delegation history indefinitely (CAL
 
 Combined effect modeled in Lab Note #09 (**1,000 identities, 2,000 delegations & revocations**):
 
-| Strategy | Estimated Total Size | Share of Naive |
-| --- | --- | --- |
-| Naive per-certificate keys + sigs | `19.1 MB` | `100%` |
-| Batch signatures only | `13.0 MB` | `68%` |
-| Identifier table only | `8.90 MB` | `47%` |
-| **Identifier table + batch signatures** | **`2.78 MB`** | **`15%`** |
+| Strategy                                | Estimated Total Size | Share of Naive |
+| --------------------------------------- | -------------------- | -------------- |
+| Naive per-certificate keys + sigs       | `19.1 MB`            | `100%`         |
+| Batch signatures only                   | `13.0 MB`            | `68%`          |
+| Identifier table only                   | `8.90 MB`            | `47%`          |
+| **Identifier table + batch signatures** | **`2.78 MB`**        | **`15%`**      |
 
 ## Versioned Protocol IDs vs. Cryptographic Agility
 
