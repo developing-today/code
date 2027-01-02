@@ -1923,3 +1923,64 @@ body[data-cabinet="play"] .tool-form {
   outline: 2px solid currentColor;
   outline-offset: -2px;
 }
+
+.touch-cells.masyu {
+  gap: 0;
+  direction: ltr;
+}
+#surface .touch-screen .masyu .touch-cell {
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  box-shadow: none;
+}
+.masyu :is(.dot, .pearl)::before,
+.masyu button::before {
+  content: "";
+  position: absolute;
+  inset: 40%;
+  border-radius: 50%;
+  background: #9cb4cf;
+  z-index: 1;
+}
+.masyu .pearl::before {
+  inset: 12%;
+  background: white;
+  border: 2px solid white;
+}
+.masyu .black::before {
+  background: black;
+}
+.masyu button::before {
+  inset: 46% 14%;
+  border-radius: 3px;
+  z-index: auto;
+}
+.masyu .down::before {
+  inset: 14% 46%;
+}
+.masyu .on::before {
+  inset: 40% -50%;
+  background: #79f7d7;
+}
+.masyu .down.on::before {
+  inset: -50% 40%;
+}
+@media (hover: hover) and (pointer: fine) {
+  #surface .touch-screen .masyu button:hover {
+    background: #305477;
+  }
+}
+#surface .touch-screen .masyu button:focus-visible {
+  background: #305477;
+  outline: 2px solid #ffd86b;
+  outline-offset: -2px;
+}
+
+/* Keep coordinate entry alongside the board without stretching each action. */
+.tool-form:has(~ #surface .masyu) {
+  align-content: start;
+}
+.tool-form:has(~ #surface .masyu) form {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}

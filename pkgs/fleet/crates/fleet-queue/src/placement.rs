@@ -967,11 +967,11 @@ pub fn decide(
         }
     }
 
-    // Tier 1 — free GitHub-hosted Actions capacity. Balance owners by
-    // live load first, then use the least-recently-used owner to
-    // distribute idle bursts evenly across accounts. Within an owner,
-    // prefer its Fleet runner repo so followups can reuse that cache.
-    let mut tier1: Vec<(i64, i64, i64, i64, String)> = Vec::new();
+    // Tier 1 — free GitHub-hosted Actions capacity. Rank measured
+    // occupancy with a small optional owner bias (not a capacity
+    // adjustment), then prefer the unbiased owner at an adjusted tie.
+    // Rotate owners with equal scores/bias by last dispatch.
+    let mut tier1: Vec<(i64, i64, i64, i64, i64, String)> = Vec::new();
     // Eligible surfaces whose owner load could not be fully read
     // (and is not proven saturated): they carry no numeric estimate,
     // but stay placeable under the unknown-capacity rule below.
@@ -994,13 +994,23 @@ pub fn decide(
                 let owner = surf_str(s, "owner");
                 let (running, queued) = ctx.owner_load.get(owner).copied().unwrap_or((0, 0));
                 let load = running.saturating_add(queued);
+                // A virtual slot is deliberately bounded: the owner never
+                // loses real capacity and a materially smaller load wins.
+                let bias = registry["owners"][owner]["placement_load_bias_slots"]
+                    .as_i64()
+                    .unwrap_or(0)
+                    .clamp(0, 1);
+                let adjusted_load = load.saturating_add(bias);
+                reasoning.push(format!(
+                    "tier1 score {id}: measured={load}, bias={bias}, adjusted={adjusted_load}"
+                ));
                 let owner_last = ctx.owner_last_dispatch.get(owner).copied().unwrap_or(0);
                 let surface_last = ctx.surface_last_dispatch.get(&id).copied().unwrap_or(0);
                 let priority = s
                     .get("selection_priority")
                     .and_then(Value::as_i64)
                     .unwrap_or(50);
-                tier1.push((load, owner_last, priority, surface_last, id));
+                tier1.push((adjusted_load, bias, owner_last, priority, surface_last, id));
             } else {
                 reasoning.push(format!("tier1 unavailable {id}: no free account slots"));
             }
@@ -1022,10 +1032,11 @@ pub fn decide(
                 .then_with(|| a.2.cmp(&b.2))
                 .then_with(|| a.3.cmp(&b.3))
                 .then_with(|| a.4.cmp(&b.4))
+                .then_with(|| a.5.cmp(&b.5))
         });
-        let sid = tier1[0].4.clone();
+        let sid = tier1[0].5.clone();
         reasoning.push(format!(
-            "tier1 pick {sid}: least-loaded eligible owner, with idle owners rotated by last dispatch"
+            "tier1 pick {sid}: lowest adjusted eligible owner load, then owner bias and last dispatch"
         ));
         let surface = find_surface(registry, &sid).unwrap().clone();
         return Ok((adapter_for(&surface), reasoning));
@@ -2623,6 +2634,7 @@ mod tests {
 
     struct FakeGh {
         tokens_ok: bool,
+        target_private: Option<bool>,
         workflow_runs: Vec<Value>,
         post_runs: Vec<Value>,
         runs_by_id: Map2<i64, Value>,
@@ -2644,6 +2656,7 @@ mod tests {
         fn default() -> Self {
             FakeGh {
                 tokens_ok: true,
+                target_private: None,
                 workflow_runs: Vec::new(),
                 post_runs: Vec::new(),
                 runs_by_id: Map2::new(),
@@ -2691,6 +2704,11 @@ mod tests {
                     .borrow_mut()
                     .push((path.to_string(), body.cloned().unwrap_or(Value::Null)));
                 return Ok((204, json!({})));
+            }
+            if path == "/repos/developing-today/code" {
+                if let Some(private) = self.target_private {
+                    return Ok((200, json!({"private": private})));
+                }
             }
             if path.contains("/runs?event=workflow_dispatch") {
                 // Runs created by a dispatch (post_runs) become
@@ -2844,7 +2862,16 @@ mod tests {
     }
 
     fn ctx(load: &[(&str, (i64, i64))], blacksmith_used: f64, laptop_busy: bool) -> Ctx {
-        let owners = registry()["owners"].clone();
+        ctx_for(&registry(), load, blacksmith_used, laptop_busy)
+    }
+
+    fn ctx_for(
+        reg: &Value,
+        load: &[(&str, (i64, i64))],
+        blacksmith_used: f64,
+        laptop_busy: bool,
+    ) -> Ctx {
+        let owners = reg["owners"].clone();
         let owner_load: HashMap<String, (i64, i64)> =
             load.iter().map(|(k, v)| (k.to_string(), *v)).collect();
         // Fixtures state load as fact, so coverage is measured for
@@ -2929,6 +2956,119 @@ mod tests {
             false,
         );
         assert_eq!(pick(&reg, &job(), &c, &gh).as_deref(), Some("org-run"));
+    }
+
+    #[test]
+    fn tier1_small_owner_bias_preserves_fallback_and_affinity() {
+        let mut reg = registry();
+        reg["owners"]["developing-today"]["placement_load_bias_slots"] = json!(1);
+        let gh = FakeGh::default();
+        let mut c = ctx(
+            &[("dezren39", (1, 0)), ("developing-today", (1, 0))],
+            0.0,
+            false,
+        );
+        c.owner_last_dispatch.insert("dezren39".to_string(), 100);
+        // Even with a more recent dispatch, prefer personal at equal load.
+        assert_eq!(
+            pick(&reg, &job(), &c, &gh).as_deref(),
+            Some("fleet-personal")
+        );
+        c.owner_load.insert("dezren39".to_string(), (2, 0));
+        c.owner_load_coverage
+            .get_mut("dezren39")
+            .unwrap()
+            .known_running = 2;
+        // Prefer personal at a one-slot difference, but no further.
+        assert_eq!(
+            pick(&reg, &job(), &c, &gh).as_deref(),
+            Some("fleet-personal")
+        );
+        c.owner_load.insert("dezren39".to_string(), (3, 0));
+        c.owner_load_coverage
+            .get_mut("dezren39")
+            .unwrap()
+            .known_running = 3;
+        assert_eq!(pick(&reg, &job(), &c, &gh).as_deref(), Some("org-run"));
+
+        let c = ctx(
+            &[("dezren39", (40, 0)), ("developing-today", (19, 0))],
+            0.0,
+            false,
+        );
+        // The bias does not subtract the organization's final real slot.
+        assert_eq!(pick(&reg, &job(), &c, &gh).as_deref(), Some("org-run"));
+
+        let c = ctx(
+            &[("dezren39", (0, 0)), ("developing-today", (1, 0))],
+            0.0,
+            false,
+        );
+        let mut followup = job();
+        followup.preferred_surface = Some("org-run".to_string());
+        assert_eq!(pick(&reg, &followup, &c, &gh).as_deref(), Some("org-run"));
+        let mut pinned = job();
+        pinned.surface_pin = Some("org-run".to_string());
+        assert_eq!(pick(&reg, &pinned, &c, &gh).as_deref(), Some("org-run"));
+
+        let mut restricted = job();
+        restricted.repo = "developing-today/opencode".to_string();
+        assert_eq!(pick(&reg, &restricted, &c, &gh).as_deref(), Some("org-run"));
+    }
+
+    #[test]
+    fn shipped_registry_prefers_alternate_owners_without_changing_caps() {
+        let reg: Value = serde_json::from_str(EMBEDDED_REGISTRY).unwrap();
+        assert_eq!(
+            reg["owners"]["developing-today"]["placement_load_bias_slots"],
+            1
+        );
+        assert_eq!(reg["owners"]["developing-today"]["concurrent_jobs_cap"], 20);
+        assert_eq!(
+            reg["owners"]["developing-today-forks"]["concurrent_jobs_cap"],
+            20
+        );
+        assert_eq!(reg["owners"]["dezren39"]["concurrent_jobs_cap"], 40);
+        for owner in ["developing-today-forks", "dezren39"] {
+            assert_eq!(
+                reg["owners"][owner]["placement_load_bias_slots"]
+                    .as_i64()
+                    .unwrap_or(0),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn shipped_bias_prefers_forks_only_for_verified_public_targets() {
+        let reg: Value = serde_json::from_str(EMBEDDED_REGISTRY).unwrap();
+        let c = ctx_for(
+            &reg,
+            &[
+                ("dezren39", (40, 0)),
+                ("developing-today-forks", (1, 0)),
+                ("developing-today", (1, 0)),
+            ],
+            0.0,
+            false,
+        );
+        let public = FakeGh {
+            user_token: Some("user-token".to_string()),
+            target_private: Some(false),
+            ..FakeGh::default()
+        };
+        assert_eq!(
+            pick(&reg, &job(), &c, &public).as_deref(),
+            Some("fleet-forks")
+        );
+        let private = FakeGh {
+            target_private: Some(true),
+            ..public
+        };
+        assert_eq!(
+            pick(&reg, &job(), &c, &private).as_deref(),
+            Some("fleet-org")
+        );
     }
 
     #[test]

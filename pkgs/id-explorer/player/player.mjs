@@ -3031,7 +3031,7 @@ function drawPlayer(preserve, steering) {
     }
   }
   if (kind === "screen" || kind === "text") {
-    const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
+    const columns = parsed.width || Math.max(1,...(parsed.text ?? "").split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
     if (game && id!=="river-crossing") {
