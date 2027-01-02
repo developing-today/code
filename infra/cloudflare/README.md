@@ -168,3 +168,11 @@ the developing.today redirect target is HTTPS. Deliberately not
 here: TLSA/DANE (belongs in the MX host's zone, MXroute's),
 MTA-STS (needs a policy host first), HTTPS/SVCB records
 (Cloudflare generates them for proxied names).
+
+## Dual accounts (#37268)
+
+Both Cloudflare accounts set up, switchover by DNS delegation —
+design, partition, state constraints, and runbook in
+[`DUAL-ACCOUNT.md`](DUAL-ACCOUNT.md); IaC in `dual_account.tf`,
+automation in `switchover.py`. Gated no-op until the personal
+token lands (#37263).
