@@ -2,10 +2,18 @@
 // WebSockets, service workers, or remote writes; compare two fresh contexts.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { allowed, parseArgs } from "./public-player-interactions.mjs";
 import { TAP_CASES } from "./tap-browser.mjs";
 
-const version = parseArgs(process.argv.slice(2));
+const args=process.argv.slice(2);
+const candidateMorris=args[0]==="--candidate-morris";
+if(candidateMorris) args.shift();
+const version = parseArgs(args);
+// Candidate-only browser rehearsal: serve exactly one local renderer
+// module in this isolated page. Actual-public mode never overrides assets.
+const overlay = candidateMorris ? await readFile(new URL("../player/club/boards.mjs",import.meta.url)) : null;
+let overlayLoads=0;
 const origin = "https://id-launchpad.developing-today.workers.dev";
 const get = async path => {
   const r = await fetch(origin+path, { credentials: "omit", cache: "no-store",
@@ -21,7 +29,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-cor
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const receipts = [];
 try {
-  for (const [id, steps] of TAP_CASES) {
+  for (const [id, steps] of (candidateMorris ? TAP_CASES.filter(([id])=>id==="morris-mill") : TAP_CASES)) {
     const entries = catalog.filter(row => row.id === id);
     assert.equal(entries.length, 1, id);
     const entry = entries[0];
@@ -38,6 +46,10 @@ try {
         if (!allowed(req.method(), req.url())) {
           blocked.push({ method: req.method(), path: new URL(req.url()).pathname });
           return route.abort();
+        }
+        if (overlay && new URL(req.url()).pathname === "/try/player/club/boards.mjs") {
+          overlayLoads++;
+          return route.fulfill({status:200,contentType:"text/javascript",body:overlay});
         }
         return route.continue();
       });
@@ -127,4 +139,7 @@ try {
   }
 } finally { await browser.close(); }
 for (const r of receipts) console.log(JSON.stringify(r));
-console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
+if(candidateMorris) {
+  assert.ok(overlayLoads>=2,"candidate renderer not loaded in both contexts");
+  console.log("CANDIDATE_MORRIS_TOUCH_OK", receipts.length, digest(overlay));
+} else console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
