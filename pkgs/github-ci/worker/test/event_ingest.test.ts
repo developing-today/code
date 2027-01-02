@@ -3,7 +3,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fetchMock } from "./fetch-mock";
 import worker from "../src/index";
 import { FLEET_REPOS } from "../src/policy";
-import { buildPrRow, isMirrorMetaStale, MIRROR_DDL } from "../src/mirror";
+import { buildPrRow, isMirrorMetaStale, MIRROR_DDL, resetMirrorSchemaMemoForTests } from "../src/mirror";
+import { resetDdlMemoForTests } from "../src/turso";
 import {
   DELIVERY_PROCESSING_LEASE_MS,
   claimDelivery,
@@ -82,6 +83,8 @@ beforeAll(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   fetchMock.assertNoPendingInterceptors();
+  resetDdlMemoForTests();
+  resetMirrorSchemaMemoForTests();
 });
 
 describe("F1: FLEET_REPOS drift fix", () => {
