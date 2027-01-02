@@ -599,7 +599,10 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   // AI router (pkgs/mcpx/worker/src/ai-mcp.ts, #37170)
   ["ai.rerank", { scopes: ["ai:rerank"], params: ["query", "documents", "top_k"], required: ["query", "documents"] }],
   ["ai.embed", { scopes: ["ai:embed"], params: ["text", "texts", "space"], required: [] }],
-  ["ai.decision", { scopes: ["ai:decision"], params: ["state", "questions", "quality"], required: ["state", "questions"] }],
+  [
+    "ai.decision",
+    { scopes: ["ai:decision"], params: ["state", "questions", "quality"], required: ["state", "questions"] },
+  ],
   ["ai.batch_submit", { scopes: ["ai:batch"], params: ["items"], required: ["items"] }],
   ["ai.batch_retrieve", { scopes: ["ai:batch"], params: ["job_id"], required: ["job_id"] }],
   ["ai.usage", { scopes: ["ai:usage"], params: [], required: [] }],

@@ -290,7 +290,7 @@ def build_report(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     argparse.ArgumentParser(
-        prog="queue_checkpoint_mismatch_classification.py"
+        prog="queue_checkpoint_mismatch_classification.py", allow_abbrev=False
     ).parse_args(argv)
     return argparse.Namespace()
 

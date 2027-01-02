@@ -765,10 +765,17 @@ export function drawRetro(ctx,id,view,state,_bind,vertical=false) {
   }
   if (!Object.hasOwn(drawers,id) || !state) return false;
   const screen=typeof view==="string" && view.startsWith("{") ? JSON.parse(view) : view;
-  const lines=typeof screen==="string" ? screen.split("\n") : screen?.rows;
+  let lines=typeof screen==="string" ? screen.split("\n") : screen?.rows;
   if (!Array.isArray(lines)) return false;
   const minimum=id==="chip8"?32:id==="trio-drop"?14:id==="orbit"?5:id==="cloud-cobbler"?3:21;
   if (lines.length<minimum || lines.some(line=>typeof line!=="string")) return false;
+  // Paddle Ball includes status and help text above/below the 40x20
+  // court. The older view had one header; never paint prose as cells.
+  if (id==="paddle-ball") {
+    const rows=lines.filter(line=>/^[ #:O]{40}$/.test(line));
+    if (rows.length!==20) return false;
+    lines=["",...rows];
+  }
   ctx.save();
   try {
     if (vertical && id==="pacifism") portraitArena(ctx,id,state,lines,screen);

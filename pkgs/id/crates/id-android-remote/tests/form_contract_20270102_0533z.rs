@@ -171,7 +171,11 @@ fn form_tracker_handles_multi_reissue_chain_idle_settle_and_fresh_presentation()
     assert_eq!(reissued_c.form.presentation_token.as_deref(), Some(TOKEN_C));
 
     // Answer 3 -> Accepted -> Closed for view_a.
-    let ans_3 = form_result_frame(&reissued_c.form, "submit", as_map(json!({ "status": "ok" }))?)?;
+    let ans_3 = form_result_frame(
+        &reissued_c.form,
+        "submit",
+        as_map(json!({ "status": "ok" }))?,
+    )?;
     tracker.answered(&ans_3, Some(&view_a));
     tracker.settle(&FormStatus {
         form_id: "checkin".to_owned(),
@@ -193,8 +197,8 @@ fn form_tracker_handles_multi_reissue_chain_idle_settle_and_fresh_presentation()
 
 #[test]
 fn cancel_strips_invalid_values_and_tokenless_form_is_rejected() -> Result<()> {
-    let mut form = presented_form(&sample_form_surface(TOKEN_A))
-        .context("expected valid presented form")?;
+    let mut form =
+        presented_form(&sample_form_surface(TOKEN_A)).context("expected valid presented form")?;
 
     // Cancel must ignore collected values even if they violate branch/range rules.
     let cancel_frame = form_result_frame(
