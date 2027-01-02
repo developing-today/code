@@ -52,6 +52,12 @@ export interface HostedEnv {
    * this Worker was deployed from. Absent -> /version answers
    * "unknown", never a guessed value. */
   VERSION?: string;
+  /** Atlas loop scheduler kill switch (#37326/#37340): the
+   * fleet-hosted cron dispatches due atlas workflows because
+   * GitHub schedule events shed repo-wide. Plain var, not a
+   * secret; absent or anything but "0" leaves it enabled in the
+   * production binding shape. */
+  ATLAS_SCHEDULER_ENABLED?: string;
   RP_ISSUER?: string;
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
@@ -485,6 +491,10 @@ export interface HostedConfig {
    * reports it so the live readback gate can check one public
    * flag instead of reading code. */
   feedKvBound: boolean;
+  /** Atlas scheduler kill switch state (#37326/#37340): false only
+   * when ATLAS_SCHEDULER_ENABLED="0". Reported as a health boolean
+   * so a silent scheduler is diagnosable without log access. */
+  atlasSchedulerEnabled: boolean;
   /** Base URL for #32234 replica freshness reader (defaults to https://git.security.cab). */
   rehostBaseUrl: string;
   /** Optional owner/name allowlist ceiling for fleet.* MCP tools (null = not restricted globally). */
@@ -761,6 +771,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
     feedKvBound: env.FEED_KV != null,
+    atlasSchedulerEnabled: env.ATLAS_SCHEDULER_ENABLED !== "0",
     rehostBaseUrl: parseRehostBaseUrl(env.REHOST_BASE_URL),
     mcpAllowedRepos: parseMcpAllowedRepos(env.MCP_ALLOWED_REPOS),
     mcpServicePolicies: parseMcpServicePolicies(env.MCP_SERVICE_POLICIES_JSON),
