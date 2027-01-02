@@ -154,10 +154,10 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 
 ### Manifest (`app.toml`) Audit
 
-- **Run:** `20270102-090300z` (`2027-01-02T09:03:00Z` / `2027-01-02T03:03:00-06:00`)
-- **Model:** `Gemini (executing runtime exposes only the generic model name Gemini)`
-- **Selection seed:** `Gemini|2027-01-02T09:03:00Z|2027-01-02T03:03:00-0600`
-- **Base SHA:** `b8db97568ee4f946925d06ed0b147e990909e9cf`
+- **Run:** `20270102-120605z` (`2027-01-02T12:06:05Z` / `2027-01-02T06:06:05-06:00`)
+- **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
+- **Selection seed:** `Gemini|2027-01-02T12:06:05Z`
+- **Base SHA:** `e0512dcc7c4bd42958c7641c8ca324822588297f`
 - **Parity:** `id = "atc-sequencing"`, `name = "Tower Control"`, `version = "0.1.0"`, `purity = "impure"`, `permissions = ["time.tick"]`, `wants` at `game/Game.roc:478-485` (`time.tick:<speed>` 1000/800/600..300 ms while active, `{}` when paused/finished), `records` at `game/Game.roc:487-493` (`app_id: "atc-sequencing"`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`), `build-midway.sh` wrappers at `L9`, and `33` col-0 `expect` checks in `game/Game.roc` (907 lines, `L567-902`).
 - **Notes:** No semantic or schema drift found between `app.toml` and `game/Game.roc`.
 - **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
