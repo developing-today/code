@@ -223,6 +223,15 @@ RARE_LABELS = [
 def anchored(label: str, doc: list[str]) -> bool:
     return bool(ANCHORS.get(label, set()) & set(doc))
 
+
+def strong_title_anchor(label: str, title: str) -> bool:
+    # Cycle 4: the label name itself in the title is decisive evidence
+    # even when the session is otherwise near-empty (e.g. GitHub-ingested
+    # titles "developing-today/code#35002", "fix(mcpx): ..."). Generic
+    # anchor terms in a short title do not qualify.
+    return label in set(tokenize(title or ""))
+
+
 def parse_labels(raw) -> list[str]:
     try:
         val = json.loads(raw or "[]")
@@ -525,11 +534,14 @@ def main(argv=None) -> int:
             evidence = len(set(tokenize((row.get("title") or "") + " " + (row.get("text") or ""))))
             # Near-empty sessions ("Nothing to report") carry no topic
             # evidence; predicting from client/kind alone is bias, not
-            # classification. Leave them empty and count as remaining.
-            if evidence < 8:
-                chosen, ranked = [], models[field].predict(doc, 2.0)[1]
-            else:
-                chosen, ranked = models[field].predict(doc, args.threshold)
+            # classification. Leave them empty and count as remaining --
+            # unless the predicted label name itself is in the title
+            # (strong_title_anchor), which is decisive on its own.
+            chosen, ranked = models[field].predict(doc, args.threshold)
+            if evidence < 8 and not (
+                    chosen and strong_title_anchor(chosen[0][0],
+                                                  row.get("title") or "")):
+                chosen = []
             predictions.append({
                 "session_id": row["id"], "field": field,
                 "labels": [lab for lab, _ in chosen],
