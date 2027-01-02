@@ -124,11 +124,14 @@ Draft : {
     has_recurrence_id : Bool,
     recurrence_id : U64,
     recurrence_is_date : Bool,
+    recurrence_zone : Str,
     cancelled : Bool,
     exact_utc_start : Bool,
     exact_utc_end : Bool,
     exact_date_start : Bool,
     exact_date_end : Bool,
+    exact_named_start : Bool,
+    exact_named_end : Bool,
 }
 
 Rule : {
@@ -1388,11 +1391,14 @@ empty_draft = {
     has_recurrence_id: Bool.False,
     recurrence_id: 0,
     recurrence_is_date: Bool.False,
+    recurrence_zone: "",
     cancelled: Bool.False,
     exact_utc_start: Bool.False,
     exact_utc_end: Bool.False,
     exact_date_start: Bool.False,
     exact_date_end: Bool.False,
+    exact_named_start: Bool.False,
+    exact_named_end: Bool.False,
 }
 
 ## Split on LF and drop a trailing CR from each physical line.
@@ -1532,7 +1538,7 @@ apply_property = |draft, prop| {
         "DTSTART" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone, exact_utc_start: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID"), exact_date_start: stamp.all_day and exact_date_property(prop) }
+                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone, exact_utc_start: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID"), exact_date_start: stamp.all_day and exact_date_property(prop), exact_named_start: exact_named_property(prop, stamp) }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -1540,7 +1546,7 @@ apply_property = |draft, prop| {
         "DTEND" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone, exact_utc_end: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID"), exact_date_end: stamp.all_day and exact_date_property(prop) }
+                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone, exact_utc_end: exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID"), exact_date_end: stamp.all_day and exact_date_property(prop), exact_named_end: exact_named_property(prop, stamp) }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -1576,10 +1582,10 @@ apply_property = |draft, prop| {
         "RECURRENCE-ID" => {
             marked = { ..draft, has_recurrence_id: Bool.True }
             stamp = parse_stamp(prop)
-            if draft.has_recurrence_id or List.any(prop.params, |p| p.key == "RANGE" or p.key == "TZID") or !stamp.ok or stamp.zone != "" or !(if stamp.all_day { exact_date_property(prop) } else { exact_utc_stamp(prop.value) }) {
+            if draft.has_recurrence_id or List.any(prop.params, |p| p.key == "RANGE") or !stamp.ok or !(if stamp.all_day { exact_date_property(prop) } else if stamp.zone != "" { exact_named_property(prop, stamp) } else { exact_utc_stamp(prop.value) and !List.any(prop.params, |p| p.key == "TZID") }) {
                 note_problem(marked, "recurrence_id")
             } else {
-                { ..marked, recurrence_id: stamp.minute, recurrence_is_date: stamp.all_day }
+                { ..marked, recurrence_id: stamp.minute, recurrence_is_date: stamp.all_day, recurrence_zone: stamp.zone }
             }
         }
         "STATUS" => { ..draft, cancelled: upper_str(prop.value) == "CANCELLED" }
@@ -1812,8 +1818,8 @@ admit_draft = |tally, draft| {
     }
 }
 
-# Detached-instance profiles are exact UTC timed or explicit all-day DATE.
-# Named zones, ranges and alarms remain explicitly refused.
+# Detached-instance profiles preserve exact UTC, DATE or same named wall time.
+# Pinned-zone gaps, pre-rule dates, ranges and alarms remain refused.
 exact_utc_stamp : Str -> Bool
 exact_utc_stamp = |value| {
     bytes = Str.to_utf8(value)
@@ -1824,6 +1830,15 @@ exact_date_property : Property -> Bool
 exact_date_property = |prop| {
     upper_str(param_value(prop, "VALUE")) == "DATE" and List.len(Str.to_utf8(prop.value)) == 8 and !List.any(prop.params, |p| p.key == "TZID")
 }
+
+exact_named_property : Property, Stamp -> Bool
+exact_named_property = |prop, stamp| {
+    bytes = Str.to_utf8(prop.value)
+    stamp.zone != "" and !stamp.all_day and List.len(bytes) == 15 and RocText.byte_at(bytes, 13) == 48 and RocText.byte_at(bytes, 14) == 48 and named_wall_valid(stamp.zone, stamp.minute)
+}
+
+named_wall_valid : Str, U64 -> Bool
+named_wall_valid = |zone, minute| civil_from_days(minute / minutes_per_day).year >= zone_since(zone) and wall_time_exists(zone, minute)
 
 skip_exception : Tally -> Tally
 skip_exception = |tally| {
@@ -1837,7 +1852,7 @@ admit_exception = |tally, d, masters, detached, accepted| {
     duplicate = List.len(List.keep_if(detached, |other| other.uid == d.uid and other.recurrence_id == d.recurrence_id)) != 1
     same_masters = List.keep_if(masters, |m| m.uid == d.uid)
     master_count = List.len(same_masters)
-    exact_master = List.all(same_masters, |m| if d.recurrence_is_date { m.exact_date_start and (!m.has_end or m.exact_date_end) } else { m.exact_utc_start and (!m.has_end or m.exact_utc_end) })
+    exact_master = List.all(same_masters, |m| if d.recurrence_is_date { m.exact_date_start and (!m.has_end or m.exact_date_end) } else if d.recurrence_zone != "" { m.start_zone == d.recurrence_zone and m.exact_named_start and (!m.has_end or (m.end_zone == d.recurrence_zone and m.exact_named_end)) } else { m.exact_utc_start and (!m.has_end or m.exact_utc_end) })
     group_count = List.len(List.keep_if(detached, |other| other.uid == d.uid))
     if d.uid == "" or d.problem != "" or duplicate or master_count != 1 or !exact_master or group_count > 366 or !List.any(accepted, |uid| uid == d.uid) or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
         skip_exception(tally)
@@ -1846,11 +1861,13 @@ admit_exception = |tally, d, masters, detached, accepted| {
             Err(_) => skip_exception(tally)
             Ok(master) => {
                 original = d.recurrence_id
-                allowed = master.tzid == "" and master.all_day == d.recurrence_is_date and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and List.len(master.exceptions) < 366 and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
-                duration = if d.has_duration { d.duration } else if d.has_end and d.end > d.start { d.end - d.start } else { master.duration }
-                exact_start = if master.all_day { d.exact_date_start } else { d.exact_utc_start }
-                exact_end = if master.all_day { d.exact_date_end } else { d.exact_utc_end }
-                valid_move = d.has_start and exact_start and d.all_day == master.all_day and d.start_zone == "" and (!d.has_end or (exact_end and d.end_zone == "" and d.end > d.start)) and !(d.has_end and d.has_duration) and duration > 0 and (!master.all_day or duration % minutes_per_day == 0) and duration <= 18446744073709551615 - d.start
+                allowed = master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and List.len(master.exceptions) < 366 and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
+                start_utc = to_utc(d.start_zone, d.start)
+                end_utc = to_utc(d.end_zone, d.end)
+                duration = if d.has_duration { d.duration } else if d.has_end and end_utc > start_utc { end_utc - start_utc } else { master.duration }
+                exact_start = if master.all_day { d.exact_date_start } else if master.tzid != "" { d.exact_named_start } else { d.exact_utc_start }
+                exact_end = if master.all_day { d.exact_date_end } else if master.tzid != "" { d.exact_named_end } else { d.exact_utc_end }
+                valid_move = d.has_start and exact_start and d.all_day == master.all_day and d.start_zone == master.tzid and (!d.has_end or (exact_end and d.end_zone == master.tzid and end_utc > start_utc)) and !(d.has_end and d.has_duration) and duration > 0 and (!master.all_day or duration % minutes_per_day == 0) and duration <= 18446744073709551615 - start_utc
                 if !allowed or (!d.cancelled and !valid_move) {
                     skip_exception(tally)
                 } else {
@@ -1995,7 +2012,7 @@ export_ics = |events| {
     header = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//developing-today//id cal-personal//EN", "CALSCALE:GREGORIAN"]
     used_zones = List.fold(events, [], |acc, e| if e.tzid == "" or List.any(acc, |z| z == e.tzid) { acc } else { List.append(acc, e.tzid) })
     timezones = List.fold(used_zones, [], |acc, z| List.concat(acc, vtimezone_lines(z)))
-    body = List.fold(events, [], |acc, e| List.concat(List.concat(acc, event_lines(e)), List.fold(e.exceptions, [], |lines, x| List.concat(lines, exception_lines(e.uid, e.all_day, x)))))
+    body = List.fold(events, [], |acc, e| List.concat(List.concat(acc, event_lines(e)), List.fold(e.exceptions, [], |lines, x| List.concat(lines, exception_lines(e.uid, e.all_day, e.tzid, x)))))
     lines = List.concat(List.concat(List.concat(header, timezones), body), ["END:VCALENDAR"])
     Str.join_with(List.map(lines, fold_line), "")
 }
@@ -2042,11 +2059,11 @@ event_lines = |e| {
     )
 }
 
-exception_lines : Str, Bool, CalendarException -> List(Str)
-exception_lines = |uid, all_day, x| {
-    identity = if all_day { "RECURRENCE-ID;VALUE=DATE:${fmt_ics_date(x.original / minutes_per_day)}" } else { "RECURRENCE-ID:${fmt_ics_stamp(x.original)}" }
-    base = ["BEGIN:VEVENT", "UID:${escape_text(uid)}", "DTSTAMP:${fmt_ics_stamp(x.original)}", identity]
-    start_line = if all_day { "DTSTART;VALUE=DATE:${fmt_ics_date(x.start / minutes_per_day)}" } else { "DTSTART:${fmt_ics_stamp(x.start)}" }
+exception_lines : Str, Bool, Str, CalendarException -> List(Str)
+exception_lines = |uid, all_day, zone, x| {
+    identity = if all_day { "RECURRENCE-ID;VALUE=DATE:${fmt_ics_date(x.original / minutes_per_day)}" } else if zone != "" { "RECURRENCE-ID;TZID=${zone}:${fmt_local_stamp(x.original)}" } else { "RECURRENCE-ID:${fmt_ics_stamp(x.original)}" }
+    base = ["BEGIN:VEVENT", "UID:${escape_text(uid)}", "DTSTAMP:${fmt_ics_stamp(to_utc(zone, x.original))}", identity]
+    start_line = if all_day { "DTSTART;VALUE=DATE:${fmt_ics_date(x.start / minutes_per_day)}" } else if zone != "" { "DTSTART;TZID=${zone}:${fmt_local_stamp(x.start)}" } else { "DTSTART:${fmt_ics_stamp(x.start)}" }
     duration_line = if all_day { "DURATION:P${U64.to_str(x.duration / minutes_per_day)}D" } else { "DURATION:PT${U64.to_str(x.duration)}M" }
     body = if x.cancelled { ["STATUS:CANCELLED"] } else { [start_line, duration_line, "SUMMARY:${escape_text(x.summary)}"] }
     List.concat(List.concat(base, body), ["END:VEVENT"])
@@ -2309,10 +2326,11 @@ window_occurrences : List(Event), U64, U64 -> List(Occurrence)
 window_occurrences = |events, from, to| {
     List.fold(events, [], |acc, e| {
         retained = List.fold(occurrences(e, from, to), acc, |inner, start| {
-            if List.any(e.exceptions, |x| x.original == start) { inner } else { insert_occurrence(inner, { original: start, start: start, duration: e.duration, all_day: e.all_day, uid: e.uid, summary: e.summary }) }
+            if List.any(e.exceptions, |x| to_utc(e.tzid, x.original) == start) { inner } else { insert_occurrence(inner, { original: start, start: start, duration: e.duration, all_day: e.all_day, uid: e.uid, summary: e.summary }) }
         })
         List.fold(e.exceptions, retained, |inner, x| {
-            if !x.cancelled and x.start >= from and x.start < to { insert_occurrence(inner, { original: x.original, start: x.start, duration: x.duration, all_day: e.all_day, uid: e.uid, summary: x.summary }) } else { inner }
+            start = to_utc(e.tzid, x.start)
+            if !x.cancelled and start >= from and start < to { insert_occurrence(inner, { original: to_utc(e.tzid, x.original), start: start, duration: x.duration, all_day: e.all_day, uid: e.uid, summary: x.summary }) } else { inner }
         })
     })
 }
@@ -3980,4 +3998,32 @@ expect {
     lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:dates", "DTSTART;VALUE=DATE:20261230", "RRULE:FREQ=DAILY;COUNT=2", "END:VEVENT", "BEGIN:VEVENT", "UID:dates", "RECURRENCE-ID:20261230T000000Z", "STATUS:CANCELLED", "END:VEVENT", "BEGIN:VEVENT", "UID:dates", "RECURRENCE-ID;VALUE=DATE:20261231", "DTSTART;VALUE=DATE:20270101", "DURATION:PT30M", "END:VEVENT", "END:VCALENDAR"]
     m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
     m.last_msg == "IMPORTED added=1 replaced=0 skipped=2 reasons=recurrence_id" and List.all(m.events, |e| List.is_empty(e.exceptions))
+}
+
+
+# Same-zone detached local identity survives a spring offset change.
+expect {
+    lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:z", "DTSTART;TZID=America/New_York:20260307T090000", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Master", "END:VEVENT", "BEGIN:VEVENT", "UID:z", "RECURRENCE-ID;TZID=America/New_York:20260307T090000", "DTSTART;TZID=America/New_York:20260309T100000", "DURATION:PT45M", "SUMMARY:Moved", "END:VEVENT", "BEGIN:VEVENT", "UID:z", "RECURRENCE-ID;TZID=America/New_York:20260308T090000", "STATUS:CANCELLED", "END:VEVENT", "END:VCALENDAR"]
+    m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+    got = window_occurrences(m.events, local_at(2026, 3, 7, 0, 0), local_at(2026, 3, 10, 0, 0))
+    m.last_msg == "IMPORTED added=3 replaced=0 skipped=0"
+    and List.map(got, |o| o.original) == [local_at(2026, 3, 9, 13, 0), local_at(2026, 3, 7, 14, 0)]
+    and List.map(got, |o| o.start) == [local_at(2026, 3, 9, 13, 0), local_at(2026, 3, 9, 14, 0)]
+    and List.map(got, |o| o.duration) == [30, 45]
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+    and Str.contains(export_ics(m.events), "RECURRENCE-ID;TZID=America/New_York:20260307T090000")
+}
+
+expect {
+    base = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:z", "DTSTART;TZID=America/New_York:20260307T023000", "RRULE:FREQ=DAILY;COUNT=3", "END:VEVENT"]
+    variants = [
+        ["RECURRENCE-ID;TZID=America/New_York:20260308T023000", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;TZID=Europe/Berlin:20260307T023000", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;TZID=America/New_York:20260307T023000", "DTSTART;TZID=America/New_York:20260308T023000"],
+    ]
+    List.all(variants, |props| {
+        lines = List.concat(List.concat(base, List.concat(["BEGIN:VEVENT", "UID:z"], props)), ["END:VEVENT", "END:VCALENDAR"])
+        m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+        m.last_msg == "IMPORTED added=1 replaced=0 skipped=1 reasons=recurrence_id" and List.all(m.events, |e| List.is_empty(e.exceptions))
+    })
 }
