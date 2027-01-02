@@ -843,10 +843,11 @@ export function drawRetro(ctx,id,view,state,_bind,vertical=false) {
   if (!Array.isArray(lines)) return false;
   const minimum=id==="chip8"?32:id==="trio-drop"?14:id==="orbit"?5:id==="cloud-cobbler"?3:21;
   if (lines.length<minimum || lines.some(line=>typeof line!=="string")) return false;
-  // Paddle Ball includes status and help text above/below the 40x20
-  // court. The older view had one header; never paint prose as cells.
-  if (id==="paddle-ball") {
-    const rows=lines.filter(line=>/^[ #:O]{40}$/.test(line));
+  // Both courts include status/help text above/below the 40x20
+  // grid. Older views had one header; never paint prose as cells.
+  if (id==="paddle-ball" || id==="bricks") {
+    const rowShape=id==="bricks"?/^[ \[\]=o-]{40}$/:/^[ #:O]{40}$/;
+    const rows=lines.filter(line=>rowShape.test(line));
     if (rows.length!==20) return false;
     lines=["",...rows];
   }
