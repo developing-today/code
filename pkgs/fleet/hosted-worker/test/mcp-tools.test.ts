@@ -760,7 +760,7 @@ test("F23 oracle: buildDeps reuses AppRotationGitHubWriter per fetch+config fing
 });
 
 test(
-  "regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11): queue.enqueue blocks implementation_repo/nested smuggling and queue.readback isolates show and list by caller.repos",
+  "regression(Reviewer 2 #2 & #3, Challenger 2 #1 & #11): queue.enqueue blocks repo smuggling and fleet.queue.show/list enforce caller.repos",
   withDb(async (d1) => {
     const { deps } = await makeMcpEnv(d1);
 
@@ -937,7 +937,7 @@ test(
     );
     assert.equal(queueShowAllowed.status, 200);
 
-    // 6. list must return ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
+    // 6. readback list returns ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
     const listRes = await dispatch(
       callReq({
         tool: "fleet.queue.readback",
@@ -955,6 +955,30 @@ test(
       listBody.data.rows.some((r) => r.id === otherRow.id || r.id === crossRepoRow.id || r.id === repolessRow.id),
       false,
     );
+
+    // 7. fleet.queue.list must enforce the same visible-row boundary and visible-only counts.
+    const fleetListRes = await dispatch(
+      callReq({
+        tool: "fleet.queue.list",
+        args: { queue: "repo-health-code-pilot", limit: 20, rich: true },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.list"],
+          repos: [ALLOWED_REPO],
+        },
+      }),
+      deps,
+    );
+    assert.equal(fleetListRes.status, 200);
+    const fleetListBody = (await fleetListRes.json()) as {
+      data: { rows: Array<{ id: number }>; total: number; truncated: boolean };
+    };
+    assert.deepEqual(
+      fleetListBody.data.rows.map((r) => r.id),
+      [allowedRow.id],
+    );
+    assert.equal(fleetListBody.data.total, 1);
+    assert.equal(fleetListBody.data.truncated, false);
   }),
 );
 
