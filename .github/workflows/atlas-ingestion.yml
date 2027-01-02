@@ -56,11 +56,11 @@ jobs:
           oidc_token="$(printf '%s' "$oidc_response" | jq -r '.value')"
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
-            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-rw-token")"
-          turso_token="$(printf '%s' "$lookup" | jq -r '.entries[] | select(.name=="turso.atlas-rw-token") | .value')"
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.platform-api-token-atlas-search")"
+          turso_token="$(printf '%s' "$lookup" | jq -r '.value // (.entries[] | select(.name=="turso.platform-api-token-atlas-search") | .value)')"
           test -n "$turso_token" && test "$turso_token" != "null"
           echo "::add-mask::$turso_token"
-          echo "ATLAS_TURSO_TOKEN=$turso_token" >> "$GITHUB_ENV"
+          echo "ATLAS_TURSO_PLATFORM_TOKEN=$turso_token" >> "$GITHUB_ENV"
           unset oidc_response oidc_token lookup turso_token
       - name: Census before
         run: python3 scripts/atlas/ingestion/publish.py census

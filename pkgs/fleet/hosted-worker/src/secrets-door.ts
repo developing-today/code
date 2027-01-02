@@ -410,7 +410,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     // token over OIDC; GitHub reads use the Actions token.
     workflow: "atlas-ingestion.yml",
     events: ["workflow_dispatch", "schedule"],
-    names: ["turso.atlas-rw-token"],
+    names: ["turso.platform-api-token-atlas-search"],
   },
   {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
@@ -418,6 +418,20 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     // Cloudflare token over OIDC (both verified live 2027-01-02;
     // cloudflare.api-token-ai-inference is revoked/absent).
     workflow: "atlas-summaries.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
+    // #37138 tagging-loop scheduling lane: hosted Atlas topic/tag
+    // stamps. Reads the internal-content Turso token, the Workers
+    // AI-capable Cloudflare token (direct Clef-flash via cf CLI),
+    // and the AI-router token when vaulted (batch submit/retrieve
+    // pooling; absent = direct transport, workflow tolerates null).
+    workflow: "atlas-tagging.yml",
     events: ["workflow_dispatch", "schedule"],
     names: [
       "turso.atlas-core-internal-content-token",
