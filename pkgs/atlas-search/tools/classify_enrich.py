@@ -364,6 +364,8 @@ def stamp_confidence(raw, field: str, prob: float) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--execute", action="store_true", help="perform guarded writes")
+    ap.add_argument("--sync-stamped", action="store_true",
+                    help="propagate already-stamped content labels to keyword/shard copies")
     ap.add_argument("--train-size", type=int, default=4000)
     ap.add_argument("--project-batch", type=int, default=1500)
     ap.add_argument("--threshold", type=float, default=0.08)
@@ -377,6 +379,34 @@ def main(argv=None) -> int:
 
     def query(sql, params=()):
         return turso(host, content_token, [(sql, list(params))])[0]["rows"]
+
+    if args.sync_stamped:
+        stamped = query(
+            "SELECT session_id,topics,projects,confidence FROM session_labels "
+            f"WHERE confidence LIKE '%{METHOD}%'")
+        platform_token = secret_by_name(SECRET_PLATFORM)
+        writes = {}
+        for db in list_internal_dbs(platform_token):
+            if db == CONTENT_DB:
+                continue
+            token = mint_write_token(platform_token, db)
+            stmts = []
+            for row in stamped:
+                for field in ("topics", "projects"):
+                    if parse_labels(row.get(field)):
+                        stmts.append((
+                            f"UPDATE session_labels SET {field}=?, confidence=? "
+                            f"WHERE session_id=? AND ({field} IN ('','[]') OR {field} IS NULL)",
+                            [row[field], row["confidence"], row["session_id"]]))
+            affected = 0
+            for i in range(0, len(stmts), 200):
+                for res in turso(host_for(db), token, stmts[i:i + 200]):
+                    affected += res["affected"]
+            writes[db] = affected
+            print(f"synced {db}: {affected}", file=sys.stderr, flush=True)
+        print(json.dumps({"sync_stamped_rows": len(stamped),
+                          "writes_by_store": writes}, indent=2))
+        return 0
 
     census = query(
         "SELECT (SELECT count(*) FROM sessions) sessions, "
