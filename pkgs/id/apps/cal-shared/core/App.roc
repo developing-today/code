@@ -1554,7 +1554,7 @@ restore = |raw| {
 restore_model : Str -> Model
 restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
-    Ok(obj) =>
+    Ok(obj) => {
         version = RocJson.get_string_or(obj, "v", "")
         if version != "CALS1" {
             if Str.starts_with(version, "CALS") {
@@ -1587,7 +1587,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     seed: RocJson.get_number_u64_or(obj, "seed", 0),
                 }
             }
-        }
+        }    }
 }
 
 restore_replica : RocJson -> Replica
