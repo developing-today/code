@@ -289,7 +289,7 @@ impl GeminiRegistry {
                 "* Supports Gemini status classes 1x through 6x\n",
                 "> Served directly by id-platform-gemini with SHA-256 TOFU pinning.\n",
                 "```txt\n",
-                "gemini://localhost/ (roc-gemini platform capsule)\n",
+                "gemini://localhost/ (Gemini platform capsule)\n",
                 "```\n\n",
                 "## Routes & Apps\n\n",
                 "=> /input Standard Input Prompt\n",
@@ -402,13 +402,16 @@ impl GeminiRegistry {
             };
         };
 
+        let (base_route, inner_sub_path, session_preview_path) =
+            extract_session_route(app_id, &sub_path);
+
         // Check if this is an input prompt route without a query yet (status 10/11)
-        if sub_path.starts_with("/input/") && query.is_none() {
-            let raw_preview = driver.handle_path("/", None);
+        if (inner_sub_path == "/input" || inner_sub_path.starts_with("/input/")) && query.is_none() {
+            let raw_preview = driver.handle_path(&session_preview_path, None);
             if let Ok(Some(WorldSurface::Semantic(surface))) = parse_surface(&raw_preview) {
                 let doc = to_render_doc(&surface);
-                let lowered = lower_semantic_gemini(&doc, &format!("/apps/{app_id}"));
-                let full_route = format!("/apps/{app_id}{sub_path}");
+                let lowered = lower_semantic_gemini(&doc, &base_route);
+                let full_route = format!("{base_route}{inner_sub_path}");
                 for (route, label, sensitive) in lowered.input_prompts {
                     if route == full_route {
                         return GeminiResponse {
@@ -421,13 +424,13 @@ impl GeminiRegistry {
             }
             return GeminiResponse {
                 status: 10,
-                meta: sanitize_and_truncate_meta(&format!("Input for {sub_path}")),
+                meta: sanitize_and_truncate_meta(&format!("Input for {inner_sub_path}")),
                 body: String::new(),
             };
         }
 
         let raw_view = driver.handle_path(&sub_path, query);
-        let body = render_view_as_gemtext(app_id, &raw_view);
+        let body = render_view_as_gemtext_with_base(app_id, &base_route, &raw_view);
         GeminiResponse {
             status: 20,
             meta: "text/gemini".to_owned(),
@@ -436,13 +439,48 @@ impl GeminiRegistry {
     }
 }
 
+fn is_valid_session_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid.len() <= 64
+        && sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn extract_session_route(app_id: &str, sub_path: &str) -> (String, String, String) {
+    let clean_app = sanitize_gemini_text(app_id);
+    if let Some(rest) = sub_path.strip_prefix("/s/") {
+        let (sid, tail) = match rest.split_once('/') {
+            Some((s, t)) => (s, format!("/{t}")),
+            None => (rest, "/".to_owned()),
+        };
+        if is_valid_session_id(sid) {
+            return (
+                format!("/apps/{clean_app}/s/{sid}"),
+                tail,
+                format!("/s/{sid}"),
+            );
+        }
+    }
+    (
+        format!("/apps/{clean_app}"),
+        sub_path.to_owned(),
+        "/".to_owned(),
+    )
+}
+
 /// Render a guest view string (`semantic/1` or plain text) into `text/gemini`.
 #[must_use]
 pub fn render_view_as_gemtext(app_id: &str, raw_view: &str) -> String {
+    let base_route = format!("/apps/{}", sanitize_gemini_text(app_id));
+    render_view_as_gemtext_with_base(app_id, &base_route, raw_view)
+}
+
+fn render_view_as_gemtext_with_base(app_id: &str, base_route: &str, raw_view: &str) -> String {
     match parse_surface(raw_view) {
         Ok(Some(WorldSurface::Semantic(surface))) => {
             let doc = to_render_doc(&surface);
-            lower_semantic_gemini(&doc, &format!("/apps/{app_id}")).body
+            lower_semantic_gemini(&doc, base_route).body
         }
         Ok(Some(other)) => {
             let clean_app = sanitize_gemini_text(app_id);
@@ -1031,5 +1069,56 @@ mod tests {
         let root_query = reg.dispatch_request("gemini://localhost?hello=world\r\n");
         assert_eq!(root_query.status, 20);
         assert!(root_query.body.contains("# id Gemini Platform"));
+    }
+
+    #[test]
+    fn session_scoped_routes_preserve_sid_in_links_and_trigger_input_prompts() {
+        struct SessionFormDriver;
+        impl GeminiAppDriver for SessionFormDriver {
+            fn handle_path(&self, _path: &str, _query: Option<&str>) -> String {
+                r#"{"kind":"semantic","version":1,"title":"Login","root":{"kind":"page","children":[{"kind":"field","attrs":{"name":"user","label":"Username"}},{"kind":"field","attrs":{"name":"secret","label":"Passphrase","kind":"secret"}}]},"actions":[{"id":"go","action":"submit","label":"Submit"}]}"#
+                    .to_owned()
+            }
+        }
+
+        let reg = GeminiRegistry::new();
+        reg.register("auth", Arc::new(SessionFormDriver));
+
+        // 1. Rendered links on /apps/auth/s/sess-42 preserve /s/sess-42.
+        let view = reg.dispatch_request("gemini://localhost/apps/auth/s/sess-42\r\n");
+        assert_eq!(view.status, 20);
+        assert!(
+            view.body.contains("/apps/auth/s/sess-42/input/user"),
+            "expected session-scoped user input link in:\n{}",
+            view.body
+        );
+        assert!(
+            view.body.contains("/apps/auth/s/sess-42/input/secret"),
+            "expected session-scoped secret input link in:\n{}",
+            view.body
+        );
+        assert!(
+            view.body.contains("/apps/auth/s/sess-42/action/submit"),
+            "expected session-scoped action link in:\n{}",
+            view.body
+        );
+        assert!(
+            !view.body.contains("=> /apps/auth/input/"),
+            "must not drop /s/<sid> from rendered links:\n{}",
+            view.body
+        );
+
+        // 2. Queryless /s/<sid>/input/<field> triggers status 10 (normal) and 11 (sensitive).
+        let prompt_user =
+            reg.dispatch_request("gemini://localhost/apps/auth/s/sess-42/input/user\r\n");
+        assert_eq!(prompt_user.status, 10);
+        assert_eq!(prompt_user.meta, "Username");
+        assert!(prompt_user.body.is_empty());
+
+        let prompt_secret =
+            reg.dispatch_request("gemini://localhost/apps/auth/s/sess-42/input/secret\r\n");
+        assert_eq!(prompt_secret.status, 11);
+        assert_eq!(prompt_secret.meta, "Passphrase");
+        assert!(prompt_secret.body.is_empty());
     }
 }

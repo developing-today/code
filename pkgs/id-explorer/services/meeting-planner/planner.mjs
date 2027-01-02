@@ -1,5 +1,13 @@
 // Browser port of pkgs/id/apps/meeting-planner/meeting.py. All instants
 // use UTC milliseconds. Wall time is converted with the browser's IANA data.
+import {
+  MEETING_PLANNER_BRIDGE,
+  buildDateSelectionEnvelope,
+} from "../../player/non-roc-bridge.mjs";
+import { attachAutoHints } from "../../player/auto-hints.mjs";
+import { attachLinkPreviews } from "../../player/link-preview.mjs";
+import { recordAppGraphSnapshot } from "../../player/graph-sync.mjs";
+
 const $ = id => document.getElementById(id);
 const form = $("plan");
 const field = name => form.elements.namedItem(name);
@@ -137,6 +145,25 @@ function plan() {
   }
   if (!$("slots").childElementCount) $("slots").append(node("p","No shared working hours in the next 24 hours."));
   $("requested").hidden = $("shared").hidden = false;
+  try {
+    const selectedDate = String(at || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
+      const envelope = buildDateSelectionEnvelope({
+        selectedDate,
+        timeZone: clocks[0]?.name || "UTC",
+        participants: names.slice(1),
+        sourceApp: MEETING_PLANNER_BRIDGE.id,
+      });
+      localStorage.setItem("id.meeting-planner.last-envelope/v1", JSON.stringify(envelope));
+      const meetingId = `${selectedDate}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "meeting"}`;
+      const subj = `id.meeting-planner/v1:meeting:${meetingId}`;
+      const triples = [
+        `${subj}\ttitle\t${JSON.stringify(title)}`,
+        `${subj}\tref\t${JSON.stringify(MEETING_PLANNER_BRIDGE.refPrefix + meetingId)}`,
+      ].join("\n");
+      recordAppGraphSnapshot("meeting-planner", "local", triples);
+    }
+  } catch {}
 }
 form.oninput = clear;
 form.onsubmit = event => {
@@ -151,12 +178,18 @@ function initial() {
   field("at").value = iso(date).slice(0,10) + "T08:30";
   const query = new URLSearchParams(location.search);
   if (query.has("date") || query.has("expires_at")) {
-    const chosen = query.get("date"), raw = query.get("expires_at") || "", expiry = Date.parse(raw);
-    if (!/^\d{4}-\d\d-\d\d$/.test(chosen) || !/(Z|[+-]\d\d:\d\d)$/.test(raw) ||
-        !Number.isFinite(expiry) || (query.has("recipient") && query.get("recipient") !== "meeting-planner")) {
+    const chosen = query.get("date");
+    const hasExpiry = query.has("expires_at");
+    if (hasExpiry) {
+      const raw = query.get("expires_at") || "", expiry = Date.parse(raw);
+      if (!/^\d{4}-\d\d-\d\d$/.test(chosen) || !/(Z|[+-]\d\d:\d\d)$/.test(raw) ||
+          !Number.isFinite(expiry) || (query.has("recipient") && query.get("recipient") !== "meeting-planner")) {
+        throw new Error("Invalid meeting draft.");
+      }
+      if (expiry <= Date.now()) throw new Error("Selection has expired.");
+    } else if (!/^\d{4}-\d\d-\d\d$/.test(chosen || "")) {
       throw new Error("Invalid meeting draft.");
     }
-    if (expiry <= Date.now()) throw new Error("Selection has expired.");
     field("at").value = chosen + "T09:00";
     field("origin").value = query.get("origin") || "UTC";
     field("zones").value = "";
@@ -173,5 +206,11 @@ function initial() {
 }
 for (const name of ["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])]) {
   $("cities").append(new Option(name,name));
+}
+if (field("title")) {
+  attachAutoHints(field("title"), { useGraphClient: true });
+}
+if ($("requested")) {
+  attachLinkPreviews($("requested"), {});
 }
 try { initial(); } catch (e) { $("error").textContent = e.message; }

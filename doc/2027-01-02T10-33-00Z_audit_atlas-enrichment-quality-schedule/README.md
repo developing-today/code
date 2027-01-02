@@ -12,16 +12,16 @@ Canonical internal content store (`atlas-core-internal-content`):
 540,699 chunks — 533,758 `personal` (eligible), 6,941 `local-only`
 (never hosted), 0 `shareable`, 0 unknown/NULL.
 
-| Lane | Stamped | Eligible | Coverage | Violations | Stale |
-|---|---|---|---|---|---|
-| entity linking (`entity_link_state`) | 533,758 chunks, 673,641 links, 49,421 entities | 533,758 | **100.0000%** | 0 | 0 (all stamped 2027-01-02) |
-| tagging (`enrichment_tags`, deterministic-keyword-v1) | 109,402 sessions | 109,402 labelled sessions | **100%** of sessions | n/a (in-place, no egress) | 0 |
-| classify-enrich (empty-label fill) | empty topics 183, empty projects 7,264 remain | 109,402 sessions | 99.83% topics, 93.36% projects filled | 0 (internal stores only) | — |
-| summaries (`task='summary'`, granite-4.0-h-micro) | 600 | 533,758 | **0.1124%** (533,158 unstamped) | **0** | 0 version, 0 age |
-| classify (`task='clef_classify'`, Clef-flash) | 0 in content store; 18 `task='tagging'` Clef-flash records appeared live during the audit | 533,758 | **~0%** | **0** | 0 |
-| dedup (`atlas_dedup_decisions`) | 5,330 decisions (94 merge_link, 5,236 queue_review) | candidate pairs only | n/a | 0 (local-only skipped) | — |
-| embeddings Snowflake (production space, lane 5 census) | 531,522 | 531,522 chunks, 29 shards | **100.0000%** | 0 | 0 |
-| embeddings bge-m3 (second space, lane 5) | 2,150 | 523,743 eligible | 0.4105% | 0 (local-only/secret-bearing excluded) | 0 |
+| Lane                                                   | Stamped                                                                                   | Eligible                  | Coverage                              | Violations                             | Stale                      |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------- | -------------------------------------- | -------------------------- |
+| entity linking (`entity_link_state`)                   | 533,758 chunks, 673,641 links, 49,421 entities                                            | 533,758                   | **100.0000%**                         | 0                                      | 0 (all stamped 2027-01-02) |
+| tagging (`enrichment_tags`, deterministic-keyword-v1)  | 109,402 sessions                                                                          | 109,402 labelled sessions | **100%** of sessions                  | n/a (in-place, no egress)              | 0                          |
+| classify-enrich (empty-label fill)                     | empty topics 183, empty projects 7,264 remain                                             | 109,402 sessions          | 99.83% topics, 93.36% projects filled | 0 (internal stores only)               | —                          |
+| summaries (`task='summary'`, granite-4.0-h-micro)      | 600                                                                                       | 533,758                   | **0.1124%** (533,158 unstamped)       | **0**                                  | 0 version, 0 age           |
+| classify (`task='clef_classify'`, Clef-flash)          | 0 in content store; 18 `task='tagging'` Clef-flash records appeared live during the audit | 533,758                   | **~0%**                               | **0**                                  | 0                          |
+| dedup (`atlas_dedup_decisions`)                        | 5,330 decisions (94 merge_link, 5,236 queue_review)                                       | candidate pairs only      | n/a                                   | 0 (local-only skipped)                 | —                          |
+| embeddings Snowflake (production space, lane 5 census) | 531,522                                                                                   | 531,522 chunks, 29 shards | **100.0000%**                         | 0                                      | 0                          |
+| embeddings bge-m3 (second space, lane 5)               | 2,150                                                                                     | 523,743 eligible          | 0.4105%                               | 0 (local-only/secret-bearing excluded) | 0                          |
 
 Scan shards audited directly: fleet-repos-01/02/03 hold 423,724
 chunks (421,373 eligible, 2,351 local-only), **zero**
@@ -44,14 +44,14 @@ stamps: 0. Ledger: 60 rows, 461 estimated neurons in 24 h.
 2. **Schedule map, staggered, free-tier coherent** (registry:
    `doc/fleet-schedule-registry.md`):
 
-   | Loop | Cron (UTC) | Cap/run | Neurons/day |
-   |---|---|---|---|
-   | atlas-enrichment (classify) | `37 */2` | 300 neurons, 100 jobs | 3,600 |
-   | atlas-summaries | `7 3,9,15,21` | 1,000 reserved neurons, 250 jobs | 4,000 |
-   | atlas-entity-linking (deterministic) | `47 1,7,13,19` | — | 0 |
-   | Worker retention | `17 */6` | — | 0 |
-   | reserve (reranker, manual, embeddings bursts) | — | — | 2,400 |
-   | **total** | | | **10,000 = free allocation** |
+   | Loop                                          | Cron (UTC)     | Cap/run                          | Neurons/day                  |
+   | --------------------------------------------- | -------------- | -------------------------------- | ---------------------------- |
+   | atlas-enrichment (classify)                   | `37 */2`       | 300 neurons, 100 jobs            | 3,600                        |
+   | atlas-summaries                               | `7 3,9,15,21`  | 1,000 reserved neurons, 250 jobs | 4,000                        |
+   | atlas-entity-linking (deterministic)          | `47 1,7,13,19` | —                                | 0                            |
+   | Worker retention                              | `17 */6`       | —                                | 0                            |
+   | reserve (reranker, manual, embeddings bursts) | —              | —                                | 2,400                        |
+   | **total**                                     |                |                                  | **10,000 = free allocation** |
 
    Before: caps summed past the allocation (classify alone
    800/run × 12 = 9,600/day; summaries 6,000/run × 4 =
@@ -63,6 +63,7 @@ stamps: 0. Ledger: 60 rows, 461 estimated neurons in 24 h.
    ≤1,200 classify/day.
    Deterministic lanes carry the coverage; hosted lanes are the
    long tail by design at $0.
+
 3. **Sensitivity allowlists**: the held Gemini runner
    (`enrich_batch.py`, still unwired per Drew's hold) and the
    dedup scorer previously skipped only named secret tiers —

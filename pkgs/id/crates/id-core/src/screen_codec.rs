@@ -373,6 +373,10 @@ mod tests {
             any::<u8>(),
             any::<u8>(),
             any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            prop::option::of(0_u8..=100),
             0_u8..=2,
             prop_oneof![
                 Just(None),
@@ -385,14 +389,20 @@ mod tests {
                 Just(Some(StyleToken::Link)),
             ],
         )
-            .prop_map(|(symbol, fg, bg, bold, columns, token)| ScreenCell {
-                symbol,
-                fg,
-                bg,
-                bold,
-                columns,
-                token,
-            })
+            .prop_map(
+                |(symbol, fg, bg, bold, italic, strike, dim, opacity, columns, token)| ScreenCell {
+                    symbol,
+                    fg,
+                    bg,
+                    bold,
+                    italic,
+                    strike,
+                    dim,
+                    opacity,
+                    columns,
+                    token,
+                },
+            )
     }
 
     fn populated_patch() -> impl Strategy<Value = ScreenPatch> {
@@ -568,6 +578,10 @@ mod tests {
                             .unwrap_or_default(),
                         bg: 0,
                         bold: (row + col) % 11 == 0,
+                        italic: false,
+                        strike: false,
+                        dim: false,
+                        opacity: None,
                         columns: 1,
                         token: None,
                     }
@@ -633,6 +647,10 @@ mod tests {
                         fg: 1,
                         bg: 0,
                         bold: false,
+                        italic: false,
+                        strike: false,
+                        dim: false,
+                        opacity: None,
                         columns: 1,
                         token: None,
                     }],
@@ -720,6 +738,10 @@ mod tests {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: None,
                 },
@@ -791,6 +813,10 @@ mod tests {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: None,
                     tags: vec!["unnamespaced".to_owned()],
@@ -820,6 +846,10 @@ mod tests {
             fg: 0,
             bg: 0,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
             columns: 1,
             token: None,
         }
@@ -848,6 +878,10 @@ mod tests {
                         fg: u8::try_from((row + col) % 8).unwrap_or_default(),
                         bg: 0,
                         bold: (row + col) % 11 == 0,
+                        italic: false,
+                        strike: false,
+                        dim: false,
+                        opacity: None,
                         columns: 1,
                         token: if col == 0 && row % 5 == 0 {
                             Some(StyleToken::Heading)
@@ -890,6 +924,10 @@ mod tests {
                 fg: 7,
                 bg: 0,
                 bold: true,
+                italic: false,
+                strike: false,
+                dim: false,
+                opacity: None,
                 columns: 1,
                 token: None,
             };
@@ -901,6 +939,10 @@ mod tests {
                     fg: 1,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: Some(StyleToken::Warning),
                 };
@@ -971,5 +1013,111 @@ mod tests {
                 full_bytes.len(),
             );
         }
+    }
+
+    #[test]
+    fn legacy_v1_and_rich_style_cells_round_trip_through_messagepack() {
+        use super::{decode_tagged_patch, encode_tagged_patch};
+        use crate::world_presentation::{
+            SCREEN_VERSION_TAGGED, ScreenPatchV2, TaggedCellRun, TaggedScreenCell,
+        };
+
+        // 1. Legacy v1 MessagePack cell payload without italic/strike/dim/opacity
+        // decodes cleanly with default rich style fields.
+        #[derive(serde::Serialize)]
+        struct LegacyCell {
+            symbol: String,
+            fg: u8,
+            bg: u8,
+            bold: bool,
+            columns: u8,
+        }
+        #[derive(serde::Serialize)]
+        struct LegacyRun {
+            start: u32,
+            cells: Vec<LegacyCell>,
+        }
+        #[derive(serde::Serialize)]
+        struct LegacyPatch {
+            version: u8,
+            width: u16,
+            height: u16,
+            runs: Vec<LegacyRun>,
+        }
+        #[derive(serde::Serialize)]
+        struct LegacyEnvelope {
+            version: u8,
+            patch: LegacyPatch,
+        }
+
+        let legacy_bytes = rmp_serde::to_vec_named(&LegacyEnvelope {
+            version: 1,
+            patch: LegacyPatch {
+                version: 1,
+                width: 2,
+                height: 1,
+                runs: vec![LegacyRun {
+                    start: 0,
+                    cells: vec![LegacyCell {
+                        symbol: "A".to_owned(),
+                        fg: 7,
+                        bg: 0,
+                        bold: true,
+                        columns: 1,
+                    }],
+                }],
+            },
+        })
+        .unwrap();
+        let decoded_legacy = decode_patch(&legacy_bytes).unwrap();
+        assert_eq!(decoded_legacy.runs.len(), 1);
+        let legacy_cell = &decoded_legacy.runs[0].cells[0];
+        assert_eq!(legacy_cell.symbol, "A");
+        assert!(legacy_cell.bold);
+        assert!(!legacy_cell.italic);
+        assert!(!legacy_cell.strike);
+        assert!(!legacy_cell.dim);
+        assert_eq!(legacy_cell.opacity, None);
+        // Re-encoding a default-styled cell skips the new fields so v1 wire bytes stay identical.
+        assert_eq!(encode_patch(&decoded_legacy).unwrap(), legacy_bytes);
+
+        // 2. Rich styled cells preserve italic, strike, dim, and opacity across v1 and v2 codecs.
+        let rich_cell = ScreenCell {
+            symbol: "R".to_owned(),
+            fg: 12,
+            bg: 235,
+            bold: false,
+            italic: true,
+            strike: true,
+            dim: false,
+            opacity: Some(55),
+            columns: 1,
+            token: None,
+        };
+        let rich_patch = ScreenPatch {
+            version: 1,
+            width: 4,
+            height: 1,
+            runs: vec![CellRun {
+                start: 0,
+                cells: vec![rich_cell.clone()],
+            }],
+        };
+        let rich_bytes = encode_patch(&rich_patch).unwrap();
+        assert_eq!(decode_patch(&rich_bytes).unwrap(), rich_patch);
+
+        let tagged_rich = ScreenPatchV2 {
+            version: SCREEN_VERSION_TAGGED,
+            width: 4,
+            height: 1,
+            runs: vec![TaggedCellRun {
+                start: 0,
+                cells: vec![
+                    TaggedScreenCell::new(rich_cell, vec!["sys.color.blue".to_owned()]).unwrap(),
+                ],
+            }],
+        };
+        let tagged_bytes = encode_tagged_patch(&tagged_rich).unwrap();
+        assert_eq!(decode_tagged_patch(&tagged_bytes).unwrap(), tagged_rich);
     }
 }

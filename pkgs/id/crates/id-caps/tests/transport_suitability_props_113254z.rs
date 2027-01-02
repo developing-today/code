@@ -35,8 +35,8 @@ fn arb_carrier() -> impl Strategy<Value = DeliveryCarrier> {
     ]
 }
 
-fn arb_disjoint_carrier_lists() -> impl Strategy<Value = (Vec<DeliveryCarrier>, Vec<DeliveryCarrier>)>
-{
+fn arb_disjoint_carrier_lists()
+-> impl Strategy<Value = (Vec<DeliveryCarrier>, Vec<DeliveryCarrier>)> {
     proptest::collection::vec(0_u8..=2_u8, 4).prop_map(|assignments| {
         let mut preferred = Vec::new();
         let mut degraded = Vec::new();
@@ -104,12 +104,14 @@ fn arb_client_transport() -> impl Strategy<Value = ClientTransport> {
         prop::option::of(0_u32..=120_000_u32),
         prop::option::of(0_u8..=5_u8),
     )
-        .prop_map(|(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
-            carrier,
-            poll_interval_ms,
-            rtt_ms,
-            carrier_tier,
-        })
+        .prop_map(
+            |(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
+                carrier,
+                poll_interval_ms,
+                rtt_ms,
+                carrier_tier,
+            },
+        )
 }
 
 fn base_valid_suitability() -> TransportSuitability {

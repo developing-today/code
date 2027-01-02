@@ -24,6 +24,9 @@ var world_name: LineEdit
 var connect_button: Button
 var status_label: Label
 var view_text: RichTextLabel
+var action_bar: HFlowContainer
+var command_input: LineEdit
+var send_button: Button
 
 
 func _ready() -> void:
@@ -109,6 +112,30 @@ func _build_ui() -> void:
 	view_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	view_text.text = "The world's initial view will appear here."
 	column.add_child(view_text)
+
+	action_bar = HFlowContainer.new()
+	action_bar.add_theme_constant_override("h_separation", 8)
+	action_bar.add_theme_constant_override("v_separation", 6)
+	action_bar.visible = false
+	column.add_child(action_bar)
+
+	var input_row := HBoxContainer.new()
+	input_row.add_theme_constant_override("separation", 8)
+	column.add_child(input_row)
+
+	command_input = LineEdit.new()
+	command_input.placeholder_text = "Type a command and press Enter or Send…"
+	command_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	command_input.clear_button_enabled = true
+	command_input.editable = false
+	command_input.text_submitted.connect(_on_command_submitted)
+	input_row.add_child(command_input)
+
+	send_button = Button.new()
+	send_button.text = "Send"
+	send_button.disabled = true
+	send_button.pressed.connect(_on_send_pressed)
+	input_row.add_child(send_button)
 
 
 func _on_connect_pressed() -> void:
@@ -248,6 +275,84 @@ func _send_join() -> void:
 		_set_status("Could not send initial resize frame (%s)" % error, true)
 		return
 	_set_status("Joined; waiting for world snapshot…")
+	_set_interactive_enabled(true)
+
+
+func _set_interactive_enabled(enabled: bool) -> void:
+	if command_input != null:
+		command_input.editable = enabled
+	if send_button != null:
+		send_button.disabled = not enabled
+
+
+func _on_send_pressed() -> void:
+	_on_command_submitted(command_input.text)
+
+
+func _on_command_submitted(raw_text: String) -> void:
+	if not _is_session_open():
+		return
+	var trimmed := raw_text.strip_edges()
+	if trimmed.is_empty():
+		return
+	_send_input_bytes((trimmed + "\n").to_utf8_buffer())
+	command_input.clear()
+
+
+func _is_session_open() -> bool:
+	return peer != null and join_sent and peer.get_ready_state() == WebSocketPeer.STATE_OPEN
+
+
+func _send_input_bytes(bytes: PackedByteArray) -> void:
+	if not _is_session_open() or bytes.is_empty():
+		return
+	var frame := {
+		"type": "input",
+		"data_hex": bytes.hex_encode(),
+	}
+	var error := peer.send_text(JSON.stringify(frame))
+	if error != OK:
+		_set_status("Could not send input frame (%s)" % error, true)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_session_open() or smoke_mode:
+		return
+	if not event is InputEventKey:
+		return
+	var key_event := event as InputEventKey
+	if not key_event.pressed or key_event.echo:
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit or focused is TextEdit:
+		return
+	var bytes := _key_event_to_bytes(key_event)
+	if not bytes.is_empty():
+		_send_input_bytes(bytes)
+		get_viewport().set_input_as_handled()
+
+
+func _key_event_to_bytes(event: InputEventKey) -> PackedByteArray:
+	match event.keycode:
+		KEY_ENTER, KEY_KP_ENTER:
+			return PackedByteArray([0x0d])
+		KEY_BACKSPACE:
+			return PackedByteArray([0x7f])
+		KEY_TAB:
+			return PackedByteArray([0x09])
+		KEY_ESCAPE:
+			return PackedByteArray([0x1b])
+		KEY_UP:
+			return "\u001b[A".to_utf8_buffer()
+		KEY_DOWN:
+			return "\u001b[B".to_utf8_buffer()
+		KEY_RIGHT:
+			return "\u001b[C".to_utf8_buffer()
+		KEY_LEFT:
+			return "\u001b[D".to_utf8_buffer()
+	if event.unicode > 0:
+		return String.chr(event.unicode).to_utf8_buffer()
+	return PackedByteArray()
 
 
 func _read_packets() -> void:
@@ -288,6 +393,7 @@ func _handle_frame(frame: Dictionary) -> void:
 			var data: Variant = frame.get("data")
 			if data is String:
 				view_text.text = data
+				_rebuild_semantic_actions(frame.get("surface"))
 				if smoke_mode:
 					_report_smoke.call_deferred()
 				_set_status("Connected; view revision %s" % frame.get("view_revision", "unknown"))
@@ -304,8 +410,70 @@ func _handle_frame(frame: Dictionary) -> void:
 			_set_status("World error: %s" % frame.get("message", "unspecified"), true)
 		_:
 			# Other contract frames (events, replies and future additions) are
-			# ignored by this read-only initial-view slice.
+			# ignored by this presenter slice.
 			pass
+
+
+func _clear_action_bar() -> void:
+	if action_bar == null:
+		return
+	for child in action_bar.get_children():
+		child.queue_free()
+	action_bar.visible = false
+
+
+func _dict_str(dict: Dictionary, key: String, fallback: String = "") -> String:
+	var raw: Variant = dict.get(key, null)
+	if raw == null:
+		return fallback
+	return str(raw)
+
+
+func _rebuild_semantic_actions(surface: Variant) -> void:
+	_clear_action_bar()
+	if not surface is Dictionary:
+		return
+	if _dict_str(surface, "kind", "") != "semantic":
+		return
+	var entries: Array[Dictionary] = []
+	var seen_actions: Dictionary = {}
+	var actions: Variant = surface.get("actions")
+	if actions is Array:
+		for item in actions:
+			if item is Dictionary:
+				var act := _dict_str(item, "action", "").strip_edges()
+				var lbl := _dict_str(item, "label", act).strip_edges()
+				if not act.is_empty() and not seen_actions.has(act):
+					seen_actions[act] = true
+					entries.append({"label": lbl if not lbl.is_empty() else act, "action": act})
+	_collect_semantic_node_buttons(surface.get("root"), entries, seen_actions)
+	for entry in entries:
+		var btn := Button.new()
+		btn.text = str(entry["label"])
+		var cmd := str(entry["action"])
+		btn.pressed.connect(func() -> void: _send_input_bytes((cmd + "\n").to_utf8_buffer()))
+		action_bar.add_child(btn)
+	action_bar.visible = not entries.is_empty()
+
+
+func _collect_semantic_node_buttons(node: Variant, entries: Array[Dictionary], seen: Dictionary) -> void:
+	if not node is Dictionary or entries.size() >= 24:
+		return
+	if _dict_str(node, "kind", "") == "button":
+		var attrs: Variant = node.get("attrs")
+		var act := ""
+		if attrs is Dictionary:
+			act = _dict_str(attrs, "action", _dict_str(attrs, "command", "")).strip_edges()
+		var lbl := _dict_str(node, "text", act).strip_edges()
+		if act.is_empty():
+			act = lbl
+		if not act.is_empty() and not seen.has(act):
+			seen[act] = true
+			entries.append({"label": lbl if not lbl.is_empty() else act, "action": act})
+	var children: Variant = node.get("children")
+	if children is Array:
+		for child in children:
+			_collect_semantic_node_buttons(child, entries, seen)
 
 
 func _report_smoke() -> void:
@@ -350,6 +518,8 @@ func _close_peer() -> void:
 		peer.close(1000, "presenter closed")
 		peer = null
 	join_sent = false
+	_set_interactive_enabled(false)
+	_clear_action_bar()
 	set_process(false)
 
 

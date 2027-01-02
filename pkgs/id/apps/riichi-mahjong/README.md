@@ -7,7 +7,7 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 1. **Riichi Mode** (`mode riichi`, default)
    - 4 seats: `East` (human), `South`, `West`, `North` (deterministic AI).
    - 136-tile wall: Man (`1m`-`9m`), Pin (`1p`-`9p`), Sou (`1s`-`9s`), Winds (`Ew`, `Sw`, `Ww`, `Nw`), Dragons (`Wh`, `Gr`, `Rd`), 4 copies each.
-   - **SHA-256 wall commitment**: emitted before the first draw (`Sha256.hash_str("${wall_salt}|${wall_tiles}")`) and revealed at round end for provable fairness (`verify`).
+   - **BLAKE3 wall commitment**: emitted before the first draw (`Blake3.hash_str("${wall_salt}|${wall_tiles}")`) and revealed at round end for provable fairness (`verify`).
    - 4-meld + pair & Chiitoitsu tenpai/win checker with yaku scoring: Riichi, Menzen Tsumo, Tanyao, Yakuhai, Pinfu, Toitoi, Chiitoitsu, Honitsu, Chinitsu, Iipeiko, and Dora.
    - Exact han/fu -> points transfer conserving 100,000 total table points across all 4 seats and the riichi pot (including exhaustive draw Ryukyoku).
 2. **Shanghai Solitaire Mode** (`mode shanghai`)

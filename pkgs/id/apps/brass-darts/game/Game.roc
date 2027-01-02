@@ -3,6 +3,7 @@
 import lib.RocText
 import rng.Rng
 import kit.Tape
+import primitives.Cohort
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -192,8 +193,28 @@ next_level : Model -> U64
 next_level = |m|
     if winner_seat(m) >= 1 and winner_seat(m) <= m.humans and m.level < 99 { m.level + 1 } else { m.level }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, key|
     if key == "reset" or key == "r" {
         if m.path == "" { rematch(m, m.seed, m.difficulty, m.level) }
         else { rematch(m, derived_seed(m), m.difficulty, m.level) }
@@ -400,7 +421,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     phase = outcome(m)
     score = high(m.scores).to_str()
     automatic = if cpu(m) { "true" } else { "false" }
@@ -754,4 +778,17 @@ expect {
     cpu_bust = resolve({ ..init(1), seat: 2, scores: [0, 90, 0, 0], baseline: 90 }, 40)
     cpu_big = resolve({ ..init(1), seat: 2, thrown: 2, visit_points: 40, scores: [0, 40, 0, 0], baseline: 0 }, 0)
     human_bust.busts == 1 and cpu_bust.busts == 0 and cpu_big.best_visit == 0
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

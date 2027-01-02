@@ -2,6 +2,8 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { fetchMock } from "./fetch-mock";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import worker from "../src/index";
+import { resetMirrorSchemaMemoForTests } from "../src/mirror";
+import { resetDdlMemoForTests } from "../src/turso";
 
 const SECRET = "test-webhook-secret";
 const PLATFORM = "https://fleet-platform-dezren39.aws-us-east-1.turso.io";
@@ -77,6 +79,8 @@ beforeAll(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   fetchMock.assertNoPendingInterceptors();
+  resetDdlMemoForTests();
+  resetMirrorSchemaMemoForTests();
 });
 
 describe("github-ci worker", () => {

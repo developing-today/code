@@ -47,6 +47,12 @@ fn section4_all_five_subscription_providers_pin_exact_subscription_schema_patter
         ("loc.watch", "loc.watch:<positive-milliseconds>"),
         ("speech.capture", "speech.capture"),
         ("ipc.subscribe", "ipc.subscribe"),
+        ("boards", "boards"),
+        ("chat", "chat"),
+        ("feed", "feed"),
+        ("issues", "issues"),
+        ("media", "media"),
+        ("notes", "notes"),
     ];
 
     let mut actual_subs = Vec::new();
@@ -105,11 +111,11 @@ fn section4_argument_schema_partition_matches_exact_97_host_plus_2_client_counts
         }
     }
 
-    assert_eq!(host_sub, 5);
+    assert_eq!(host_sub, 11);
     assert_eq!(host_not_applicable_event, 1);
     assert_eq!(host_not_applicable_pm, 13);
-    assert_eq!(host_req_zero_arg, 44);
-    assert_eq!(host_req_parameterized, 34);
+    assert_eq!(host_req_zero_arg, 46);
+    assert_eq!(host_req_parameterized, 39);
     assert_eq!(
         host_sub
             + host_not_applicable_event

@@ -138,17 +138,89 @@ DICTIONARY: dict[str, list[str]] = {
 }
 
 STOP_START = {
-    "The", "This", "That", "These", "Those", "There", "Then", "When",
-    "What", "Which", "While", "With", "Without", "After", "Before",
-    "Because", "But", "And", "For", "From", "Into", "Over", "Under",
-    "Each", "Every", "Both", "Either", "Neither", "One", "Two",
-    "First", "Second", "Next", "Last", "New", "Same", "Other",
-    "Here", "Where", "Why", "How", "All", "Any", "No", "Not",
-    "If", "In", "On", "At", "By", "To", "Of", "A", "An", "It",
-    "Its", "He", "She", "They", "We", "You", "I", "My", "Your",
-    "His", "Her", "Their", "Our", "User", "Assistant", "System",
-    "Error", "Warning", "Note", "Example", "Result", "Output",
-    "Input", "True", "False", "None", "Null", "Yes",
+    "The",
+    "This",
+    "That",
+    "These",
+    "Those",
+    "There",
+    "Then",
+    "When",
+    "What",
+    "Which",
+    "While",
+    "With",
+    "Without",
+    "After",
+    "Before",
+    "Because",
+    "But",
+    "And",
+    "For",
+    "From",
+    "Into",
+    "Over",
+    "Under",
+    "Each",
+    "Every",
+    "Both",
+    "Either",
+    "Neither",
+    "One",
+    "Two",
+    "First",
+    "Second",
+    "Next",
+    "Last",
+    "New",
+    "Same",
+    "Other",
+    "Here",
+    "Where",
+    "Why",
+    "How",
+    "All",
+    "Any",
+    "No",
+    "Not",
+    "If",
+    "In",
+    "On",
+    "At",
+    "By",
+    "To",
+    "Of",
+    "A",
+    "An",
+    "It",
+    "Its",
+    "He",
+    "She",
+    "They",
+    "We",
+    "You",
+    "I",
+    "My",
+    "Your",
+    "His",
+    "Her",
+    "Their",
+    "Our",
+    "User",
+    "Assistant",
+    "System",
+    "Error",
+    "Warning",
+    "Note",
+    "Example",
+    "Result",
+    "Output",
+    "Input",
+    "True",
+    "False",
+    "None",
+    "Null",
+    "Yes",
 }
 
 # No leading zero: #000000 is a hex color, not an issue.
@@ -157,7 +229,9 @@ RE_REPO = re.compile(r"\b(developing-today|dezren39)/([A-Za-z0-9_.\-]{1,60})")
 RE_DOMAIN = re.compile(r"https?://([A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 RE_MODEL = re.compile(
     r"\b((?:gpt|claude|gemini|llama|qwen|deepseek|mistral|bge|snowflake-arctic)"
-    r"[-_][A-Za-z0-9][A-Za-z0-9.\-_]{1,40})\b", re.I)
+    r"[-_][A-Za-z0-9][A-Za-z0-9.\-_]{1,40})\b",
+    re.I,
+)
 RE_CAMEL = re.compile(r"\b([A-Z][a-z]{2,}(?:[A-Z][a-z]{2,}){1,3})\b")
 # Contiguous capitalized words only: connector phrases ("Turso and
 # Cloudflare Workers") are conjunctions of entities, not entities.
@@ -167,11 +241,17 @@ _dict_res = []
 for canon, aliases in DICTIONARY.items():
     for alias in aliases:
         if alias.startswith("~"):
-            _dict_res.append((canon, re.compile(r"\b" + re.escape(alias[1:]) + r"\b", re.I),
-                              alias[1:].lower()))
+            _dict_res.append(
+                (
+                    canon,
+                    re.compile(r"\b" + re.escape(alias[1:]) + r"\b", re.I),
+                    alias[1:].lower(),
+                )
+            )
         else:
-            _dict_res.append((canon, re.compile(r"\b" + re.escape(alias) + r"\b"),
-                              alias.lower()))
+            _dict_res.append(
+                (canon, re.compile(r"\b" + re.escape(alias) + r"\b"), alias.lower())
+            )
 
 
 def normalize(name: str) -> str:
@@ -238,18 +318,27 @@ class Store:
         if not self.token:
             fleet = Path.home() / "tools" / "fleet"
             self.token = subprocess.check_output(
-                [str(fleet), "secrets", "get", SECRET_NAME], text=True).strip()
+                [str(fleet), "secrets", "get", SECRET_NAME], text=True
+            ).strip()
 
-    def pipeline(self, stmts: list[tuple[str, tuple]], timeout: int = 120) -> list[list[dict]]:
-        reqs = [{"type": "execute",
-                 "stmt": {"sql": s, "args": [_arg(a) for a in args]}}
-                for s, args in stmts]
+    def pipeline(
+        self, stmts: list[tuple[str, tuple]], timeout: int = 120
+    ) -> list[list[dict]]:
+        reqs = [
+            {"type": "execute", "stmt": {"sql": s, "args": [_arg(a) for a in args]}}
+            for s, args in stmts
+        ]
         reqs.append({"type": "close"})
         body = json.dumps({"requests": reqs}).encode()
         req = urllib.request.Request(
-            f"https://{HOST}/v2/pipeline", data=body, method="POST",
-            headers={"Authorization": f"Bearer {self.token}",
-                     "Content-Type": "application/json"})
+            f"https://{HOST}/v2/pipeline",
+            data=body,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+        )
         # Every statement this tool sends is idempotent (INSERT OR
         # IGNORE / derived recompute / reads), so a timed-out pipeline
         # is safe to retry whole. Observed 2027-01-02: DDL re-execution
@@ -286,8 +375,12 @@ class Store:
                     return float(v["value"])
                 return v.get("value")
 
-            results.append([{cols[i]: val(v) for i, v in enumerate(row)}
-                            for row in result.get("rows", [])])
+            results.append(
+                [
+                    {cols[i]: val(v) for i, v in enumerate(row)}
+                    for row in result.get("rows", [])
+                ]
+            )
         return results
 
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
@@ -295,18 +388,20 @@ class Store:
 
     def batched(self, stmts: list[tuple[str, tuple]], size: int = 50) -> None:
         for i in range(0, len(stmts), size):
-            self.pipeline(stmts[i:i + size])
+            self.pipeline(stmts[i : i + size])
 
     @staticmethod
-    def bulk_stmts(prefix: str, rows: list[tuple], width: int,
-                   per_stmt: int = 500) -> list[tuple[str, tuple]]:
+    def bulk_stmts(
+        prefix: str, rows: list[tuple], width: int, per_stmt: int = 500
+    ) -> list[tuple[str, tuple]]:
         """Multi-row VALUES insert statements (not executed)."""
         stmts = []
         for i in range(0, len(rows), per_stmt):
-            part = rows[i:i + per_stmt]
+            part = rows[i : i + per_stmt]
             marks = ",".join("(" + ",".join("?" * width) + ")" for _ in part)
-            stmts.append((f"{prefix} VALUES {marks}",
-                          tuple(x for row in part for x in row)))
+            stmts.append(
+                (f"{prefix} VALUES {marks}", tuple(x for row in part for x in row))
+            )
         return stmts
 
     def txn(self, stmts: list[tuple[str, tuple]]) -> None:
@@ -329,9 +424,13 @@ def ensure_schema(store: Store) -> None:
     EXISTS DDL against this MVCC store stalls for minutes (observed
     2027-01-02) even though the objects exist; a sqlite_master read
     answers in <1s, so check first and skip DDL entirely when present."""
-    have = {r["name"] for r in store.q(
-        "SELECT name FROM sqlite_master WHERE name IN "
-        "('entities','chunk_entity_links','entity_link_state','idx_cel_entity')")}
+    have = {
+        r["name"]
+        for r in store.q(
+            "SELECT name FROM sqlite_master WHERE name IN "
+            "('entities','chunk_entity_links','entity_link_state','idx_cel_entity')"
+        )
+    }
     if len(have) == 4:
         return
     for stmt in DDL:
@@ -346,17 +445,25 @@ def coverage(store: Store) -> dict:
     row = store.q(
         f"""SELECT SUM(sensitivity IN ({elig})) eligible,
                    SUM(sensitivity NOT IN ({elig})) excluded
-            FROM chunks""")[0]
+            FROM chunks"""
+    )[0]
     total, excluded = row["eligible"] or 0, row["excluded"] or 0
     done = store.q(
-        "SELECT COUNT(*) n FROM entity_link_state WHERE extractor=?", (EXTRACTOR,))[0]["n"]
+        "SELECT COUNT(*) n FROM entity_link_state WHERE extractor=?", (EXTRACTOR,)
+    )[0]["n"]
     links = store.q(
-        "SELECT COUNT(*) n FROM chunk_entity_links WHERE extractor=?", (EXTRACTOR,))[0]["n"]
+        "SELECT COUNT(*) n FROM chunk_entity_links WHERE extractor=?", (EXTRACTOR,)
+    )[0]["n"]
     entities = store.q("SELECT COUNT(*) n FROM entities")[0]["n"]
-    return {"eligible_chunks": total, "processed_chunks": done,
-            "remaining_chunks": total - done, "links": links,
-            "entities": entities, "excluded_chunks": excluded,
-            "coverage_pct": round(100.0 * done / total, 3) if total else 0.0}
+    return {
+        "eligible_chunks": total,
+        "processed_chunks": done,
+        "remaining_chunks": total - done,
+        "links": links,
+        "entities": entities,
+        "excluded_chunks": excluded,
+        "coverage_pct": round(100.0 * done / total, 3) if total else 0.0,
+    }
 
 
 def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
@@ -364,8 +471,9 @@ def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
     # Cheap before-counts only (small tables); the one chunks scan
     # happens in the after-coverage below.
     before = {
-        "links": store.q("SELECT COUNT(*) n FROM chunk_entity_links "
-                         "WHERE extractor=?", (EXTRACTOR,))[0]["n"],
+        "links": store.q(
+            "SELECT COUNT(*) n FROM chunk_entity_links WHERE extractor=?", (EXTRACTOR,)
+        )[0]["n"],
         "entities": store.q("SELECT COUNT(*) n FROM entities")[0]["n"],
     }
     elig = ",".join(f"'{s}'" for s in ELIGIBLE)
@@ -373,8 +481,12 @@ def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
     # anti-join form degrades badly on this store as state grows
     # (measured 2027-01-02: a 50k batch spent >16min fetching, no
     # writes); a plain id-ordered scan answers in ~1s per page.
-    done_ids = {r["chunk_id"] for r in store.q(
-        "SELECT chunk_id FROM entity_link_state WHERE extractor=?", (EXTRACTOR,))}
+    done_ids = {
+        r["chunk_id"]
+        for r in store.q(
+            "SELECT chunk_id FROM entity_link_state WHERE extractor=?", (EXTRACTOR,)
+        )
+    }
     rows: list[dict] = []
     # Oldest-first batches stamp an eligible-id prefix; start after
     # it (see module docstring for the reclassification caveat).
@@ -384,7 +496,9 @@ def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
         got = store.q(
             f"""SELECT id, text FROM chunks
                 WHERE sensitivity IN ({elig}) AND id > ?
-                ORDER BY id ASC LIMIT 5000""", (cursor,))
+                ORDER BY id ASC LIMIT 5000""",
+            (cursor,),
+        )
         if not got:
             break
         cursor = got[-1]["id"]
@@ -402,28 +516,37 @@ def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
             entity_meta[key] = meta["canonical"]
 
     now = datetime.now(timezone.utc).isoformat()
-    store.txn(store.bulk_stmts(
-        "INSERT OR IGNORE INTO entities(entity_type,canonical,normalized,"
-        "first_seen_at,last_seen_at)",
-        [(etype, canon, norm, now, now)
-         for (etype, norm), canon in entity_meta.items()], width=5))
+    store.txn(
+        store.bulk_stmts(
+            "INSERT OR IGNORE INTO entities(entity_type,canonical,normalized,"
+            "first_seen_at,last_seen_at)",
+            [
+                (etype, canon, norm, now, now)
+                for (etype, norm), canon in entity_meta.items()
+            ],
+            width=5,
+        )
+    )
 
     ids: dict[tuple[str, str], int] = {}
     keys = list(entity_meta)
     for i in range(0, len(keys), 300):
-        part = keys[i:i + 300]
+        part = keys[i : i + 300]
         marks = ",".join("(?,?)" for _ in part)
         args = tuple(x for k in part for x in k)
         for row in store.q(
-                f"SELECT entity_id,entity_type,normalized FROM entities "
-                f"WHERE (entity_type,normalized) IN ({marks})", args):
+            f"SELECT entity_id,entity_type,normalized FROM entities "
+            f"WHERE (entity_type,normalized) IN ({marks})",
+            args,
+        ):
             ids[(row["entity_type"], row["normalized"])] = row["entity_id"]
 
     link_rows, state_rows = [], []
     for chunk_id, ents in per_chunk.items():
         for key, meta in ents.items():
-            link_rows.append((chunk_id, ids[key], meta["surface"][:200],
-                              meta["mentions"], EXTRACTOR))
+            link_rows.append(
+                (chunk_id, ids[key], meta["surface"][:200], meta["mentions"], EXTRACTOR)
+            )
         state_rows.append((chunk_id, EXTRACTOR, now, len(ents)))
     # mention_chunks is derived from the links table (indexed by
     # entity), recomputed for touched entities inside the same
@@ -431,43 +554,61 @@ def run_batch(store: Store, batch: int, full_rescan: bool = False) -> dict:
     # double-counted on rerun.
     write_stmts = store.bulk_stmts(
         "INSERT OR IGNORE INTO chunk_entity_links"
-        "(chunk_id,entity_id,surface,mentions,extractor)", link_rows, width=5)
+        "(chunk_id,entity_id,surface,mentions,extractor)",
+        link_rows,
+        width=5,
+    )
     write_stmts += store.bulk_stmts(
         "INSERT OR IGNORE INTO entity_link_state"
-        "(chunk_id,extractor,processed_at,entity_count)", state_rows, width=4)
+        "(chunk_id,extractor,processed_at,entity_count)",
+        state_rows,
+        width=4,
+    )
     touched = [ids[k] for k in keys]
     for i in range(0, len(touched), 300):
-        part = touched[i:i + 300]
+        part = touched[i : i + 300]
         marks = ",".join("?" * len(part))
-        write_stmts.append((
-            f"""UPDATE entities SET last_seen_at=?,
+        write_stmts.append(
+            (
+                f"""UPDATE entities SET last_seen_at=?,
                   mention_chunks=(SELECT COUNT(*) FROM chunk_entity_links
                                   WHERE entity_id=entities.entity_id)
-                WHERE entity_id IN ({marks})""", (now, *part)))
+                WHERE entity_id IN ({marks})""",
+                (now, *part),
+            )
+        )
     store.txn(write_stmts)
 
     after = coverage(store)
-    return {"extractor": EXTRACTOR, "batch_requested": batch,
-            "cursor_start": cursor_start, "full_rescan": full_rescan,
-            "scanned": len(rows),
-            "processed_this_run": len(rows),
-            "entities_found": len(entity_meta),
-            "entities_touched": len(entity_meta),
-            "linked": after["links"] - before["links"],
-            "links_added": after["links"] - before["links"],
-            "new_entities": after["entities"] - before["entities"],
-            "entities_added": after["entities"] - before["entities"],
-            "remaining": after["remaining_chunks"],
-            "spend_usd": 0.0, "provider": "deterministic-local",
-            **after}
+    return {
+        "extractor": EXTRACTOR,
+        "batch_requested": batch,
+        "cursor_start": cursor_start,
+        "full_rescan": full_rescan,
+        "scanned": len(rows),
+        "processed_this_run": len(rows),
+        "entities_found": len(entity_meta),
+        "entities_touched": len(entity_meta),
+        "linked": after["links"] - before["links"],
+        "links_added": after["links"] - before["links"],
+        "new_entities": after["entities"] - before["entities"],
+        "entities_added": after["entities"] - before["entities"],
+        "remaining": after["remaining_chunks"],
+        "spend_usd": 0.0,
+        "provider": "deterministic-local",
+        **after,
+    }
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--batch", type=int, default=10000)
     p.add_argument("--report-only", action="store_true")
-    p.add_argument("--full-rescan", action="store_true",
-                   help="scan from id 0 (reclassified-chunk repair)")
+    p.add_argument(
+        "--full-rescan",
+        action="store_true",
+        help="scan from id 0 (reclassified-chunk repair)",
+    )
     args = p.parse_args()
     if args.batch <= 0:
         p.error("--batch must be positive")
@@ -475,12 +616,14 @@ def main() -> int:
     if args.report_only:
         ensure_schema(store)
         cov = coverage(store)
-        print(json.dumps({"extractor": EXTRACTOR,
-                          "remaining": cov["remaining_chunks"], **cov},
-                         indent=2))
+        print(
+            json.dumps(
+                {"extractor": EXTRACTOR, "remaining": cov["remaining_chunks"], **cov},
+                indent=2,
+            )
+        )
         return 0
-    print(json.dumps(run_batch(store, args.batch, args.full_rescan),
-                     indent=2))
+    print(json.dumps(run_batch(store, args.batch, args.full_rescan), indent=2))
     return 0
 
 

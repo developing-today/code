@@ -1,6 +1,7 @@
 import lib.RocNum
 import lib.RocText
 import replay.Overlay
+import primitives.Cohort
 
 ## Well Plunge — Downwell-inspired vertical shaft descent roguelike.
 ## Pure, deterministic, escape-free 8-platform Roc game featuring recoil
@@ -91,6 +92,7 @@ Model : {
     command_log : List(Str),
     inspect : Str,
     notice : Str,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -456,7 +458,7 @@ init : U64 -> Model
 init = |raw_seed| {
     seed = raw_seed % seed_mod
     base : Model
-    base = {
+    base = { difficulty: "normal",
         seed,
         base_seed: seed,
         attempt: 1,
@@ -1240,7 +1242,26 @@ normalize_cmd : Str -> Str
 normalize_cmd = |raw| RocText.lowercase(RocText.trim(raw))
 
 update : Model, U64, Str -> Model
-update = |m, _player_id, raw_input| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+        if next.score > m.score and m.difficulty != "normal" {
+            delta = next.score - m.score
+            { ..next, score: m.score + Cohort.difficulty_score_bonus(delta, m.difficulty) }
+        } else {
+            next
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _player_id, raw_input| {
     cmd = normalize_cmd(raw_input)
     if cmd == "" {
         { ..m, notice: "ERROR: empty command. Type [help] for controls." }
@@ -1581,7 +1602,10 @@ json_quote = |text| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     overlay_json = Overlay.encode_json(effective_timeline(m))
     summary = "Well Plunge seed ${m.seed.to_str()}, depth ${m.max_depth_run.to_str()}m (${zone_name(m.player_y)}), score ${m.score.to_str()}, best ${m.best_score.to_str()}, combo x${m.best_combo.to_str()}, kills ${m.kills.to_str()} (${m.phase})"
     app_result = Str.join_with([
@@ -1657,7 +1681,89 @@ valid_tape_cmd = |cmd| match Str.split_on(cmd, " ") {
 }
 
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| {
     tape = Str.join_with(m.command_log, ";")
     "WP1:${m.base_seed.to_str()}:${List.len(m.command_log).to_str()}:${tape}"
 }
@@ -1683,7 +1789,14 @@ replay_tape_strict = |m, cmds, idx| {
 }
 
 restore : Str -> Model
-restore = |raw| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| {
     parts = Str.split_on(raw, ":")
     match parts {
         ["WP1", seed_s, count_s, tape_s] => {
@@ -2035,3 +2148,27 @@ expect {
 
 # 27. Pure wants protocol returns empty JSON object
 expect wants(init(0)) == "{}"
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = stdio_init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}

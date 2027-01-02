@@ -24217,7 +24217,7 @@
         "genres",
         "tags"
       ],
-      "app_count": 90,
+      "app_count": 92,
       "notes": "Modding/UGC publishing supported via Launchpad Store + live source compile; mapped to `sandbox` + `id-graph`."
     },
     {
@@ -24238,7 +24238,7 @@
         "genres",
         "tags"
       ],
-      "app_count": 56,
+      "app_count": 57,
       "notes": "User-generated content supported via Launchpad app/cartridge publishing; mapped to `sandbox` + `social`."
     },
     {
@@ -24258,7 +24258,7 @@
         "genres",
         "tags"
       ],
-      "app_count": 78,
+      "app_count": 80,
       "notes": "In-game extensions mapped to `dev-tool` + `platform`."
     },
     {
@@ -24406,7 +24406,7 @@
         "tags",
         "topics"
       ],
-      "app_count": 53,
+      "app_count": 55,
       "notes": "P2P multiplayer mapped to `multiplayer` + `id-graph`."
     },
     {
@@ -24426,7 +24426,7 @@
         "genres",
         "tags"
       ],
-      "app_count": 42,
+      "app_count": 44,
       "notes": "Single-shard persistent world mapped to `mmorpg` + `id-graph` (`guildhall-frontier`)."
     },
     {
@@ -24487,7 +24487,7 @@
         "genres",
         "tags"
       ],
-      "app_count": 53,
+      "app_count": 55,
       "notes": "Persistent shared world mapped to `mmorpg` + `id-graph` (`guildhall-frontier`, `diplomacy-at-dawn`)."
     },
     {
@@ -24708,7 +24708,7 @@
         "genres",
         "tags"
       ],
-      "app_count": 56,
+      "app_count": 57,
       "notes": "Interconnected persistent spaces mapped to `social` + `id-graph`."
     },
     {

@@ -126,6 +126,7 @@ fn every_element_is_accepted_and_lowers_on_all_four_targets() {
         TerminalLowerOptions {
             width: 80,
             ansi: false,
+            unicode: true,
         },
     );
     assert!(

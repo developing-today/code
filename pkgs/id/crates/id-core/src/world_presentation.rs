@@ -386,6 +386,10 @@ impl ScreenSurface {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: None,
                 };
@@ -1330,6 +1334,22 @@ pub struct TaggedScreenCell {
     pub bg: u8,
     /// Whether the cell is bold.
     pub bold: bool,
+    /// Whether the cell is italicized (SGR 3).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+    /// Whether the cell is struck through (SGR 9).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strike: bool,
+    /// Whether the cell is dimmed / faint (SGR 2).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dim: bool,
+    /// Optional foreground opacity percentage (`0..=100`).
+    #[serde(
+        default,
+        deserialize_with = "deserialize_cell_opacity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opacity: Option<u8>,
     /// Terminal columns occupied by this grapheme (zero for continuation cells).
     pub columns: u8,
     /// Semantic intent, if supplied by the guest.
@@ -1342,19 +1362,25 @@ pub struct TaggedScreenCell {
 }
 
 impl TaggedScreenCell {
-    /// Build a tagged cell from a v1 cell and a tag set, validating the tags.
+    /// Build a tagged cell from a v1 cell and a tag set, validating the tags
+    /// and optional opacity bound (`<= 100`).
     ///
     /// # Errors
     ///
     /// Returns an error when the tag set is oversized, malformed,
-    /// unsorted, or duplicated.
+    /// unsorted, or duplicated, or when `cell.opacity` exceeds `100`.
     pub fn new(cell: ScreenCell, tags: Vec<String>) -> Result<Self> {
         validate_tag_set(&tags)?;
+        validate_cell_opacity(cell.opacity)?;
         Ok(Self {
             symbol: cell.symbol,
             fg: cell.fg,
             bg: cell.bg,
             bold: cell.bold,
+            italic: cell.italic,
+            strike: cell.strike,
+            dim: cell.dim,
+            opacity: cell.opacity,
             columns: cell.columns,
             token: cell.token,
             tags,
@@ -1371,18 +1397,23 @@ impl TaggedScreenCell {
             fg: self.fg,
             bg: self.bg,
             bold: self.bold,
+            italic: self.italic,
+            strike: self.strike,
+            dim: self.dim,
+            opacity: self.opacity,
             columns: self.columns,
             token: self.token,
         }
     }
 
-    /// Validate this cell's tag set.
+    /// Validate this cell's tag set and optional opacity bound (`<= 100`).
     ///
     /// # Errors
     ///
-    /// Returns an error when the tag set is invalid (see [`Self::new`]).
+    /// Returns an error when the tag set or opacity is invalid (see [`Self::new`]).
     pub fn validate(&self) -> Result<()> {
-        validate_tag_set(&self.tags)
+        validate_tag_set(&self.tags)?;
+        validate_cell_opacity(self.opacity)
     }
 }
 
@@ -1759,6 +1790,33 @@ impl StyleToken {
     }
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn validate_cell_opacity(opacity: Option<u8>) -> Result<()> {
+    if let Some(value) = opacity {
+        ensure!(
+            value <= 100,
+            "screen cell opacity {value} exceeds maximum 100"
+        );
+    }
+    Ok(())
+}
+
+fn deserialize_cell_opacity<'de, D>(deserializer: D) -> std::result::Result<Option<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Option::<u8>::deserialize(deserializer)? {
+        Some(value) if value > 100 => Err(serde::de::Error::custom(format!(
+            "screen cell opacity {value} exceeds maximum 100"
+        ))),
+        opacity => Ok(opacity),
+    }
+}
+
 /// One normalized cell. `columns == 0` marks the continuation of a two-column glyph.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1771,6 +1829,23 @@ pub struct ScreenCell {
     pub bg: u8,
     /// Whether the cell is bold.
     pub bold: bool,
+    /// Whether the cell is italicized (SGR 3).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+    /// Whether the cell is struck through (SGR 9).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strike: bool,
+    /// Whether the cell is dimmed / faint (SGR 2).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dim: bool,
+    /// Optional foreground opacity percentage (`0..=100`); values `< 70` degrade
+    /// to SGR 2 dim on ANSI presenters without alpha blending.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_cell_opacity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opacity: Option<u8>,
     /// Terminal columns occupied by this grapheme (zero for continuation cells).
     pub columns: u8,
     /// Semantic intent, if supplied by the guest.
@@ -1810,6 +1885,14 @@ struct StyleSpan {
     fg: u8,
     bg: u8,
     bold: bool,
+    #[serde(default)]
+    italic: bool,
+    #[serde(default)]
+    strike: bool,
+    #[serde(default)]
+    dim: bool,
+    #[serde(default)]
+    opacity: Option<u8>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2045,6 +2128,10 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
         fg: 0,
         bg: 0,
         bold: false,
+        italic: false,
+        strike: false,
+        dim: false,
+        opacity: None,
         columns: 1,
         token: None,
     };
@@ -2079,6 +2166,10 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                 fg: 0,
                 bg: 0,
                 bold: false,
+                italic: false,
+                strike: false,
+                dim: false,
+                opacity: None,
                 columns: u8::try_from(columns)
                     .context("screen glyph width is not representable")?,
                 token: None,
@@ -2089,6 +2180,10 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 0,
                     token: None,
                 };
@@ -2105,6 +2200,7 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
             let mut previous_end = 0;
             for span in style_spans {
                 ensure!(span.length > 0, "world screen style span must not be empty");
+                validate_cell_opacity(span.opacity)?;
                 let end = span
                     .x
                     .checked_add(span.length)
@@ -2128,6 +2224,10 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                     cell.fg = span.fg;
                     cell.bg = span.bg;
                     cell.bold = span.bold;
+                    cell.italic = span.italic;
+                    cell.strike = span.strike;
+                    cell.dim = span.dim;
+                    cell.opacity = span.opacity;
                 }
                 previous_end = end;
             }
@@ -2175,6 +2275,10 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                         && leading.fg == cell.fg
                         && leading.bg == cell.bg
                         && leading.bold == cell.bold
+                        && leading.italic == cell.italic
+                        && leading.strike == cell.strike
+                        && leading.dim == cell.dim
+                        && leading.opacity == cell.opacity
                         && leading.token == cell.token,
                     "world screen continuation does not match its wide glyph"
                 );
@@ -2243,6 +2347,10 @@ mod tests {
             fg: 0,
             bg: 0,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
             columns: 1,
             token: None,
         }
@@ -2306,6 +2414,10 @@ mod tests {
                         fg: write.fg,
                         bg: write.bg,
                         bold: write.bold,
+                        italic: false,
+                        strike: false,
+                        dim: false,
+                        opacity: None,
                     };
                 }
             }
@@ -2323,6 +2435,10 @@ mod tests {
                     fg: logical_cell.fg,
                     bg: logical_cell.bg,
                     bold: logical_cell.bold,
+                    italic: logical_cell.italic,
+                    strike: logical_cell.strike,
+                    dim: logical_cell.dim,
+                    opacity: logical_cell.opacity,
                     columns,
                     token: None,
                 });
@@ -2332,6 +2448,10 @@ mod tests {
                         fg: logical_cell.fg,
                         bg: logical_cell.bg,
                         bold: logical_cell.bold,
+                        italic: logical_cell.italic,
+                        strike: logical_cell.strike,
+                        dim: logical_cell.dim,
+                        opacity: logical_cell.opacity,
                         columns: 0,
                         token: None,
                     });
@@ -3858,6 +3978,10 @@ mod tests {
                 fg: 196,
                 bg: 0,
                 bold: true,
+                italic: false,
+                strike: false,
+                dim: false,
+                opacity: None,
                 columns: 2,
                 token: None,
             },
@@ -3866,6 +3990,10 @@ mod tests {
                 fg: 196,
                 bg: 0,
                 bold: true,
+                italic: false,
+                strike: false,
+                dim: false,
+                opacity: None,
                 columns: 0,
                 token: None,
             },
@@ -3886,6 +4014,10 @@ mod tests {
                         fg: 0,
                         bg: 0,
                         bold: false,
+                        italic: false,
+                        strike: false,
+                        dim: false,
+                        opacity: None,
                         columns: 1,
                         token: None,
                     };
@@ -3953,6 +4085,10 @@ mod tests {
                 fg: 0,
                 bg: 0,
                 bold: false,
+                italic: false,
+                strike: false,
+                dim: false,
+                opacity: None,
                 columns: 1,
                 token: None,
             }],
@@ -4103,6 +4239,10 @@ mod tagged_screen_tests {
             fg: 0,
             bg: 0,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
             columns: 1,
             token: None,
         }
@@ -4272,6 +4412,10 @@ mod tagged_screen_tests {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: None,
                     tags: vec!["not-namespaced".to_owned()],
@@ -4347,5 +4491,199 @@ mod tagged_screen_tests {
             let patch = ScreenPatchV2::diff(&before, &after).unwrap();
             proptest::prop_assert_eq!(patch.apply(&before), Some(after));
         }
+    }
+
+    #[test]
+    fn screen_cell_legacy_v1_serde_and_rich_sgr_painting() {
+        // 1. Legacy v1 JSON cell omits italic/strike/dim/opacity and round-trips cleanly without emitting them.
+        let legacy_json = r#"{"symbol":"A","fg":7,"bg":0,"bold":true,"columns":1}"#;
+        let decoded: ScreenCell = serde_json::from_str(legacy_json).unwrap();
+        assert!(!decoded.italic && !decoded.strike && !decoded.dim && decoded.opacity.is_none());
+        let reencoded = serde_json::to_string(&decoded).unwrap();
+        assert!(!reencoded.contains("italic"), "{reencoded}");
+        assert!(!reencoded.contains("strike"), "{reencoded}");
+        assert!(!reencoded.contains("dim"), "{reencoded}");
+        assert!(!reencoded.contains("opacity"), "{reencoded}");
+
+        // 2. Rich StyleSpan parses italic, strike, dim, and opacity and paints SGR 3/9/2 + run-coalescing.
+        let rich_doc = serde_json::json!({
+            "kind": "screen",
+            "version": 1,
+            "width": 5,
+            "height": 1,
+            "rows": ["isdfo"],
+            "styles": [[
+                {"x": 0, "length": 1, "fg": 0, "bg": 0, "bold": false, "italic": true},
+                {"x": 1, "length": 1, "fg": 0, "bg": 0, "bold": false, "strike": true},
+                {"x": 2, "length": 1, "fg": 0, "bg": 0, "bold": false, "dim": true},
+                {"x": 3, "length": 1, "fg": 0, "bg": 0, "bold": false, "opacity": 69},
+                {"x": 4, "length": 1, "fg": 0, "bg": 0, "bold": false, "opacity": 70}
+            ]]
+        });
+        let Ok(Some(WorldSurface::Screen(rich_screen))) = parse_surface(&rich_doc.to_string()) else {
+            panic!("expected screen surface");
+        };
+        assert!(rich_screen.cells[0].italic);
+        assert!(rich_screen.cells[1].strike);
+        assert!(rich_screen.cells[2].dim);
+        assert_eq!(rich_screen.cells[3].opacity, Some(69));
+        assert_eq!(rich_screen.cells[4].opacity, Some(70));
+
+        // JSON round-trip preserves rich attributes.
+        let rich_json = serde_json::to_string(&rich_screen).unwrap();
+        let rich_roundtrip: ScreenSurface = serde_json::from_str(&rich_json).unwrap();
+        assert_eq!(rich_roundtrip, rich_screen);
+
+        // render_ansi emits SGR 3 (italic), 9 (strike), 2 (dim + opacity<70 coalesced), and plain for opacity>=70.
+        let ansi = rich_screen.render_ansi().unwrap();
+        assert_eq!(
+            ansi,
+            "\x1b[H\x1b[2J\x1b[0;3mi\x1b[0;9ms\x1b[0;2mdf\x1b[0mo\x1b[0m"
+        );
+
+        // paint_primary_full emits per-attribute SGR codes (\x1b[3m, \x1b[9m, \x1b[2m) and splits runs across styles.
+        let primary = rich_screen.paint_primary_full().unwrap();
+        assert!(primary.contains("\x1b[0m\x1b[3mi"), "{primary:?}");
+        assert!(primary.contains("\x1b[0m\x1b[9ms"), "{primary:?}");
+        assert!(primary.contains("\x1b[0m\x1b[2mdf"), "{primary:?}");
+        assert!(primary.contains("\x1b[1;5H\x1b[0mo"), "{primary:?}");
+
+        // render_ansi_diff detects rich-only style transitions.
+        let blank_row = ScreenSurface::from_cells(5, 1, vec![plain(" "); 5]).unwrap();
+        let diff = rich_screen.render_ansi_diff(&blank_row).unwrap();
+        assert!(diff.contains("\x1b[0;3mi\x1b[0;9ms\x1b[0;2mdf\x1b[0mo"), "{diff:?}");
+
+        // 3. Opacity > 100 is rejected across parse_surface, from_cells, and TaggedScreenCell::new.
+        let bad_opacity_doc = serde_json::json!({
+            "kind": "screen",
+            "version": 1,
+            "width": 1,
+            "height": 1,
+            "rows": ["x"],
+            "styles": [[{"x": 0, "length": 1, "fg": 0, "bg": 0, "bold": false, "opacity": 101}]]
+        });
+        assert!(parse_surface(&bad_opacity_doc.to_string()).is_err());
+
+        let mut bad_cell = plain("x");
+        bad_cell.opacity = Some(101);
+        assert!(ScreenSurface::from_cells(1, 1, vec![bad_cell.clone()]).is_err());
+        assert!(TaggedScreenCell::new(bad_cell, Vec::new()).is_err());
+
+        // TaggedScreenCell preserves rich attributes through base_cell and serde.
+        let tagged = TaggedScreenCell::new(rich_screen.cells[0].clone(), vec!["sys.color.blue".to_owned()]).unwrap();
+        assert!(tagged.italic);
+        assert_eq!(tagged.base_cell(), rich_screen.cells[0]);
+        let tagged_json = serde_json::to_string(&tagged).unwrap();
+        let tagged_rt: TaggedScreenCell = serde_json::from_str(&tagged_json).unwrap();
+        assert_eq!(tagged_rt, tagged);
+    }
+
+    #[test]
+    fn screen_cell_and_patch_deserialization_rejects_opacity_above_100() {
+        // Direct ScreenCell JSON with opacity > 100 must fail deserialization.
+        let bad_cell_json =
+            r#"{"symbol":"Z","fg":3,"bg":0,"bold":false,"opacity":101,"columns":1}"#;
+        assert!(
+            serde_json::from_str::<ScreenCell>(bad_cell_json).is_err(),
+            "ScreenCell with opacity=101 must fail serde deserialization"
+        );
+        let bad_cell_255 =
+            r#"{"symbol":"Z","fg":3,"bg":0,"bold":false,"opacity":255,"columns":1}"#;
+        assert!(serde_json::from_str::<ScreenCell>(bad_cell_255).is_err());
+
+        // Direct TaggedScreenCell JSON with opacity > 100 must fail deserialization.
+        let bad_tagged_json =
+            r#"{"symbol":"Z","fg":3,"bg":0,"bold":false,"opacity":101,"columns":1,"tags":[]}"#;
+        assert!(
+            serde_json::from_str::<TaggedScreenCell>(bad_tagged_json).is_err(),
+            "TaggedScreenCell with opacity=101 must fail serde deserialization"
+        );
+
+        // Direct ScreenSurface JSON containing a cell with opacity > 100 must fail deserialization.
+        let bad_surface_json = serde_json::json!({
+            "version": 1,
+            "width": 1,
+            "height": 1,
+            "cells": [{
+                "symbol": "Z",
+                "fg": 3,
+                "bg": 0,
+                "bold": false,
+                "opacity": 101,
+                "columns": 1
+            }]
+        })
+        .to_string();
+        assert!(
+            serde_json::from_str::<ScreenSurface>(&bad_surface_json).is_err(),
+            "ScreenSurface with opacity=101 must fail serde deserialization"
+        );
+
+        // Boundary values 0 and 100 and omitted legacy v1 cells deserialize and round-trip cleanly.
+        for valid_opacity in [0u8, 50, 100] {
+            let valid_json = format!(
+                r#"{{"symbol":"Z","fg":3,"bg":0,"bold":false,"opacity":{valid_opacity},"columns":1}}"#
+            );
+            let cell: ScreenCell = serde_json::from_str(&valid_json).unwrap();
+            assert_eq!(cell.opacity, Some(valid_opacity));
+            let rt: ScreenCell = serde_json::from_str(&serde_json::to_string(&cell).unwrap()).unwrap();
+            assert_eq!(rt, cell);
+        }
+        let legacy_json = r#"{"symbol":"Z","fg":3,"bg":0,"bold":false,"columns":1}"#;
+        let legacy: ScreenCell = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.opacity, None);
+        assert_eq!(serde_json::to_string(&legacy).unwrap(), legacy_json);
+
+        // MessagePack v1 `decode_patch` rejects opacity=101 at deserialize time.
+        #[derive(serde::Serialize)]
+        struct BadCell {
+            symbol: String,
+            fg: u8,
+            bg: u8,
+            bold: bool,
+            opacity: u8,
+            columns: u8,
+        }
+        #[derive(serde::Serialize)]
+        struct BadRun {
+            start: u32,
+            cells: Vec<BadCell>,
+        }
+        #[derive(serde::Serialize)]
+        struct BadPatch {
+            version: u8,
+            width: u16,
+            height: u16,
+            runs: Vec<BadRun>,
+        }
+        #[derive(serde::Serialize)]
+        struct BadEnvelope {
+            version: u8,
+            patch: BadPatch,
+        }
+        let bad_msgpack = rmp_serde::to_vec_named(&BadEnvelope {
+            version: 1,
+            patch: BadPatch {
+                version: 1,
+                width: 1,
+                height: 1,
+                runs: vec![BadRun {
+                    start: 0,
+                    cells: vec![BadCell {
+                        symbol: "Z".to_owned(),
+                        fg: 3,
+                        bg: 0,
+                        bold: false,
+                        opacity: 101,
+                        columns: 1,
+                    }],
+                }],
+            },
+        })
+        .unwrap();
+        assert!(
+            crate::screen_codec::decode_patch(&bad_msgpack).is_err(),
+            "decode_patch must reject MessagePack cells with opacity=101"
+        );
     }
 }

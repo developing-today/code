@@ -1274,7 +1274,7 @@ test(
         ["chip-8", "CHIP-8", "Cartridge machines · Programming"],
         ["wasm-4", "WASM-4", "Cartridge machines · Arcade"],
         ["flock-roc", "Flock Observatory", "Examples & Fixtures · Simulation"],
-        ["roc-world", "Roc World", "Platforms"],
+        ["roc-world", "Plaza World", "Platforms"],
       ];
       for (const [q, title, expectedMeta] of comboboxExpectations) {
         input.value = q;
@@ -2357,7 +2357,7 @@ test(
       await page.waitForFunction(
         () =>
           [...document.querySelectorAll("#search-listbox .search-option-title")].some(
-            (el) => el.textContent?.trim() === "Roc World",
+            (el) => el.textContent?.trim() === "Plaza World",
           ),
         null,
         { timeout: 10000 },
@@ -2365,14 +2365,14 @@ test(
       const rocWorldMeta = await page.evaluate(() => {
         const opts = [...document.querySelectorAll("#search-listbox .search-option-app")];
         const match = opts.find(
-          (o) => o.querySelector(".search-option-title")?.textContent?.trim() === "Roc World",
+          (o) => o.querySelector(".search-option-title")?.textContent?.trim() === "Plaza World",
         );
         return match?.querySelector(".search-option-meta")?.textContent?.trim() ?? null;
       });
       assert.equal(
         rocWorldMeta,
         "Platforms",
-        `expected 'Platforms' combobox meta for Roc World, got '${rocWorldMeta}'`,
+        `expected 'Platforms' combobox meta for Plaza World, got '${rocWorldMeta}'`,
       );
 
       // Escape dismisses combobox listbox cleanly.

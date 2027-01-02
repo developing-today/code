@@ -67,6 +67,7 @@ impl WorldCommand {
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
+            Self::AttachGraphServices(..) => "AttachGraphServices",
             #[cfg(feature = "sandbox-exec")]
             Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
             #[cfg(feature = "sandbox-exec")]
@@ -464,6 +465,9 @@ pub(crate) enum WorldCommand {
         delivery: std::sync::Arc<dyn ScheduleDelivery>,
         reply: oneshot::Sender<()>,
     },
+    /// Attach or clear host-owned §6.2 graph, auto-hint, activity, and Atlas
+    /// Search backing services on the running world actor.
+    AttachGraphServices(Option<Arc<crate::world_native::graph_services::OwnedGraphHostServices>>),
     /// Install the host-owned per-user function mapper and resolver for the
     /// next tick.
     #[cfg(feature = "sandbox-exec")]

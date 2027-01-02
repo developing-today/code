@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T12:28:09Z, base 64f4ac2d7a05): pure-Rust integration
+// test for id_core::graph::social and social_envelope (SocialObject, SocialObjectKind,
+// EnvelopeError, Requirement, SOCIAL_SCHEMA_VERSION). Contains zero C/Roc FFI or ABI
+// symbols; no ABI.md drift detected. Refs #20792
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::graph::social::{SocialObject, SocialObjectKind};
