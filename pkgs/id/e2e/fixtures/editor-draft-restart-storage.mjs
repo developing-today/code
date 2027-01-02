@@ -180,6 +180,68 @@ try {
       assert.deepEqual(result, { names: [keepName, latestName].sort(), latestAt: 400, keepAt: 300 });
     });
     console.log("ID_EDITOR_DRAFT_REAL_QUOTA_EVICTION_OK");
+    // Oversized replacement remains impossible even after the last older
+    // draft is removed. The same-name last good draft must survive.
+    let retainedDigest;
+    await useProfile(async (page) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 2 * 1024 * 1024 });
+      try {
+        const quota = await cdp.send("Storage.getUsageAndQuota", { origin });
+        assert.equal(quota.overrideActive, true);
+        // A deletion includes the store's atomic operation metadata. Leave
+        // room for that transaction, but not the oversized replacement.
+        assert.ok(quota.usage < quota.quota, "existing profile must fit before replacement");
+        console.log("FIXTURE_QUOTA_BEFORE_REFUSAL", quota.usage, quota.quota);
+        const result = await page.evaluate(async ({ latestName }) => {
+          const { DraftStore, showDraftQuotaNotice } = await import("/draft-store.mjs");
+          const events = [];
+          const store = await DraftStore.open({ onQuotaEviction: (names, saved) => {
+            events.push({ names, saved });
+            showDraftQuotaNotice(document, names.length, saved);
+          } });
+          const old = await store.loadDraft(latestName);
+          const payload = Array.from({ length: 96 }, () =>
+            btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768))))).join("");
+          try {
+            let errorName;
+            try {
+              await store.saveDraft(latestName, "replacement-base", { payload }, 500);
+            } catch (error) { errorName = error.name; }
+            const retained = await store.loadDraft(latestName);
+            const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+              new TextEncoder().encode(JSON.stringify(retained))))).map(b=>b.toString(16).padStart(2,"0")).join("");
+            const notice = document.querySelector("[data-id-draft-quota-notice]");
+            return { errorName, events, names: (await store.listDrafts()).map(d=>d.name),
+              unchanged: JSON.stringify(old) === JSON.stringify(retained), digest,
+              notice: notice?.textContent, role: notice?.getAttribute("role"), live: notice?.getAttribute("aria-live") };
+          } finally { store.close(); }
+        }, { latestName });
+        retainedDigest = result.digest;
+        assert.match(retainedDigest, /^[a-f0-9]{64}$/);
+        assert.deepEqual(result, { errorName: "QuotaExceededError", events: [{names:[keepName],saved:false}],
+          names:[latestName], unchanged:true, digest:retainedDigest,
+          notice:"This browser removed 1 older local draft. Your latest draft could not be saved on this device.",
+          role:"status", live:"polite" });
+      } finally {
+        await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+        await cdp.detach();
+      }
+    });
+    await useProfile(async (page) => {
+      const result = await page.evaluate(async ({ latestName }) => {
+        const { DraftStore } = await import("/draft-store.mjs");
+        const store = await DraftStore.open();
+        try {
+          const retained = await store.loadDraft(latestName);
+          const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+            new TextEncoder().encode(JSON.stringify(retained))))).map(b=>b.toString(16).padStart(2,"0")).join("");
+          return { names:(await store.listDrafts()).map(d=>d.name), updatedAt:retained?.updatedAt, digest };
+        } finally { store.close(); }
+      }, { latestName });
+      assert.deepEqual(result, {names:[latestName],updatedAt:400,digest:retainedDigest});
+    });
+    console.log("ID_EDITOR_DRAFT_QUOTA_REPLACEMENT_REFUSED_OK");
   }
 
   if (process.argv[3] === "--origin-clear") {
