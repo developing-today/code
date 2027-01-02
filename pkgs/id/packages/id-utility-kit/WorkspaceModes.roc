@@ -37,36 +37,44 @@ WorkspaceModes := {}.{
             } else {
                 Ok({ ..model, ok: Bool.False, message: "Usage: compare" })
             }
-        "undo" =>
-            if List.len(words) == 1 {
-                Ok(match Workspace.undo(model.workspace) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-                    Ok(ws) =>
-                        if Str.is_empty(ws.active.input) {
-                            (hooks.restore)(model, ws, "Undid to empty state.")
-                        } else {
-                            (hooks.restore)(model, ws, "Undid to: ${ws.active.input}")
-                        }
-                })
-            } else {
-                Ok({ ..model, ok: Bool.False, message: "Usage: undo" })
-            }
-        "redo" =>
-            if List.len(words) == 1 {
-                Ok(match Workspace.redo(model.workspace) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-                    Ok(ws) =>
-                        if Str.is_empty(ws.active.input) {
-                            (hooks.restore)(model, ws, "Redid to empty state.")
-                        } else {
-                            (hooks.restore)(model, ws, "Redid to: ${ws.active.input}")
-                        }
-                })
-            } else {
-                Ok({ ..model, ok: Bool.False, message: "Usage: redo" })
-            }
+        "undo" => Ok(undo(model, words, hooks.restore))
+        "redo" => Ok(redo(model, words, hooks.restore))
         "export" => Ok(export(model, words))
         _ => Err(NotWorkspace)
+    }
+
+    ## Direct undo for apps which also own special view commands.
+    undo = |model, words, restore| {
+        if List.len(words) == 1 {
+            match Workspace.undo(model.workspace) {
+                Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
+                Ok(ws) =>
+                    if Str.is_empty(ws.active.input) {
+                        restore(model, ws, "Undid to empty state.")
+                    } else {
+                        restore(model, ws, "Undid to: ${ws.active.input}")
+                    }
+            }
+        } else {
+            { ..model, ok: Bool.False, message: "Usage: undo" }
+        }
+    }
+
+    ## Direct redo for apps which also own special view commands.
+    redo = |model, words, restore| {
+        if List.len(words) == 1 {
+            match Workspace.redo(model.workspace) {
+                Err(_) => { ..model, ok: Bool.False, message: "Nothing to redo." }
+                Ok(ws) =>
+                    if Str.is_empty(ws.active.input) {
+                        restore(model, ws, "Redid to empty state.")
+                    } else {
+                        restore(model, ws, "Redid to: ${ws.active.input}")
+                    }
+            }
+        } else {
+            { ..model, ok: Bool.False, message: "Usage: redo" }
+        }
     }
 
     ## `preset save|load|del <name>`. `first` says what to do before saving,
