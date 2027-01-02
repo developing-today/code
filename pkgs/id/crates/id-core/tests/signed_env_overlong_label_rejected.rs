@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-02): pure Rust host-side integration test.
+//! Verifies `id_core::signed_envelope` `MAX_LABEL_BYTES` rejection only;
+//! defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
