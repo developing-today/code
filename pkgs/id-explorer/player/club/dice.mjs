@@ -145,10 +145,18 @@ function pig(c, x, y, color, active) {
 }
 
 function picnic(c, lines) {
-  const scores = /P1 (\d+) +P2 (\d+)/.exec(lines[1]);
-  const turn = /Player (\d) +Basket (\d+)/.exec(lines[2]);
-  const roll = /Die (\d) +Rolls (\d+)\/60/.exec(lines[3]);
-  if (!scores || !turn || !roll) return;
+  // The current guest includes round, score and hazard detail. Render only
+  // the active board, preserve the other text, and never invent a die.
+  if(!/^PIG PICNIC  \(R\d+\/\d+  Target \d+\)  vs /.test(lines[0]??"")) return false;
+  const scores=/^SCORE P1 (\d+) - (\d+) P2  \(target \d+, basket (\d+) at risk\)$/.exec(lines[2]??"");
+  const rounds=/^Rounds: P1 \d+ - \d+ P2   Rolls: (\d+)\/(\d+) \(Total \d+\)(?:  \(exhibition\))?$/.exec(lines[3]??"");
+  const p1=/^P1: (\d+) pts  Acorns \d+  Best \d+  Match \d+$/.exec(lines[4]??"");
+  const p2=/^P2: (\d+) pts  Acorns \d+  Best \d+  Match \d+$/.exec(lines[5]??"");
+  const turn=/^> P([12])  \|  Basket: (\d+) \(Streak \d+: [^)]+\)(?:  \|  SHIELD: ON)?$/.exec(lines[7]??"");
+  const face=/^  Die: ([0-6]) \(prev [0-6]\)  \|  Hazard: \d+% \([^)]+\)$/.exec(lines[8]??"");
+  if(!scores||!rounds||!p1||!p2||!turn||!face||scores[1]!==p1[1]||scores[2]!==p2[1]||
+     scores[3]!==turn[2]||Number(rounds[2])<1||Number(rounds[1])>Number(rounds[2])) return false;
+  const roll=[null,face[1],rounds[1],rounds[2]];
   box(c, 0, 0, 480, 288, 14, "#f6dbb2");
   for (let i = 0; i < 480; i += 38) {
     box(c, i, 0, 19, 288, 0, "#d63d4b66");
@@ -156,7 +164,7 @@ function picnic(c, lines) {
   }
   box(c, 11, 10, 458, 268, 18, "#fff2dc77");
   box(c, 147, 12, 186, 33, 16, "#51293c");
-  label(c, "ROLL " + roll[2] + " / 60", 240, 28, 19);
+  label(c, "ROLL " + roll[2] + " / " + roll[3], 240, 28, 19);
   for (const k of [1, 2]) {
     const x = k === 1 ? 89 : 391;
     const shade = k === 1 ? "#167572" : "#824582";
@@ -177,6 +185,7 @@ function picnic(c, lines) {
   box(c, 165, 171, 150, 34, 12, "#552d31");
   label(c, "P" + turn[1] + " BASKET", 240, 188, 18);
   label(c, turn[2], 240, 231, 34, "#ffe778");
+  return [7,8];
 }
 
 function mountains(c, lines) {
@@ -289,7 +298,7 @@ function harbor(c, lines) {
 export function draw(ctx, id, lines) {
   if (id === "fleet-five") return harbor(ctx, lines);
   if (id === "shutter-nine") shutters(ctx, lines);
-  else if (id === "pig-picnic") picnic(ctx, lines);
+  else if (id === "pig-picnic") return picnic(ctx, lines);
   else if (id === "summit-dice") mountains(ctx, lines);
   return [1, 3];
 }
