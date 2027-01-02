@@ -1383,21 +1383,21 @@ mod tests {
             app.update();
             updates.update(app.world_mut())
         };
-        let first = present(1, "first\\nsecond").unwrap();
+        let first = present(1, "first\nsecond").unwrap();
         let root = first.tree.as_ref().unwrap().root;
         let row1 = first.nodes[1].0;
         let row2 = first.nodes[2].0;
         assert_eq!(first.nodes.len(), 3);
-        assert!(present(2, "first\\nsecond").is_none());
+        assert!(present(2, "first\nsecond").is_none());
 
-        let edit = present(3, "first\\nrevised").unwrap();
+        let edit = present(3, "first\nrevised").unwrap();
         assert!(edit.tree.is_none());
         assert_eq!(edit.focus, root);
         assert_eq!(edit.nodes.len(), 1);
         assert_eq!(edit.nodes[0].0, row2);
         assert_eq!(edit.nodes[0].1.value(), Some("revised"));
 
-        let add = present(4, "first\\nrevised\\nthird").unwrap();
+        let add = present(4, "first\nrevised\nthird").unwrap();
         assert!(add.tree.is_none());
         assert_eq!(add.nodes.len(), 2);
         assert_eq!(add.nodes[0].0, root);
@@ -1411,7 +1411,6 @@ mod tests {
         assert_eq!(remove.nodes[0].0, root);
         assert_eq!(remove.nodes[0].1.children(), [row1]);
         assert!(present(6, "first").is_none());
-        drop(present);
         updates.reset();
         let initial = updates.update(app.world_mut()).unwrap();
         assert!(initial.tree.is_some());
