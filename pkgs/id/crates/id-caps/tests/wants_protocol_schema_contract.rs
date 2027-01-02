@@ -9,13 +9,14 @@
 //!   `MAX_TICK_INTERVALS`, `MAX_LOC_WATCHES`, and `MIN_LOC_WATCH_INTERVAL_MS`,
 //! - `requests` ordering, required `id`/`cap`, control-character rejection,
 //!   duplicate `id` rejection, `args` object-or-null rule, and `Wants::caps()`.
+//! - opt-in unknown-key diagnostics with exact JSON Pointer paths.
 
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
     MAX_ARGS_BYTES, MAX_LOC_WATCHES, MAX_NAME_BYTES, MAX_TICK_INTERVALS, MAX_WANTS_BYTES,
     MAX_WANTS_ENTRIES, MIN_LOC_WATCH_INTERVAL_MS, Request, Subscription, WANTS_VERSION, Wants,
-    parse_wants,
+    WantsDiagnostic, parse_wants, parse_wants_with_diagnostics,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -56,6 +57,80 @@ fn canonical_example_and_minimal_documents_parse_cleanly() {
     // Empty object (omitted v, subscribe, requests) yields Wants::default().
     let empty = parse_wants("{}");
     assert_eq!(empty.ok(), Some(Wants::default()));
+}
+
+#[test]
+fn unknown_wants_keys_are_ignored_by_default_and_reported_on_opt_in() -> Result<(), String> {
+    let doc = r#"{
+        "v": 1,
+        "subscribes": ["players"],
+        "requests": [
+            {
+                "id": "r0",
+                "cap": "time.now",
+                "arg": "typo",
+                "future/key~": true,
+                "args": {"capability-specific": true}
+            }
+        ]
+    }"#;
+
+    let default_wants =
+        parse_wants(doc).map_err(|error| format!("legacy parse failed: {error:#}"))?;
+    let (diagnostic_wants, diagnostics) = parse_wants_with_diagnostics(doc)
+        .map_err(|error| format!("diagnostic parse failed: {error:#}"))?;
+    assert_eq!(diagnostic_wants, default_wants);
+    assert_eq!(
+        diagnostics,
+        vec![
+            WantsDiagnostic {
+                path: "/requests/0/arg".to_owned(),
+                key: "arg".to_owned(),
+            },
+            WantsDiagnostic {
+                path: "/requests/0/future~1key~0".to_owned(),
+                key: "future/key~".to_owned(),
+            },
+            WantsDiagnostic {
+                path: "/subscribes".to_owned(),
+                key: "subscribes".to_owned(),
+            },
+        ]
+    );
+    assert_eq!(
+        diagnostics[0].to_string(),
+        "unknown wants key \"arg\" at /requests/0/arg"
+    );
+    Ok(())
+}
+
+#[test]
+fn valid_wants_documents_have_no_diagnostics() -> Result<(), String> {
+    let doc = r#"{"v":1,"subscribe":["players"],"requests":[{"id":"r0","cap":"time.now","args":{"timezone":"UTC"}}]}"#;
+    let (diagnostic_wants, diagnostics) = parse_wants_with_diagnostics(doc)
+        .map_err(|error| format!("diagnostic parse failed: {error:#}"))?;
+    let default_wants =
+        parse_wants(doc).map_err(|error| format!("default parse failed: {error:#}"))?;
+    assert_eq!(diagnostic_wants, default_wants);
+    assert!(
+        diagnostics.is_empty(),
+        "valid wants must not warn: {diagnostics:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn duplicate_keys_are_rejected_before_unknown_key_diagnostics() -> Result<(), String> {
+    let duplicate_unknown = r#"{"subscribes":true,"subscribes":false}"#;
+    let error = match parse_wants_with_diagnostics(duplicate_unknown) {
+        Err(error) => error,
+        Ok(_) => return Err("duplicate unknown keys were accepted".to_owned()),
+    };
+    assert!(
+        format!("{error:#}").to_lowercase().contains("duplicate"),
+        "duplicate-key parser must reject before reporting unknown fields: {error:#}"
+    );
+    Ok(())
 }
 
 #[test]

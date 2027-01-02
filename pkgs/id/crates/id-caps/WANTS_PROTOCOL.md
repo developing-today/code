@@ -32,7 +32,25 @@ Parsing rules enforced by `id_caps::world_caps::parse_wants`:
   last-wins collapsing of `v`, `subscribe`, `requests`, or request `args`.
 - Top-level value must be a JSON object. Unknown top-level keys (outside `v`,
   `subscribe`, `requests`) and unknown per-request keys (outside `id`, `cap`,
-  `args`) are silently ignored.
+  `args`) are silently ignored by the backwards-compatible `parse_wants` API.
+  Development and CI validators can opt in to diagnostics without changing the
+  parsed `Wants` value:
+
+  ```rust
+  let (wants, diagnostics) = parse_wants_with_diagnostics(text)?;
+  for diagnostic in diagnostics {
+      eprintln!("warning: {diagnostic}");
+  }
+  ```
+
+  Each warning contains the original key and its exact JSON Pointer path, for
+  example `unknown wants key "arg" at /requests/0/arg`. Pointer segments use
+  RFC 6901 escaping (`~` → `~0`, `/` → `~1`). Keys inside request `args` are
+  capability-specific and are not inspected. Validators that want strict
+  behavior can fail when this diagnostic list is non-empty. The existing
+  `cargo test -p id-caps` wants-protocol contract suite checks default
+  compatibility, exact warning paths, valid documents with no warnings, and
+  duplicate-key rejection before diagnostics.
 - `v` (optional unsigned integer): if present, must equal `WANTS_VERSION = 1`
   (`version.as_u64() == Some(1)`; `null` and floats such as `1.0` are rejected).
 - `subscribe` (optional array of strings; if present, must be a JSON array, not
