@@ -121,7 +121,7 @@ proptest! {
             }
         };
         let decoded_bad_major = FrameV1::decode(&encoded_bad_major);
-        prop_assert_eq!(decoded_bad_major, Err(FrameError::UnsupportedMajor(bad_major)));
+        prop_assert_eq!(&decoded_bad_major, &Err(FrameError::UnsupportedMajor(bad_major)));
         if let Err(err) = decoded_bad_major {
             prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
         }
@@ -140,7 +140,7 @@ proptest! {
         // Reserved extension type 0x0000 is refused on encode.
         frame.extensions.push((0, Vec::new()));
         let reserved_err = frame.encode();
-        prop_assert_eq!(reserved_err, Err(FrameError::ReservedExtension));
+        prop_assert_eq!(&reserved_err, &Err(FrameError::ReservedExtension));
         if let Err(err) = reserved_err {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
@@ -161,7 +161,7 @@ proptest! {
             None => {
                 prop_assert!(raw_kind > 6);
                 let err = frame.endpoint_kind();
-                prop_assert_eq!(err, Err(FrameError::UnknownKind(raw_kind)));
+                prop_assert_eq!(&err, &Err(FrameError::UnknownKind(raw_kind)));
                 if let Err(e) = err {
                     prop_assert_eq!(e.code(), ErrorCode::UnknownType);
                 }

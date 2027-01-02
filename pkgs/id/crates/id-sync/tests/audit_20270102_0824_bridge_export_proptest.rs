@@ -83,7 +83,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("serialize failed: {err}")))?;
         let decoded: ExportObjectWire = serde_json::from_slice(&encoded)
             .map_err(|err| TestCaseError::fail(format!("deserialize failed: {err}")))?;
-        prop_assert_eq!(decoded, wire);
+        prop_assert_eq!(&decoded, &wire);
 
         let mut value = serde_json::to_value(&decoded)
             .map_err(|err| TestCaseError::fail(format!("to_value failed: {err}")))?;
@@ -103,7 +103,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("serialize failed: {err}")))?;
         let decoded: ExportBlobWire = serde_json::from_slice(&encoded)
             .map_err(|err| TestCaseError::fail(format!("deserialize failed: {err}")))?;
-        prop_assert_eq!(decoded, wire);
+        prop_assert_eq!(&decoded, &wire);
 
         let mut value = serde_json::to_value(&decoded)
             .map_err(|err| TestCaseError::fail(format!("to_value failed: {err}")))?;

@@ -138,7 +138,7 @@ proptest! {
 
         if let Some(ex) = actual {
             prop_assert_eq!(ex.as_str(), ex.divergence_kind().as_str());
-            prop_assert!(!format!("{ex}").is_empty());
+            prop_assert!(!format!("{}", ex).is_empty());
         }
     }
 

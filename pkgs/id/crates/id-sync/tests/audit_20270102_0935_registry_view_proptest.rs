@@ -121,7 +121,7 @@ proptest! {
         };
         let view = query(&[], &filter, now);
         prop_assert_eq!(view.now, now);
-        prop_assert_eq!(view.filter, filter);
+        prop_assert_eq!(&view.filter, &filter);
         prop_assert!(view.lists.is_empty());
         prop_assert!(view.refused.is_empty());
         prop_assert!(view.rows.is_empty());
