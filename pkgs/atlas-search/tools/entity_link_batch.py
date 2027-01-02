@@ -141,7 +141,8 @@ STOP_START = {
     "Input", "True", "False", "None", "Null", "Yes",
 }
 
-RE_ISSUE = re.compile(r"(?<!#)#(\d{3,6})(?![0-9A-Za-z])")
+# No leading zero: #000000 is a hex color, not an issue.
+RE_ISSUE = re.compile(r"(?<!#)#([1-9]\d{2,5})(?![0-9A-Za-z])")
 RE_REPO = re.compile(r"\b(developing-today|dezren39)/([A-Za-z0-9_.\-]{1,60})")
 RE_DOMAIN = re.compile(r"https?://([A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 RE_MODEL = re.compile(
