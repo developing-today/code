@@ -21,8 +21,11 @@ export default defineConfig({
       triggers.fetch({ pattern: "pki.developing.today/roots/*" }),
       triggers.fetch({ pattern: "pki.developing.today/cross/*" }),
       triggers.fetch({ pattern: "pki.developing.today/bundles/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/cps" }),
+      triggers.fetch({ pattern: "pki.developing.today/cps.txt" }),
       triggers.fetch({ pattern: "pki.developing.today/cps/*" }),
       triggers.fetch({ pattern: "pki.developing.today/manifest.json" }),
+      triggers.fetch({ pattern: "pki.developing.today/manifest.json.sig" }),
       triggers.fetch({ pattern: "pki.developing.today/index.json" }),
     ],
     env: {
