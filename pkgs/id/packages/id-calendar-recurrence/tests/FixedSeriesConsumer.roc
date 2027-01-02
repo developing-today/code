@@ -36,3 +36,53 @@ expect {
     base = FixedSeries.occurrences({ ..rule, count: 366 }) ?? []
     List.len(base) == 366 and List.last(base) == Ok(occ(525700))
 }
+
+# A moved-in occurrence keeps its original identity and is not lost when
+# its original start was outside the requested window. A moved-out
+# occurrence is absent even when it originally overlapped that window.
+expect {
+    moved = { recurrence_id: 100, action: Replace({ start: 3500, duration: 100, summary: "Moved in" }) }
+    moved_out = { recurrence_id: 2980, action: Replace({ start: 6000, duration: 30, summary: "Moved out" }) }
+    FixedSeries.window_with_changes(rule, [moved, moved_out], 3500, 3600) ==
+        Ok([{ recurrence_id: 100, start: 3500, duration: 100, summary: "Moved in" }])
+}
+# Touching endpoints are excluded and overlapping full durations retained.
+expect {
+    moved = { recurrence_id: 100, action: Replace({ start: 2000, duration: 200, summary: "Moved" }) }
+    cancel = { recurrence_id: 1540, action: Cancel }
+    FixedSeries.window_with_changes(rule, [moved, cancel], 2100, 2200) ==
+        Ok([{ recurrence_id: 100, start: 2000, duration: 200, summary: "Moved" }])
+    and FixedSeries.window_with_changes(rule, [moved, cancel], 2200, 2300) == Ok([])
+}
+# Collision retains both distinct recurrence IDs, ordered deterministically.
+expect {
+    moved = { recurrence_id: 100, action: Replace({ start: 1540, duration: 1500, summary: "Collision" }) }
+    FixedSeries.window_with_changes(rule, [moved], 1540, 1600) ==
+        Ok([{ recurrence_id: 100, start: 1540, duration: 1500, summary: "Collision" }, occ(1540)])
+    and FixedSeries.window_with_changes(rule, [], 1540, 1600) == Ok([occ(100), occ(1540)])
+}
+expect match FixedSeries.window_with_changes(rule, [{ recurrence_id: 101, action: Cancel }], 0, 1) {
+    Err(FixedSeries.ProjectionFailure.Change(UnknownIdentity)) => Bool.True
+    _ => Bool.False
+}
+expect match FixedSeries.window_with_changes(rule, [{ recurrence_id: 100, action: Cancel }, { recurrence_id: 100, action: Cancel }], 0, 1) {
+    Err(FixedSeries.ProjectionFailure.Change(DuplicateIdentity)) => Bool.True
+    _ => Bool.False
+}
+expect match FixedSeries.window_with_changes(rule, [{ recurrence_id: 100, action: Replace({ start: 500, duration: 20161, summary: "Too long" }) }], 0, 1) {
+    Err(FixedSeries.ProjectionFailure.InvalidReplacementDuration) => Bool.True
+    _ => Bool.False
+}
+expect match FixedSeries.window_with_changes(rule, [{ recurrence_id: 100, action: Replace({ start: 18446744073709551615, duration: 1, summary: "Overflow" }) }], 0, 1) {
+    Err(FixedSeries.ProjectionFailure.Change(InvalidOccurrence)) => Bool.True
+    _ => Bool.False
+}
+expect match FixedSeries.window_with_changes(rule, [], 1, 1) {
+    Err(FixedSeries.ProjectionFailure.Series(FixedSeries.Failure.InvalidWindow)) => Bool.True
+    _ => Bool.False
+}
+
+expect match FixedSeries.window_with_changes(rule, List.repeat({ recurrence_id: 100, action: Cancel }, 367), 0, 1) {
+    Err(FixedSeries.ProjectionFailure.Change(TooMany)) => Bool.True
+    _ => Bool.False
+}

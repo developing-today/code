@@ -231,6 +231,34 @@ export function edgeAt(n, box, x, y) {
   ].sort((a, b) => a[0] - b[0]);
   return choices[0][0] <= 0.42 ? choices[0].slice(1) : null;
 }
+// Native disclosures keep a large loop navigable by row. Patch in place so
+// activating an edge preserves focus and the player's open rows.
+function loopControls({ clues, h, v, tap }) {
+  const states = { ".": "clear", "#": "drawn", x: "crossed" };
+  const rows = (kind, edges, direction) => edges.map((row, y) => {
+    const title = `${direction} edges, row ${y + 1}`;
+    return el("details", "loop-row", { part: kind + y, kids: [
+      el("summary", "", { text: title }),
+      el("div", "touch-items", { kids: [...row].map((value, x) => {
+        const command = tap(kind, y, x);
+        return button({
+          t: `Column ${x + 1}`, sub: states[value],
+          name: `${direction} edge, row ${y + 1}, column ${x + 1}, ${states[value]}`,
+          do: command, off: !command,
+        }, "", `${kind}-${y}-${x}`);
+      }) }),
+    ] });
+  });
+  return el("details", "loop-controls", { part: "loop-controls", kids: [
+    el("summary", "", { text: "Text board and edge controls" }),
+    el("p", "", { text: "Open a row and activate an edge to draw, cross, then clear it. Rows count from the top and columns from the left." }),
+    ...clues.map((row, y) => el("p", "", { text: `Clues, row ${y + 1}: ` +
+      [...row].map((value, x) => `column ${x + 1} = ${value === "." ? "blank" : value}`).join(", ") })),
+    ...rows("h", h, "Horizontal"),
+    ...rows("v", v, "Vertical"),
+  ] });
+}
+
 function drawLoop(canvas, { n, clues, h, v }) {
   const rawDpr = globalThis.devicePixelRatio;
   const scale = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.max(1, Math.min(3, rawDpr)) : 1;
@@ -757,9 +785,10 @@ export function createTouch(id, { send, active = () => true }) {
     patch(root, [
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
       ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", Array.isArray(board.rows) && board.rows.length && typeof board.rows[0] === "string" && board.rows[0].length && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
-        part: `board${i}`, attributes: { role: "img", "aria-label": "Game board. Choose Text in Options to read it." },
+        part: `board${i}`, attributes: { role: "img", "aria-label": screen.loop ? "Loop board. Open Text board and edge controls for clues and moves." : "Game board. Choose Text in Options to read it." },
         ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board, id); else drawLoop(canvas, board); },
       })),
+      screen.loop && loopControls(screen.loop),
       cells && el("div", "touch-cells " + (cells.look ?? ""), {
         part: "cells", style: { "--side": String(cells.columns), "--ratio": String(cells.columns / Math.ceil(cells.items.length / cells.columns)) },
         kids: cells.items.map(item => button(item, "touch-cell")),

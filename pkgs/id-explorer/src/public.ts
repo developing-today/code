@@ -64,6 +64,7 @@ import {
   PROVENANCE_RELATIONS,
   PROVENANCE_SCHEMAS,
   SHA40_RE,
+  canonicalJsonBytes,
   createProvenanceBuilder,
   ingestProvenanceGraph,
   parseSpdxTokens,
@@ -84,6 +85,12 @@ import {
 const deployProvenancePath = "/try/provenance/deploy";
 const DEPLOY_PROVENANCE_PACK_ASSET = "/try/provenance/deploy.pack";
 const DEPLOY_PROVENANCE_MAX_BYTES = 4 * 1024 * 1024;
+const rocOpsProvenancePath = "/try/provenance/roc-ops";
+const ROC_OPS_PROVENANCE_ASSET = "/roc-provenance-graph-ops.json";
+const ROC_OPS_PROVENANCE_SCHEMA = "id.roc.graph-ops/v1";
+const ROC_OPS_RECORD_SCHEMA = "id.roc.graph-ops-record/v1";
+const ROC_OPS_PROVENANCE_MAX_BYTES = 8 * 1024 * 1024;
+const ROC_OPS_VALID_OPS = new Set(["node", "ref", "link", "property", "file"]);
 const ramWatchPath = "/try/ram-watch";
 
 const RAM_WATCH_HEADERS = {
@@ -1313,6 +1320,355 @@ async function handleDeployProvenance(request: Request, env: Env, url: URL): Pro
   );
 }
 
+interface ParsedRocOpsPayload {
+  schema: string;
+  operations: unknown[];
+  operationCount: number;
+  appCount: number;
+  commitFromBody: string | null;
+  canonicalBytes: Uint8Array;
+  blobHash: string;
+}
+
+async function parseRocOpsPayload(raw: Uint8Array): Promise<ParsedRocOpsPayload> {
+  if (raw.byteLength === 0) {
+    throw r2Error(400, "empty_body", "Roc provenance operations payload is empty.");
+  }
+  if (raw.byteLength > ROC_OPS_PROVENANCE_MAX_BYTES) {
+    throw r2Error(413, "payload_too_large", "Roc provenance operations payload exceeds 8 MiB.");
+  }
+  let body: any;
+  try {
+    body = JSON.parse(deployProvUtf8Dec.decode(raw));
+  } catch {
+    throw r2Error(400, "invalid_json", "Request body is not valid JSON.");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw r2Error(400, "invalid_payload", "Roc provenance payload must be a JSON object.");
+  }
+  if (body.schema !== ROC_OPS_PROVENANCE_SCHEMA) {
+    throw r2Error(
+      400,
+      "invalid_schema",
+      `Roc provenance payload schema must be "${ROC_OPS_PROVENANCE_SCHEMA}".`,
+    );
+  }
+  if (!Array.isArray(body.operations) || body.operations.length === 0) {
+    throw r2Error(400, "invalid_operations", "Roc provenance payload must include a non-empty operations array.");
+  }
+  let commitFromBody: string | null = null;
+  if (body.commit !== undefined && body.commit !== null) {
+    const rawCommit = typeof body.commit === "string" ? body.commit.trim().toLowerCase() : "";
+    if (!SHA40_RE.test(rawCommit)) {
+      throw r2Error(400, "invalid_commit", "body.commit must be a 40-character lowercase hex SHA.");
+    }
+    commitFromBody = rawCommit;
+  }
+  const appNames = new Set<string>();
+  for (let i = 0; i < body.operations.length; i++) {
+    const item = body.operations[i];
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw r2Error(
+        400,
+        "invalid_operations",
+        `Roc provenance operation at index ${i} must be a plain JSON object.`,
+      );
+    }
+    const opName = (item as Record<string, unknown>).op;
+    if (typeof opName !== "string" || !ROC_OPS_VALID_OPS.has(opName)) {
+      throw r2Error(
+        400,
+        "invalid_operations",
+        `Roc provenance operation at index ${i} has invalid op; expected one of: node, ref, link, property, file.`,
+      );
+    }
+    if (
+      opName === "node" &&
+      (item as Record<string, unknown>).namespace === "roc-app" &&
+      typeof (item as Record<string, unknown>).name === "string" &&
+      ((item as Record<string, unknown>).name as string).trim()
+    ) {
+      appNames.add(((item as Record<string, unknown>).name as string).trim());
+    }
+  }
+  const canonicalBytes = canonicalJsonBytes({
+    schema: ROC_OPS_PROVENANCE_SCHEMA,
+    operations: body.operations,
+  });
+  const shaBuf = await crypto.subtle.digest("SHA-256", canonicalBytes);
+  const blobHash = [...new Uint8Array(shaBuf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return {
+    schema: ROC_OPS_PROVENANCE_SCHEMA,
+    operations: body.operations,
+    operationCount: body.operations.length,
+    appCount: appNames.size,
+    commitFromBody,
+    canonicalBytes,
+    blobHash,
+  };
+}
+
+async function ingestRocOpsProvenance(
+  db: D1Database,
+  bucket: R2Bucket,
+  commitSha: string,
+  parsed: ParsedRocOpsPayload,
+): Promise<void> {
+  await bucket.put(`roc-provenance/${parsed.blobHash}.json`, parsed.canonicalBytes, {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  });
+  const b = createProvenanceBuilder();
+  const opsNodeId = b.addFile(parsed.canonicalBytes, {
+    format: "json",
+    label: ROC_OPS_PROVENANCE_SCHEMA,
+    schema: ROC_OPS_PROVENANCE_SCHEMA,
+  });
+  const recordId = b.addRecord(ROC_OPS_RECORD_SCHEMA, {
+    commit: commitSha,
+    opsSchema: parsed.schema,
+    operationCount: parsed.operationCount,
+    appCount: parsed.appCount,
+    blobHash: parsed.blobHash,
+    opsNodeId,
+  });
+  b.addProperty(recordId, "roc_ops_commit", commitSha);
+  b.addProperty(recordId, "roc_ops_blob_sha256", parsed.blobHash);
+  b.addLink(recordId, "roc-ops-blob", opsNodeId, "");
+  const { packBytes } = b.build();
+  await ingestProvenanceGraph(db, bucket, packBytes, {
+    actor: "id:deploy",
+    room: "roc-provenance",
+    createPackRoot: true,
+  });
+}
+
+async function queryRocOpsProvenanceFromD1(
+  db: D1Database,
+  commitSha: string,
+): Promise<Record<string, unknown> | null> {
+  let recordId: string | null = null;
+  try {
+    const propRow = (await db
+      .prepare(
+        `SELECT subject FROM objects
+         WHERE subject IS NOT NULL
+           AND json_extract(body, '$.kind') = 'property'
+           AND json_extract(body, '$.key') = 'roc_ops_commit'
+           AND json_extract(body, '$.value') = ?
+         ORDER BY seq DESC
+         LIMIT 1`,
+      )
+      .bind(commitSha)
+      .first()) as { subject?: string } | null;
+    if (propRow?.subject) {
+      recordId = propRow.subject;
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || err || "");
+    if (msg.includes("no such table")) return null;
+    throw err;
+  }
+  if (!recordId) return null;
+
+  const row = (await db
+    .prepare(
+      `SELECT o.id, b.data AS blob_data
+       FROM objects o
+       LEFT JOIN blobs b ON b.hash = o.hash
+       WHERE o.id = ?
+       LIMIT 1`,
+    )
+    .bind(recordId)
+    .first()) as { id: string; blob_data: unknown } | null;
+  const record = decodeD1BlobJson(row?.blob_data);
+  if (!record || record.commit !== commitSha) return null;
+
+  return {
+    ok: true,
+    ingested: true,
+    persisted: true,
+    source: "d1",
+    commit: record.commit,
+    schema: record.opsSchema ?? ROC_OPS_PROVENANCE_SCHEMA,
+    operationCount: Number(record.operationCount) || 0,
+    appCount: Number(record.appCount) || 0,
+    blobHash: String(record.blobHash || ""),
+    recordId: row!.id,
+  };
+}
+
+async function handleRocOpsProvenance(request: Request, env: Env, url: URL): Promise<Response> {
+  const method = request.method.toUpperCase();
+  const privateHeaders = {
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+  };
+  const publicHeaders = {
+    "cache-control": "public, max-age=60, stale-while-revalidate=300",
+    "x-content-type-options": "nosniff",
+    "access-control-allow-origin": "*",
+  };
+
+  if (method === "GET" || method === "HEAD") {
+    if (!env.GRAPH || !env.GRAPH_BLOBS) {
+      return Response.json(
+        { ok: false, error: "provenance_unavailable", message: "Provenance graph storage is unavailable." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+
+    const seen = new Set<string>();
+    for (const key of url.searchParams.keys()) {
+      if (key !== "commit") {
+        return Response.json(
+          { ok: false, error: "invalid_query", message: `Unknown query parameter "${key}".` },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      if (seen.has(key)) {
+        return Response.json(
+          { ok: false, error: "invalid_query", message: `Duplicate query parameter "${key}".` },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      seen.add(key);
+    }
+
+    const rawCommitParam = url.searchParams.get("commit");
+    const envVersion = typeof env.VERSION === "string" ? env.VERSION.trim().toLowerCase() : "";
+    let commitSha: string;
+    if (rawCommitParam !== null) {
+      if (!SHA40_RE.test(rawCommitParam)) {
+        return Response.json(
+          { ok: false, error: "invalid_commit", message: "commit must be a 40-character lowercase hex SHA." },
+          { status: 400, headers: privateHeaders },
+        );
+      }
+      commitSha = rawCommitParam;
+    } else if (SHA40_RE.test(envVersion)) {
+      commitSha = envVersion;
+    } else {
+      return Response.json(
+        { ok: false, persisted: false, ingested: false, error: "not_found", message: "No valid deploy commit version configured." },
+        { status: 404, headers: privateHeaders },
+      );
+    }
+
+    let record = await queryRocOpsProvenanceFromD1(env.GRAPH, commitSha);
+    if (!record && commitSha === envVersion && env.STARTER) {
+      try {
+        const assetRes = await env.STARTER.fetch(
+          new Request(new URL(ROC_OPS_PROVENANCE_ASSET, url).href, { method: "GET" }),
+        );
+        if (assetRes.ok) {
+          const opsBytes = new Uint8Array(await assetRes.arrayBuffer());
+          const parsed = await parseRocOpsPayload(opsBytes);
+          await ingestRocOpsProvenance(env.GRAPH, env.GRAPH_BLOBS, commitSha, parsed);
+          record = await queryRocOpsProvenanceFromD1(env.GRAPH, commitSha);
+        }
+      } catch {
+        // Leave record null so caller receives honest 404 if self-ingest could not complete.
+      }
+    }
+
+    if (!record) {
+      return Response.json(
+        { ok: false, persisted: false, ingested: false, error: "not_found", commit: commitSha },
+        { status: 404, headers: privateHeaders },
+      );
+    }
+    if (method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: { ...publicHeaders, "content-type": "application/json; charset=utf-8" },
+      });
+    }
+    return Response.json(record, { status: 200, headers: publicHeaders });
+  }
+
+  if (method === "POST") {
+    if (!isConfiguredSecret(env.DEPLOY_PROVENANCE_TOKEN)) {
+      return Response.json(
+        { ok: false, error: "deploy_provenance_unconfigured", message: "DEPLOY_PROVENANCE_TOKEN is not configured." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+    const authHeader = request.headers.get("authorization") || "";
+    const bearerMatch = /^Bearer (.+)$/.exec(authHeader);
+    if (!bearerMatch || !deployProvenanceTokenEqual(bearerMatch[1], env.DEPLOY_PROVENANCE_TOKEN)) {
+      return Response.json(
+        { ok: false, error: "unauthorized", message: "Invalid or missing bearer token." },
+        { status: 401, headers: privateHeaders },
+      );
+    }
+    if (!env.GRAPH || !env.GRAPH_BLOBS) {
+      return Response.json(
+        { ok: false, error: "provenance_unavailable", message: "Provenance graph storage is unavailable." },
+        { status: 503, headers: privateHeaders },
+      );
+    }
+
+    try {
+      const seen = new Set<string>();
+      for (const key of url.searchParams.keys()) {
+        if (key !== "commit") {
+          throw r2Error(400, "invalid_query", `Unknown query parameter "${key}".`);
+        }
+        if (seen.has(key)) {
+          throw r2Error(400, "invalid_query", `Duplicate query parameter "${key}".`);
+        }
+        seen.add(key);
+      }
+
+      const raw = new Uint8Array(await request.arrayBuffer());
+      const parsed = await parseRocOpsPayload(raw);
+      const rawCommitQuery = url.searchParams.get("commit");
+      const envVersion = typeof env.VERSION === "string" ? env.VERSION.trim().toLowerCase() : "";
+      let commitSha: string;
+      if (rawCommitQuery !== null) {
+        if (!SHA40_RE.test(rawCommitQuery)) {
+          throw r2Error(400, "invalid_commit", "commit must be a 40-character lowercase hex SHA.");
+        }
+        if (parsed.commitFromBody && parsed.commitFromBody !== rawCommitQuery) {
+          throw r2Error(400, "commit_mismatch", "Query parameter commit does not match body.commit.");
+        }
+        commitSha = rawCommitQuery;
+      } else if (parsed.commitFromBody) {
+        commitSha = parsed.commitFromBody;
+      } else if (SHA40_RE.test(envVersion)) {
+        commitSha = envVersion;
+      } else {
+        throw r2Error(400, "missing_commit", "Provide commit via ?commit=<sha>, body.commit, or env.VERSION.");
+      }
+
+      await ingestRocOpsProvenance(env.GRAPH, env.GRAPH_BLOBS, commitSha, parsed);
+      const verified = await queryRocOpsProvenanceFromD1(env.GRAPH, commitSha);
+      if (!verified) {
+        return Response.json(
+          { ok: false, ingested: false, persisted: false, error: "persistence_verification_failed", commit: commitSha },
+          { status: 500, headers: privateHeaders },
+        );
+      }
+      return Response.json(verified, { status: 200, headers: privateHeaders });
+    } catch (err: any) {
+      const status = typeof err?.status === "number" ? err.status : 400;
+      return Response.json(
+        {
+          ok: false,
+          error: err?.code || "invalid_request",
+          message: err?.message || "Invalid Roc provenance operations request.",
+        },
+        { status, headers: privateHeaders },
+      );
+    }
+  }
+
+  return Response.json(
+    { ok: false, error: "method_not_allowed", message: "Use GET, HEAD, or POST." },
+    { status: 405, headers: { ...privateHeaders, allow: "GET, HEAD, POST" } },
+  );
+}
+
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
   private receiveMailReceipt: (request: Request) => Promise<Response>;
@@ -2190,6 +2546,9 @@ export default {
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
       if (url.pathname === deployProvenancePath) {
         return handleDeployProvenance(request, env, url);
+      }
+      if (url.pathname === rocOpsProvenancePath) {
+        return handleRocOpsProvenance(request, env, url);
       }
       if (url.pathname === ramWatchPath || url.pathname.startsWith(ramWatchPath + "/")) {
         return ramWatchResponse(request);

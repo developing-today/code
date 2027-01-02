@@ -30,6 +30,7 @@ import { buildHealthDocument, versionAnswer } from "./health.ts";
 import { routes as bridgeRoutes } from "./routes/bridge.ts";
 import { DECISIONS_ROUTES as decisionsRoutes } from "./routes/decisions.ts";
 import { routes as feedRoutes } from "./routes/feed.ts";
+import { routes as fleetParityRoutes } from "./routes/fleet-parity.ts";
 import { routes as gitHttpRoutes } from "./routes/git-http.ts";
 import { routes as hostsRoutes } from "./routes/hosts.ts";
 import { routes as actionsExecRoutes } from "./routes/actions-exec.ts";
@@ -107,6 +108,7 @@ export const ROUTES: RouteDef[] = [
   ...mcpToolsRoutes,
   ...gitHttpRoutes,
   ...hostsRoutes,
+  ...fleetParityRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {

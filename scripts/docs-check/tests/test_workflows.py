@@ -133,8 +133,8 @@ class DocsWorkflowTests(unittest.TestCase):
                 )
                 assert isinstance(triggers, dict)
 
-                # Docs workflows are main/manual only except id-docs' narrow,
-                # path-filtered roster and browser catalog validation.
+                # Docs workflows are main/manual only; id-docs is also
+                # callable via workflow_call from fleet-check-orchestrator.
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
@@ -143,41 +143,20 @@ class DocsWorkflowTests(unittest.TestCase):
                         "python3 -B pkgs/id-explorer/catalog.py --write",
                         raw_text,
                     )
-                    self.assertEqual(
-                        triggers.get("pull_request", {}).get("paths"),
-                        [
-                            ".github/workflows/id-docs.yml",
-                            "pkgs/id/apps/**/app.toml",
-                            "pkgs/id/apps/**/web/build.sh",
-                            "pkgs/id/examples/tutorials/notes-wall/app.toml",
-                            "pkgs/id/examples/tutorials/notes-wall/web/build.sh",
-                            "pkgs/id-explorer/catalog.py",
-                            "pkgs/id-explorer/services/**/index.html",
-                            "pkgs/id/book/reference/app-roster.md",
-                            "pkgs/id/scripts/app_roster.py",
-                            "pkgs/id/scripts/test_app_roster.py",
-                        ],
+                    self.assertIn("workflow_call", triggers)
+
+                for forbidden in (
+                    "pull_request",
+                    "pull_request_target",
+                    "pull_request_review",
+                    "pull_request_review_comment",
+                    "merge_group",
+                ):
+                    self.assertNotIn(
+                        forbidden,
+                        triggers,
+                        msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
                     )
-                    for forbidden in (
-                        "pull_request_target",
-                        "pull_request_review",
-                        "pull_request_review_comment",
-                        "merge_group",
-                    ):
-                        self.assertNotIn(forbidden, triggers)
-                else:
-                    for forbidden in (
-                        "pull_request",
-                        "pull_request_target",
-                        "pull_request_review",
-                        "pull_request_review_comment",
-                        "merge_group",
-                    ):
-                        self.assertNotIn(
-                            forbidden,
-                            triggers,
-                            msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
-                        )
 
                 self.assertIn("schedule", triggers)
                 sched = triggers["schedule"]
@@ -260,9 +239,15 @@ class DocsWorkflowTests(unittest.TestCase):
                 if name == "id":
                     # The generated roster itself is covered by book/**.
                     expected.update(
-                        set(triggers["pull_request"]["paths"])
-                        - {
-                            "pkgs/id/book/reference/app-roster.md",
+                        {
+                            "pkgs/id/apps/**/app.toml",
+                            "pkgs/id/apps/**/web/build.sh",
+                            "pkgs/id/examples/tutorials/notes-wall/app.toml",
+                            "pkgs/id/examples/tutorials/notes-wall/web/build.sh",
+                            "pkgs/id-explorer/catalog.py",
+                            "pkgs/id-explorer/services/**/index.html",
+                            "pkgs/id/scripts/app_roster.py",
+                            "pkgs/id/scripts/test_app_roster.py",
                         }
                     )
                     expected.update(

@@ -14,8 +14,12 @@
 #
 # Coverage (see --list): Go vendorHash derivations, npm npmDepsHash
 # derivations (including nested lockfiles such as
-# pkgs/cold-store-reaper/worker), Cargo crane derivations (pkgs/id), and
-# standalone flake.lock files (pkgs/id/flake.lock).
+# pkgs/cold-store-reaper/worker), Cargo crane derivations (pkgs/id — where
+# `cargoLock = ./Cargo.lock` reads registry checksums directly from Cargo.lock
+# and `outputHashesAttrs` only hashes `git+` sources, so registry-only bumps
+# pass while `git+` / `git =` / added-or-deleted Cargo.lock changes fail closed
+# without a default.nix refresh), and standalone flake.lock files
+# (pkgs/id/flake.lock).
 #
 # Deliberate exclusions (not oversights):
 #   * pkgs/latest-cli: prebuilt release binaries — version and hash live in
@@ -89,7 +93,7 @@ pkgs/desktop-commander | package.json package-lock.json | default.nix | refresh 
 pkgs/cf-container-hello | package.json package-lock.json | package.nix | refresh npmDepsHash in pkgs/cf-container-hello/package.nix
 pkgs/cold-store-reaper/worker | package.json package-lock.json | package.nix | refresh npmDepsHash in pkgs/cold-store-reaper/worker/package.nix
 pkgs/supergateway | package.json package-lock.json | default.nix | verify the lockfile installs against the published tarball manifest first (that class diverges, #14140), then refresh npmDepsHash in pkgs/supergateway/default.nix
-pkgs/id | Cargo.toml Cargo.lock | default.nix | update the crane hash inputs covering pkgs/id/Cargo.lock in pkgs/id/default.nix
+pkgs/id | Cargo.toml Cargo.lock | default.nix | update the crane outputHashesAttrs inputs covering git+ sources in pkgs/id/Cargo.lock in pkgs/id/default.nix
 pkgs/id | flake.nix | flake.lock | re-lock pkgs/id/flake.lock against the new inputs
 EOF
 }
@@ -254,10 +258,93 @@ fi
 # refresh (#23920) — its removed hash line would otherwise match the
 # hash-bearing-line grep below, and a deleted .lock companion would
 # count on "any change".
-changed_status="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
-  -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  -u GIT_COMMON_DIR \
-  git -C "$repo" diff --no-renames --name-status "$base" "$head" -- 2>/dev/null)" || {
+run_git() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+    -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    -u GIT_COMMON_DIR \
+    git -C "$repo" "$@"
+}
+
+# Crane derivations that pass `cargoLock = ./Cargo.lock` directly only pin
+# hashes in Nix (`outputHashes` / `outputHashesAttrs`) for `git+` sources;
+# crates.io registry crates carry their checksums inside Cargo.lock itself.
+# Return 0 (refresh REQUIRED — fail closed) unless we can prove:
+#   1. $dir/$companion exists at $head, defines `cargoLock =`, and does NOT
+#      define `cargoHash =` or `vendorHash =` (non-crane derivations always
+#      require a hash refresh).
+#   2. $dir/Cargo.lock exists at both $base and $head and was not added,
+#      deleted, or type-changed (status must be absent or M).
+#   3. $dir/Cargo.toml was not deleted or renamed away.
+#   4. $dir/Cargo.lock diff has zero added/removed `git+` or non-registry
+#      `source =` lines (and is not binary).
+#   5. Every changed Cargo.toml under $dir (excluding preservation/fixtures/)
+#      has zero added/removed `git =`, `rev =`, `branch =`, or `tag =` specs.
+crane_cargolock_needs_refresh() {
+  local dir="$1" companion="$2"
+  local nix_src nix_code lock_status lock_diff lock_delta source_lines
+  local toml_file toml_diff toml_delta
+
+  # 1. Companion must exist at $head and use crane cargoLock (no cargoHash/vendorHash).
+  nix_src="$(run_git show "$head:$dir/$companion" 2>/dev/null)" || return 0
+  nix_code="$(sed -E 's/[[:space:]]+#.*$//' <<<"$nix_src" | grep -vE '^[[:space:]]*#' || true)"
+  if grep -E '(^|[^A-Za-z0-9_-])(cargoHash|vendorHash)[[:space:]]*=' <<<"$nix_code" >/dev/null; then
+    return 0
+  fi
+  if ! grep -E '(^|[^A-Za-z0-9_-])cargoLock[[:space:]]*=' <<<"$nix_code" >/dev/null; then
+    return 0
+  fi
+
+  # 2. Cargo.lock must exist at both base and head and not be added/deleted/typechanged.
+  run_git cat-file -e "$base:$dir/Cargo.lock" 2>/dev/null || return 0
+  run_git cat-file -e "$head:$dir/Cargo.lock" 2>/dev/null || return 0
+  lock_status="$(awk -F '\t' -v p="$dir/Cargo.lock" '$2 == p { print $1 }' <<<"$changed_status")"
+  if [[ -n $lock_status && $lock_status != "M" ]]; then
+    return 0
+  fi
+
+  # 3. Root Cargo.toml must not have been deleted/renamed away.
+  if grep -qxF "$(printf 'D\t%s' "$dir/Cargo.toml")" <<<"$changed_status"; then
+    return 0
+  fi
+
+  # 4. Inspect Cargo.lock diff for any git+ or non-registry source changes.
+  if [[ -n $lock_status ]]; then
+    lock_diff="$(run_git diff --no-renames "$base" "$head" -- "$dir/Cargo.lock" 2>/dev/null)" || return 0
+    if grep -E '^Binary files ' <<<"$lock_diff" >/dev/null; then
+      return 0
+    fi
+    lock_delta="$(awk '/^(\+\+\+|---) / { next } /^[+-]/ { print }' <<<"$lock_diff")"
+    if grep -E '[("]git\+' <<<"$lock_delta" >/dev/null; then
+      return 0
+    fi
+    source_lines="$(grep -E '^[+-][[:space:]]*source[[:space:]]*=' <<<"$lock_delta" || true)"
+    if [[ -n $source_lines ]] && grep -vE '^[+-][[:space:]]*source[[:space:]]*=[[:space:]]*"(registry|sparse)\+' <<<"$source_lines" >/dev/null; then
+      return 0
+    fi
+  fi
+
+  # 5. Inspect changed Cargo.toml files under $dir for git dependency spec changes.
+  while IFS= read -r toml_file; do
+    case "$toml_file" in
+    "$dir/preservation/fixtures/"*) continue ;;
+    "$dir/Cargo.toml" | "$dir/"*"/Cargo.toml") ;;
+    *) continue ;;
+    esac
+    toml_diff="$(run_git diff --no-renames "$base" "$head" -- "$toml_file" 2>/dev/null)" || return 0
+    if grep -E '^Binary files ' <<<"$toml_diff" >/dev/null; then
+      return 0
+    fi
+    toml_delta="$(awk '/^(\+\+\+|---) / { next } /^[+-]/ { print }' <<<"$toml_diff" |
+      sed -E 's/^[+-]//; s/[[:space:]]+#.*$//' | grep -vE '^[[:space:]]*#' || true)"
+    if grep -E '(^|[.,{[:space:]])(git|rev|branch|tag)[[:space:]]*=' <<<"$toml_delta" >/dev/null; then
+      return 0
+    fi
+  done <<<"$changed"
+
+  return 1
+}
+
+changed_status="$(run_git diff --no-renames --name-status "$base" "$head" -- 2>/dev/null)" || {
   echo "::error::Cannot compute diff $base..$head in $repo; failing closed (exit 2)." >&2
   exit 2
 }
@@ -269,6 +356,10 @@ while IFS='|' read -r dir inputs companions hint; do
   dir="$(echo "$dir" | tr -d '[:space:]')"
   [[ -z $dir ]] && continue
   checked=$((checked + 1))
+  is_crane_row=0
+  if [[ $dir == "pkgs/id" && $inputs == *"Cargo.lock"* ]]; then
+    is_crane_row=1
+  fi
   input_hit=""
   for input in $inputs; do
     input="$(echo "$input" | tr -d '[:space:]')"
@@ -278,6 +369,16 @@ while IFS='|' read -r dir inputs companions hint; do
       break
     fi
   done
+  if [[ -z $input_hit && $is_crane_row -eq 1 ]]; then
+    while IFS= read -r candidate; do
+      case "$candidate" in
+      "$dir/crates/"*"/Cargo.toml" | "$dir/vendor/"*"/Cargo.toml")
+        input_hit="$candidate"
+        break
+        ;;
+      esac
+    done <<<"$changed"
+  fi
   [[ -z $input_hit ]] && continue
   companion_hit=""
   for companion in $companions; do
@@ -297,10 +398,7 @@ while IFS='|' read -r dir inputs companions hint; do
         companion_hit="$dir/$companion"
         break
       fi
-      companion_diff="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
-        -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
-        -u GIT_COMMON_DIR \
-        git -C "$repo" diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
+      companion_diff="$(run_git diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
       # Only an ADDED, non-comment hash-bearing line is a refresh
       # (#24043): a removed hash line is a deleted pin, and a hash
       # spelled in a comment leaves the real pin untouched — both
@@ -315,6 +413,13 @@ while IFS='|' read -r dir inputs companions hint; do
       fi
     fi
   done
+  if [[ -z $companion_hit && $is_crane_row -eq 1 ]]; then
+    crane_companion="$(echo "$companions" | tr -d '[:space:]')"
+    if ! crane_cargolock_needs_refresh "$dir" "$crane_companion"; then
+      echo "Dep gate OK: $input_hit is a crane cargoLock registry-only update (no git+ change requiring $dir/$crane_companion outputHashesAttrs refresh)."
+      continue
+    fi
+  fi
   if [[ -z $companion_hit ]]; then
     echo "::error::Stale Nix hash (#14195): $input_hit changed without its pinned-hash refresh." >&2
     echo "  Derivation: $dir — hint: $(echo "$hint" | sed 's/^ *//')" >&2

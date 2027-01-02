@@ -98,52 +98,34 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2027-01-02T02:26:37Z'
-      status: unknown
+      last_seen: '2027-01-02T04:54:11Z'
+      status: healthy
       checks:
-        reported_at: '2027-01-02T02:54:23Z'
+        reported_at: '2027-01-02T04:54:11Z'
         reachable:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          ssh: true
+          opencode_server_http: 200
         load_headroom:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          load15: 1.91
+          cpu_cores: 16
+          load15_per_core: 0.119
         disk_headroom:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          volume: worktree (home)
+          total_gb: 3371
+          free_gb: 485
+          free_pct: 14.4
         sessions:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          listed: 50
+          active_within_cadence: 0
+          max_sessions: 12
+          source: openchamber attach api
         last_queue_job:
-          state: unknown
-          reason: 'probe exited 2: error: unrecognized subcommand ''shell''
-      
-      
-            Usage: fleet <domain> [args...]
-      
-      
-            For the full domain registry, run: fleet --help'
+          state: ok
+          task_id: '29740'
+          queue: repo-health-code-pilot
+          worker: agent-next-25-local
+          completed_at: '2027-01-02T03:56:19Z'
