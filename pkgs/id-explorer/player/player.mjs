@@ -371,7 +371,8 @@ syncNarrowViewport();
 window.visualViewport?.addEventListener?.("resize", syncNarrowViewport);
 addEventListener("resize", syncNarrowViewport);
 let holdMode = getHoldMode();
-let padStyle = getPadStyle();
+// Domino placement needs discrete cells. Keep named buttons visible unless the player chose a stick.
+let padStyle = getPadStyle(undefined, id === "domino-topple" ? "dpad" : "stick");
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
   if (!btn || !app) return;
