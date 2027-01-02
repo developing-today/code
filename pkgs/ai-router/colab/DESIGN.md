@@ -6,6 +6,7 @@ outputs land in Atlas (embed records + node summaries/classifications)
 and Drive (JSONL run archive). Notebook outputs are cleared before commit.
 
 ## Layout (target in developing-today/code)
+
 - `pkgs/ai-router/colab/notebooks/00_setup.ipynb` — runtime check, secrets
   (Colab secret `AI_ROUTER_TOKEN`, ai:batch), manual-release gate check.
 - `01_ingest_repos.ipynb` — shallow-clone listed repos, walk tree, build
@@ -21,6 +22,7 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
   notebooks are the compute it execs (or Drew runs them interactively).
 
 ## Models (T4/L4, load sequentially, never co-reside)
+
 - Summarize/classify: small instruct LLM, 4-bit (Qwen2.5-Coder-7B-Instruct
   class). Classification is constrained: JSON `{labels:[{label,confidence}]}`
   from fixed taxonomy only; invalid labels dropped in `repo_pipeline`.
@@ -28,6 +30,7 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
   space; never substitute (vectors must compare with stored corpus).
 
 ## Pipeline
+
 1. Ingest: nodes for repo/dir/file; files >6k chars split into parts
    (md headings / code symbols / size windows). Parts classified only
    when a file is large or mixed — small files classify whole.
@@ -41,6 +44,7 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
    classifications, model/dims, content hash.
 
 ## Classification inheritance (dir -> file)
+
 - Effective = own labels + inherited dir labels at 0.7x confidence,
   `source:"inherited"`, provenance `from:<dir id>`.
 - Filters: `include_inherited` flag — default on for recall, off for
@@ -48,6 +52,7 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
   sensitivity. Query modes: `file` (file+part), `dir` (dir+repo), `both`.
 
 ## Privacy (hard rules)
+
 - Ladder public < internal < private < sensitive. Colab is external:
   only public/internal nodes are eligible, secret paths always excluded,
   and only inside a manually released batch (held -> release, ai:admin).
@@ -60,6 +65,7 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
   Caller clearance caps results; classification filters apply after.
 
 ## Incremental + provenance
+
 - Content hash per node; unchanged subtree skipped; changed file
   invalidates its dir chain summaries only.
 - Run archive JSONL to Drive: manifest, summaries, classifications,
@@ -72,6 +78,29 @@ and Drive (JSONL run archive). Notebook outputs are cleared before commit.
   via the existing embed-store path. Notebook 03 posts there.
 
 ## Manual trigger flow
+
 Drew releases batch (ai-router `/batch/:id/release`) -> runs notebook
 (or laptop script via google-colab-cli exec) -> notebook claims,
 computes, exports, completes, exits; session released immediately.
+
+## Search design (Drew 2027-01-02 11:40)
+
+- Inheritance: 0.7x per level, all ancestors to repo root
+  (parent .7, grandparent .49, root .7^depth), nearest wins, own beats
+  inherited, source/from/distance recorded, filterable.
+- Classification: multiple versioned schemas (topic/sensitivity/kind/
+  language), expandable by registry entry, no code change.
+- Query language (`search_query.py`): terms, "phrases", +required,
+  -excluded, label:x filter, -label:x exclude, label:x++ boost points,
+  kind:file|dir|both, path:glob, term++/+++ boost x2/x4, term--/---
+  derank x.5/x.25, term^2.5 manual factor. Classification-only search
+  is a separate mode (label confidence ranking, no text signal).
+- NL preprocessing: deterministic rules extract kind intent + label
+  hints (synonyms) + drop filler; explicit syntax passes through.
+  LLM rewrite optional, never required.
+- Scoring: not raw highest. BM25 + Snowflake merged by RRF rank
+  (production atlas-core fusion.rs; rrf_k=10, weights 1/1 from
+  query-parameters-v1.json — the eval-tested config), label boosts
+  add points post-fusion, excludes drop.
+- Luna rerank: opt-in hook, off by default, top-20 reorder only,
+  never filters, privacy pre-filter already applied.
