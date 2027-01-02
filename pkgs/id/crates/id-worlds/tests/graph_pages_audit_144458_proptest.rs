@@ -157,10 +157,14 @@ proptest! {
             prop_assert!(Snapshot::pin(&query, dup, count + 1).is_err());
         }
 
-        // Invalid queries are rejected.
-        prop_assert!(Snapshot::pin(&format!("unknown:{term}"), Vec::new(), 4).is_err());
+        // Invalid queries are rejected. Bind the formatted queries first:
+        // captured format args cannot capture inside `prop_assert!`, which
+        // stringifies its condition into a format string.
+        let unknown_query = format!("unknown:{term}");
+        prop_assert!(Snapshot::pin(&unknown_query, Vec::new(), 4).is_err());
         prop_assert!(Snapshot::pin("names:   \t ", Vec::new(), 4).is_err());
-        prop_assert!(Snapshot::pin(&format!("names:{term}\n"), Vec::new(), 4).is_err());
+        let newline_query = format!("names:{term}\n");
+        prop_assert!(Snapshot::pin(&newline_query, Vec::new(), 4).is_err());
         let oversized = format!("names:{}", "a".repeat(512));
         prop_assert!(Snapshot::pin(&oversized, Vec::new(), 4).is_err());
     }
@@ -231,7 +235,10 @@ proptest! {
                                 prop_assert_eq!(replay_journal.output, live_journal.output);
                                 prop_assert_eq!(replay_journal.input, live_journal.input);
                                 if let Ok(replay_ref) = replay_journal.reference() {
-                                    prop_assert_eq!(replay_ref, receipt);
+                                    // Compare by reference: `receipt` is
+                                    // borrowed again for the early-finish
+                                    // replay below.
+                                    prop_assert_eq!(&replay_ref, &receipt);
                                 }
                             }
                         }

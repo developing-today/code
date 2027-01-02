@@ -10,7 +10,7 @@
 //! 3. Lease expiry boundary enforcement even under `Scope::Unscoped`.
 
 use id_core::residency::{Evidence, EvidenceVerifier, Scope};
-use id_worlds::world::WriteLease;
+use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use id_worlds::world::spill_gate::{SpillDecision, SpillDeny, dispatch_spill, evaluate_spill};
 use proptest::prelude::*;
 
@@ -39,7 +39,14 @@ proptest! {
         let expires_ms = now_ms.saturating_add(600_000);
 
         let mut lease = WriteLease::bootstrap();
-        if let Err(e) = lease.apply_revoke("primary", 1, "handoff", grant_pos.saturating_sub(1)) {
+        // The bootstrap holder is `DO_WRITE_LEASE_HOLDER` ("do"), not a
+        // named primary; revoking any other holder is rejected.
+        if let Err(e) = lease.apply_revoke(
+            DO_WRITE_LEASE_HOLDER,
+            1,
+            "handoff",
+            grant_pos.saturating_sub(1),
+        ) {
             return Err(TestCaseError::fail(format!("apply_revoke failed: {e}")));
         }
         if let Err(e) = lease.apply_grant("spill-host", 2, Some(expires_ms), grant_pos) {
@@ -47,7 +54,12 @@ proptest! {
         }
         // Renewing the lease at a higher position must NOT move the replay barrier.
         let renew_pos = grant_pos.saturating_add(renew_delta);
-        if let Err(e) = lease.apply_renew("spill-host", 2, Some(expires_ms.saturating_add(60_000)), renew_pos) {
+        if let Err(e) = lease.apply_renew(
+            "spill-host",
+            2,
+            expires_ms.saturating_add(60_000),
+            renew_pos,
+        ) {
             return Err(TestCaseError::fail(format!("apply_renew failed: {e}")));
         }
 
