@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T15:09:12Z, base 284e00a3bab9): pure-Rust proptest suite
+// for id_sync::federation::slices::b03_replay_guard (ReplayGuard, FreshnessWindow,
+// ReplayError, #10206, #4406). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 //! Property-based audit tests for `id_sync::federation::slices::b03_replay_guard`
 //! (slice B03, #10206; `id-sync` crate split, #4406).
 //!
