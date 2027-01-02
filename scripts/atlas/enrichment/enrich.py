@@ -656,7 +656,8 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=["census", "run"])
     p.add_argument("--shards", default=",".join(DEFAULT_SHARDS))
     p.add_argument("--max-jobs", type=int, default=200)
-    p.add_argument("--max-neurons-per-run", type=int, default=2000)
+    p.add_argument("--max-neurons-per-run", type=int, default=41,
+                   help="classification slice: 1,000/day over 24 hourly runs (#37138)")
     p.add_argument("--max-usd-per-run", type=float, default=0.0,
                    help="0 = free-allocation-only (neuron cap binds)")
     p.add_argument("--min-confidence", type=float, default=0.30,

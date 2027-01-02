@@ -251,7 +251,7 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=["census", "run"])
     p.add_argument("--db", default=DEFAULT_DB)
     p.add_argument("--max-jobs", type=int, default=200)
-    p.add_argument("--max-neurons-per-run", type=float, default=8000.0,
+    p.add_argument("--max-neurons-per-run", type=float, default=625.0,
                    help="free-allocation cap; leasing stops beyond it")
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--dry-run", action="store_true",
