@@ -151,13 +151,12 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
   );
 }
 
-export function selectRunner(_repo: string, _requested?: string | null): RunnerProvider {
-  // Keep accepting older callers while fleet-check-orchestrator.yml exposes
-  // only auto/github. Historical Blacksmith records still reconcile below.
-  // Disabled Blacksmith selection (#34917):
-  // const norm = (requested ?? "").trim().toLowerCase();
-  // if (norm === "blacksmith" || norm === "github") return norm;
-  // if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) return "blacksmith";
+export function selectRunner(repo: string, requested?: string | null): RunnerProvider {
+  const norm = (requested ?? "").trim().toLowerCase();
+  if (norm === "blacksmith" || norm === "github") return norm;
+  if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) {
+    return "blacksmith";
+  }
   return "github";
 }
 

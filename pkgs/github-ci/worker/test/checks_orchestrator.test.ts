@@ -7,6 +7,7 @@ import {
   CHECK_ORCHESTRATOR_WORKFLOW_FILE,
   CHECK_RUNS_DDL,
   DEFAULT_BLACKSMITH_FALLBACK_MS,
+  getEnrolledCheckRepos,
   orchestrateCheckDispatch,
   reconcileCheckOnWorkflowRun,
   reportManualCheckRun,
@@ -167,29 +168,79 @@ function baseGitHubMock(
 }
 
 describe("selectRunner", () => {
-  it("always selects GitHub for new org, fork and personal checks, including old overrides", () => {
-    for (const repo of ["developing-today/code", "developing-today-forks/opencode", "dezren39/darwin-nix"]) {
-      for (const requested of [undefined, "auto", "github", "blacksmith", " Blacksmith "]) {
-        expect(selectRunner(repo, requested)).toBe("github");
-      }
+  // Oracle: P0-7 Blacksmith-first placement policy — explicit "blacksmith"/"github"
+  // overrides always win; otherwise "auto"/unset selects "blacksmith" for
+  // developing-today/* and developing-today-forks/* and "github" for dezren39/*
+  // and any other owner.
+  it("selects blacksmith for developing-today/* and developing-today-forks/* and github for dezren39/* on auto/unset", () => {
+    for (const requested of [undefined, null, "", "auto", "  AUTO  "]) {
+      expect(selectRunner("developing-today/code", requested)).toBe("blacksmith");
+      expect(selectRunner("developing-today-forks/openchamber", requested)).toBe("blacksmith");
+      expect(selectRunner("dezren39/darwin-nix", requested)).toBe("github");
+      expect(selectRunner("external-org/repo", requested)).toBe("github");
+    }
+  });
+
+  it("honors explicit blacksmith and github overrides regardless of owner", () => {
+    for (const repo of ["developing-today/code", "developing-today-forks/openchamber", "dezren39/darwin-nix"]) {
+      expect(selectRunner(repo, "blacksmith")).toBe("blacksmith");
+      expect(selectRunner(repo, " Blacksmith ")).toBe("blacksmith");
+      expect(selectRunner(repo, "github")).toBe("github");
+      expect(selectRunner(repo, " GITHUB ")).toBe("github");
     }
   });
 });
 
+describe("getEnrolledCheckRepos", () => {
+  // Oracle: P1-11 3-org check orchestrator rollout — default enrollment spans
+  // developing-today/*, developing-today-forks/*, and dezren39/* via FLEET_REPOS,
+  // while CHECK_ORCHESTRATOR_REPOS overrides the set when non-empty.
+  it("enrolls active repos across all 3 orgs by default", () => {
+    const db = new FakeCheckDb();
+    const enrolled = getEnrolledCheckRepos(makeEnv(db));
+    for (const repo of [
+      "developing-today/code",
+      "developing-today/hardware-doc",
+      "developing-today-forks/openchamber",
+      "developing-today-forks/kaneo",
+      "dezren39/darwin-nix",
+      "dezren39/magic-nix-cache",
+    ]) {
+      expect(enrolled.has(repo)).toBe(true);
+    }
+    expect(enrolled.has("unlisted/repo")).toBe(false);
+  });
+
+  it("honors explicit CHECK_ORCHESTRATOR_REPOS allowlist override", () => {
+    const db = new FakeCheckDb();
+    const enrolled = getEnrolledCheckRepos(makeEnv(db, { CHECK_ORCHESTRATOR_REPOS: "dezren39/nix, developing-today/code" }));
+    expect([...enrolled]).toEqual(["dezren39/nix", "developing-today/code"]);
+  });
+});
+
 describe("orchestrateCheckDispatch", () => {
-  it.each([undefined, "blacksmith"])(
-    "creates a Check Run and dispatches GitHub-only input (%s)",
-    async (requestedRunner) => {
+  // Oracle: P0-7 Blacksmith-first dispatch — developing-today/code dispatches with
+  // runner="blacksmith" by default, dezren39/darwin-nix dispatches with runner="github",
+  // and explicit requestedRunner overrides are forwarded to workflow_dispatch.
+  it.each([
+    { repo: "developing-today/code", requestedRunner: undefined, expectedRunner: "blacksmith" as const },
+    { repo: "developing-today/code", requestedRunner: "auto", expectedRunner: "blacksmith" as const },
+    { repo: "developing-today/code", requestedRunner: "github", expectedRunner: "github" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: undefined, expectedRunner: "github" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: "blacksmith", expectedRunner: "blacksmith" as const },
+  ])(
+    "creates a Check Run and dispatches $expectedRunner for $repo (requested=$requestedRunner)",
+    async ({ repo, requestedRunner, expectedRunner }) => {
       const db = new FakeCheckDb();
       const env = makeEnv(db);
       let dispatchedBody: { inputs: Record<string, string> } | undefined;
       const fetchFn = baseGitHubMock((url, init) => {
-        if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
+        if (url.endsWith(`/repos/${repo}/check-runs`) && init?.method === "POST") {
           return jsonResp({ id: 777 }, 201);
         }
         if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
           dispatchedBody = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
-          if (!["auto", "github"].includes(dispatchedBody.inputs.runner))
+          if (!["auto", "blacksmith", "github"].includes(dispatchedBody.inputs.runner))
             return jsonResp({ message: "Invalid runner choice" }, 422);
           return new Response(null, { status: 204 });
         }
@@ -199,7 +250,7 @@ describe("orchestrateCheckDispatch", () => {
       const res = await orchestrateCheckDispatch(
         env,
         {
-          repo: "developing-today/code",
+          repo,
           headSha: "abcdef1234567",
           headBranch: "feat/x",
           requestedRunner,
@@ -208,13 +259,13 @@ describe("orchestrateCheckDispatch", () => {
         { now: NOW, fetchFn },
       );
       expect(res.ok).toBe(true);
-      expect(res.runner).toBe("github");
+      expect(res.runner).toBe(expectedRunner);
       expect(res.checkRunId).toBe(777);
       expect(res.dispatched).toBe(true);
       expect(dispatchedBody).toBeDefined();
-      expect(dispatchedBody!.inputs.runner).toBe("github");
+      expect(dispatchedBody!.inputs.runner).toBe(expectedRunner);
       expect(db.rows.size).toBe(1);
-      expect([...db.rows.values()][0].runner).toBe("github");
+      expect([...db.rows.values()][0].runner).toBe(expectedRunner);
     },
   );
 

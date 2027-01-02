@@ -5,9 +5,10 @@ run-name: "fleet-check-orchestrator ${{ inputs.dispatch_id || format('{0}@{1}', 
 # Worker (GitHub App 5612056) or manually via workflow_dispatch / workflow_call.
 # No push or pull_request triggers — complies with .github/ci-policy.md.
 #
-# Runner policy: GitHub-hosted ubuntu-24.04 for auto and explicit github
-# while Blacksmith remains disabled (2026-12-28). Provider selection happens
-# before dispatch at the caller; no separate runner admission is necessary.
+# Runner policy: Blacksmith-first (blacksmith-4vcpu-ubuntu-2404) for
+# developing-today/* and developing-today-forks/*, GitHub-hosted (ubuntu-24.04)
+# for dezren39/* and other owners, with explicit blacksmith/github overrides.
+# The resolve job always runs on ubuntu-24.04 so runner placement cannot stall.
 
 on:
   workflow_call:
@@ -32,8 +33,7 @@ on:
         required: false
         default: "auto"
       runner:
-        # blacksmith (kept, disabled 2026-12-28): description: "Runner provider: auto, blacksmith, or github"
-        description: "Runner provider: auto or github (auto resolves to github)"
+        description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
         type: string
         required: false
         default: "auto"
@@ -81,14 +81,13 @@ on:
           - nix-dep-gate
           - custom
       runner:
-        # blacksmith (kept, disabled 2026-12-28): description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
-        description: "Runner provider: auto or github (auto resolves to github)"
+        description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
         type: choice
         required: false
         default: "auto"
         options:
           - auto
-          # blacksmith (kept, disabled 2026-12-28): - blacksmith
+          - blacksmith
           - github
       dispatch_id:
         description: "Correlation id (leave blank for manual dispatches)"
@@ -114,10 +113,64 @@ permissions:
   contents: read
 
 jobs:
+  resolve:
+    name: resolve runner (${{ inputs.repo }})
+    # Always run placement resolution on GitHub-hosted ubuntu-24.04 so it cannot stall on Blacksmith.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runs_on: ${{ steps.select.outputs.runs_on }}
+      provider: ${{ steps.select.outputs.provider }}
+    steps:
+      - name: Resolve runner provider and label
+        id: select
+        env:
+          REPO: ${{ inputs.repo }}
+          REQUESTED: ${{ inputs.runner }}
+        run: |
+          set -euo pipefail
+          req="$(printf '%s' "${REQUESTED}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          provider="github"
+          if [ "$req" = "blacksmith" ] || [ "$req" = "github" ]; then
+            provider="$req"
+          else
+            case "$REPO" in
+              developing-today/*|developing-today-forks/*)
+                provider="blacksmith"
+                ;;
+              *)
+                provider="github"
+                ;;
+            esac
+          fi
+          if [ "$provider" = "blacksmith" ]; then
+            runs_on="blacksmith-4vcpu-ubuntu-2404"
+          else
+            runs_on="ubuntu-24.04"
+          fi
+          echo "Resolved repo=${REPO} requested=${req:-auto} -> provider=${provider} runs_on=${runs_on}"
+          {
+            echo "provider=${provider}"
+            echo "runs_on=${runs_on}"
+          } >> "$GITHUB_OUTPUT"
+
+  deploy-flake-checks:
+    name: deploy-flake-checks (${{ inputs.repo }})
+    needs: resolve
+    if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'deploy-flake-checks' }}
+    uses: ./.github/workflows/deploy-flake-checks.yml
+
+  id-docs:
+    name: id-docs (${{ inputs.repo }})
+    needs: resolve
+    if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'id-docs' }}
+    uses: ./.github/workflows/id-docs.yml
+
   execute:
     name: run ${{ inputs.profile }} (${{ inputs.repo }})
-    # GitHub-only while Blacksmith is disabled. No separate runner-selection job.
-    runs-on: ubuntu-24.04
+    needs: resolve
+    if: ${{ !(inputs.repo == 'developing-today/code' && (inputs.profile == 'deploy-flake-checks' || inputs.profile == 'id-docs')) }}
+    runs-on: ${{ needs.resolve.outputs.runs_on }}
     timeout-minutes: 30
     steps:
       - name: Check out target repository
@@ -131,9 +184,11 @@ jobs:
           REPO: ${{ inputs.repo }}
           PROFILE: ${{ inputs.profile }}
           CUSTOM_CMD: ${{ inputs.command }}
+          RUNNER_PROVIDER: ${{ needs.resolve.outputs.provider }}
+          RUNNER_LABEL: ${{ needs.resolve.outputs.runs_on }}
         run: |
           set -euo pipefail
-          echo "Running profile=${PROFILE} on repo=${REPO} runner=github"
+          echo "Running profile=${PROFILE} on repo=${REPO} provider=${RUNNER_PROVIDER} runs_on=${RUNNER_LABEL}"
           case "$PROFILE" in
             id-docs)
               if [ -f .github/scripts/check-ci-policy-agreement.sh ]; then
@@ -175,6 +230,8 @@ jobs:
           TARGET_SHA: ${{ inputs.sha || github.sha }}
           PROFILE: ${{ inputs.profile }}
           JOB_STATUS: ${{ job.status }}
+          RUNNER_PROVIDER: ${{ needs.resolve.outputs.provider }}
+          RUNNER_LABEL: ${{ needs.resolve.outputs.runs_on }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -190,7 +247,7 @@ jobs:
             --arg profile "$PROFILE" \
             --arg conclusion "$conclusion" \
             --arg run_url "$RUN_URL" \
-            --arg summary "Manual dispatch on ubuntu-24.04 finished with \`${conclusion}\`." \
+            --arg summary "Manual dispatch on ${RUNNER_LABEL} (provider=${RUNNER_PROVIDER}) finished with \`${conclusion}\`." \
             '{repo: $repo, sha: $sha, profile: $profile, status: "completed", conclusion: $conclusion, run_url: $run_url, summary: $summary}')"
           curl -fsS -X POST \
             -H "Authorization: Bearer ${GITHUB_CI_ADMIN_TOKEN}" \

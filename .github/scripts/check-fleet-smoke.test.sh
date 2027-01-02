@@ -61,30 +61,20 @@ make_fixture "$MUT"
 sed -i '/passed, 0 failed/d' "$MUT/.github/workflows/fleet-smoke.yml"
 expect_fail "$MUT" "workflow without the summary assertion"
 
-MUT="$TMP/no-paths"
-make_fixture "$MUT"
-sed -i '/pkgs\/fleet\/\*\*/d' "$MUT/.github/workflows/fleet-smoke.yml"
-expect_fail "$MUT" "workflow without the pkgs/fleet path filter"
-
 MUT="$TMP/no-lock-guard"
 make_fixture "$MUT"
 sed -i '/bash .github\/scripts\/check-fleet-lock.sh/d' "$MUT/.github/workflows/fleet-smoke.yml"
 expect_fail "$MUT" "workflow without the fleet lock guard"
-
-MUT="$TMP/no-atlas-paths"
-make_fixture "$MUT"
-sed -i '/pkgs\/atlas-search\/crates/d' "$MUT/.github/workflows/fleet-smoke.yml"
-expect_fail "$MUT" "workflow without the atlas-search path filter"
 
 MUT="$TMP/pr-trigger"
 make_fixture "$MUT"
 sed -i 's/^  workflow_dispatch:/  pull_request:\n  workflow_dispatch:/' "$MUT/.github/workflows/fleet-smoke.yml"
 expect_fail "$MUT" "workflow with a pull_request trigger (main-only policy)"
 
-MUT="$TMP/no-push"
+MUT="$TMP/no-workflow-call"
 make_fixture "$MUT"
-sed -i 's/^  push:/  pushx:/' "$MUT/.github/workflows/fleet-smoke.yml"
-expect_fail "$MUT" "workflow without the push trigger"
+sed -i 's/^  workflow_call:/  workflow_callx:/' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "workflow without the workflow_call trigger"
 
 MUT="$TMP/registry-uncovered"
 make_fixture "$MUT"
@@ -106,49 +96,25 @@ expect_fail "$MUT" "registry row fleet.smoke not mapped"
 
 MUT="$TMP/commented-evidence"
 make_fixture "$MUT"
-sed -i -e 's|.*pkgs/fleet/\*\*.*|# &|' -e 's|.*pkgs/atlas-search/crates.*|# &|' -e 's|.*#fleet-serve.*|# &|' -e 's|.*bash pkgs/fleet/smoke.sh.*|# &|' -e 's|.*passed, 0 failed.*|# &|' -e 's|.*check-fleet-lock.sh.*|# &|' "$MUT/.github/workflows/fleet-smoke.yml"
+sed -i -e 's|.*#fleet-serve.*|# &|' -e 's|.*bash pkgs/fleet/smoke.sh.*|# &|' -e 's|.*passed, 0 failed.*|# &|' -e 's|.*check-fleet-lock.sh.*|# &|' "$MUT/.github/workflows/fleet-smoke.yml"
 expect_fail "$MUT" "workflow whose evidence is only in comments (#23805)"
 
-MUT="$TMP/non-on-push"
+MUT="$TMP/non-on-workflow-call"
 make_fixture "$MUT"
-sed -i 's/^  push:/  pushx:/' "$MUT/.github/workflows/fleet-smoke.yml"
-printf 'x-custom:\n  push:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
-expect_fail "$MUT" "push key outside on: is not a trigger (#23805)"
+sed -i 's/^  workflow_call:/  workflow_callx:/' "$MUT/.github/workflows/fleet-smoke.yml"
+printf 'x-custom:\n  workflow_call:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "workflow_call key outside on: is not a trigger (#23805)"
 
 MUT="$TMP/non-on-pr"
 make_fixture "$MUT"
 printf 'x-custom:\n  pull_request:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
 expect_pass "$MUT" "pull_request key outside on: is not a trigger (#23805)"
 
-# Branch filter, trailing comments, duplicate keys (#23945): the push
-# trigger must be scoped to exactly main, evidence in a trailing
-# comment certifies nothing, and a duplicate registry key must not
-# last-win its way to "mapped".
+# If a push trigger is ever re-added, it must be scoped to exactly main.
 MUT="$TMP/branches-dev"
 make_fixture "$MUT"
-sed -i 's/branches: \[main\]/branches: [dev]/' "$MUT/.github/workflows/fleet-smoke.yml"
+sed -i 's/^  workflow_dispatch:/  push:\n    branches: [dev]\n    paths:\n      - "pkgs\/fleet\/**"\n      - "pkgs\/atlas-search\/crates\/**"\n  workflow_dispatch:/' "$MUT/.github/workflows/fleet-smoke.yml"
 expect_fail "$MUT" "push branches [dev] instead of [main] (#23945)"
-
-MUT="$TMP/branches-ignore-main"
-make_fixture "$MUT"
-sed -i 's/branches: \[main\]/branches-ignore: [main]/' "$MUT/.github/workflows/fleet-smoke.yml"
-expect_fail "$MUT" "push branches-ignore [main] (#23945)"
-
-MUT="$TMP/no-branches"
-make_fixture "$MUT"
-sed -i '/branches: \[main\]/d' "$MUT/.github/workflows/fleet-smoke.yml"
-expect_fail "$MUT" "push trigger with no branches filter (#23945)"
-
-MUT="$TMP/branches-block-list"
-make_fixture "$MUT"
-python3 - "$MUT/.github/workflows/fleet-smoke.yml" <<'PYEOF'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-text = text.replace("    branches: [main]", "    branches:\n      - main")
-open(path, "w").write(text)
-PYEOF
-expect_pass "$MUT" "push branches block list naming only main (#23945)"
 
 MUT="$TMP/trailing-comment-evidence"
 make_fixture "$MUT"
@@ -211,14 +177,8 @@ expect_fail "$MUT" "fifth flake output beside the pinned four (#23978)"
 
 MUT="$TMP/paths-ignore"
 make_fixture "$MUT"
-sed -i 's|^    paths:|    paths-ignore:|' "$MUT/$WF_REL"
+sed -i 's/^  workflow_dispatch:/  push:\n    branches: [main]\n    paths-ignore:\n      - "pkgs\/fleet\/**"\n  workflow_dispatch:/' "$MUT/$WF_REL"
 expect_fail "$MUT" "paths-ignore inverting the path filter (#23978)"
-
-MUT="$TMP/paths-elsewhere"
-make_fixture "$MUT"
-sed -i 's|- "pkgs/fleet/\*\*"|- "pkgs/other/**"|' "$MUT/$WF_REL"
-printf 'x-custom: "pkgs/fleet/**"\n' >>"$MUT/$WF_REL"
-expect_fail "$MUT" "fleet path string outside the push filter (#23978)"
 
 MUT="$TMP/job-if-false"
 make_fixture "$MUT"

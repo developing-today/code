@@ -35,11 +35,8 @@ name: atlas-search python tests
 # discipline.
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      [pkgs/atlas-search/**, .github/workflows/atlas-search-python-tests.yml]
 permissions:
   contents: read
 

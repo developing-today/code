@@ -17,18 +17,7 @@ name: id docs
 # pkgs/id/book/operations/deploying-this-book.md.
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/id-docs.yml"
-      - "pkgs/id/apps/**/app.toml"
-      - "pkgs/id/apps/**/web/build.sh"
-      - "pkgs/id/examples/tutorials/notes-wall/app.toml"
-      - "pkgs/id/examples/tutorials/notes-wall/web/build.sh"
-      - "pkgs/id-explorer/catalog.py"
-      - "pkgs/id-explorer/services/**/index.html"
-      - "pkgs/id/book/reference/app-roster.md"
-      - "pkgs/id/scripts/app_roster.py"
-      - "pkgs/id/scripts/test_app_roster.py"
+  workflow_call:
   push:
     branches: [main]
     paths:
