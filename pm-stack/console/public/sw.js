@@ -29,7 +29,7 @@ const EXTRAS = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512
 /** What one of the app's files ends in. Anything else under /console
  * (the Android build, say, which is large and is a download) is none
  * of this worker's business. */
-const APP_FILE = /^\/console\/[a-z0-9/_-]+\.(?:js|css|svg|json|woff2)$/;
+const APP_FILE = /^\/console\/[a-z0-9/_-]+\.(?:js|css|svg|png|json|woff2)$/;
 
 /** The files to fetch when the worker is installed, so that the first
  * visit is already enough to open the app offline: the page, the list,
