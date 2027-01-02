@@ -357,7 +357,7 @@ try_workspace = |model, words| match Commands.arg(words, 0) {
     "preset" => Ok(handle_preset(model, words))
     "presets" =>
         if List.len(words) == 1 {
-            Ok({ ..model, mode: Presets, ok: Bool.True, message: presets_message(model.workspace) })
+            Ok({ ..model, mode: Presets, ok: Bool.True, message: WorkspaceModes.presets_message(model.workspace, "No presets saved. Try preset defaults or preset save <name>.") })
         } else {
             Ok({ ..model, ok: Bool.False, message: "Usage: presets" })
         }
@@ -456,12 +456,6 @@ handle_pin = |model, words| WorkspaceModes.pin_sequenced(model, words, "Run a ti
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceModes.export(model, words)
-
-presets_message : Workspace.State -> Str
-presets_message = |ws| {
-    count = List.len(Workspace.list_presets(ws))
-    if count == 0 { "No presets saved. Try preset defaults or preset save <name>." } else { "Showing ${count.to_str()} saved preset(s)." }
-}
 
 compare_message : Workspace.State -> Str
 compare_message = |ws| WorkspaceModes.compare_message(ws)

@@ -452,19 +452,13 @@ load_active_fields = |model, ws, msg| {
 }
 
 try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
-try_workspace = |model, words| WorkspaceModes.apply(model, words, { preset: handle_preset, pin: handle_pin, restore: load_active_fields, presets_message })
+try_workspace = |model, words| WorkspaceModes.apply(model, words, { preset: handle_preset, pin: handle_pin, restore: load_active_fields, presets_message: |ws| WorkspaceModes.presets_message(ws, "No presets saved.") })
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words| WorkspaceModes.preset(model, words, "Run a power cost calculation", load_active_fields)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| WorkspaceModes.pin(model, words, "Run a power cost calculation")
-
-presets_message : Workspace.State -> Str
-presets_message = |ws| {
-    count = List.len(Workspace.list_presets(ws))
-    if count == 0 { "No presets saved." } else { "Showing ${count.to_str()} saved preset(s)." }
-}
 
 cost_cents_for : PowerParams -> U64
 cost_cents_for = |p| {
