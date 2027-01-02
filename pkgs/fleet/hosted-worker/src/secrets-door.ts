@@ -426,6 +426,14 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     ],
   },
   {
+    // #37138 dedup lane: hosted Atlas dedup loop. Deterministic,
+    // no model; reads only the internal-content Turso token over
+    // OIDC (verified live 2027-01-02 via the summaries lane).
+    workflow: "atlas-dedup.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
+  },
+  {
     // #37138 entity lane: hosted Atlas entity extraction/linking.
     // Deterministic ($0, no model token); reads only the
     // internal-content Turso token over OIDC (verified live
