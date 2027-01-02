@@ -165,13 +165,14 @@ Only an explicit manual trigger, `POST /batch/:id/release` (ai:admin),
 makes it claimable; no cron or queue-depth threshold releases jobs.
 A Colab notebook (`colab/runner.py`, run manually) then polls
 `POST /batch/claim {runner_id, kinds?, lease_seconds?}` (ai:batch,
->=15s poll, one KV list per claim), computes, then
-`POST /batch/:id/complete {claim_token, results}`. Lease default
-900s; expired leases are reclaimable; claim token stored only as
-SHA-256; complete validates item ids (partial:true to accept
-missing). Secret/local-only/sensitive items and secret-named
-params are refused for colab (external runtime). Embed results
-for Atlas space must come from the pinned model/dims.
+
+> =15s poll, one KV list per claim), computes, then
+> `POST /batch/:id/complete {claim_token, results}`. Lease default
+> 900s; expired leases are reclaimable; claim token stored only as
+> SHA-256; complete validates item ids (partial:true to accept
+> missing). Secret/local-only/sensitive items and secret-named
+> params are refused for colab (external runtime). Embed results
+> for Atlas space must come from the pinned model/dims.
 
 ## Colab repo notebooks + Atlas node summaries (2027-01-02)
 
@@ -185,3 +186,20 @@ sensitivity, summary, classifications, content_hash, embedding?}]}`
 shard (KV queue fallback); supplied embeddings must be Atlas-space
 768d and go through the embed store. Sensitivity rides every record
 for query pre-filtering.
+
+## Search preprocess / rerank (Luna, 2027-01-02)
+
+- `POST /search/preprocess` `{text, labels?}` (ai:decision) →
+  `{terms, kind, labels, label_boosts, provider, model, effort,
+fallback, routing, estimated_cost_usd, query_id}`. Pins
+  `gpt-6-luna` at reasoning effort `low` on OpenAI (single-attempt
+  pool leg); any failure falls back to deterministic synonym/filler
+  rules (`provider: "deterministic-fallback"`, `fallback: true`).
+- `POST /search/rerank` `{query, documents: [{id, summary}], top_n?}`
+  (ai:rerank) → `{order: [ids], results, provider, model, effort,
+fallback, ...}`. Reorders top-N (default 20) only, never filters;
+  failure falls back to identity order, named in the response.
+- `/decision` is not the Luna door: its contract is
+  `{state, questions}` → `{answers}` with no model/effort/prompt pin.
+  Client: `colab/search_query.py` (`luna_preprocess_fn`,
+  `luna_model_fn`); design: `colab/DESIGN.md` + `colab/LABEL_POLICY.md`.
