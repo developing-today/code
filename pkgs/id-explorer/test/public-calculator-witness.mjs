@@ -9,6 +9,28 @@ import { parseArgs } from "./public-calendar-witness.mjs";
 const origin = "https://id-launchpad.developing-today.workers.dev";
 export const calculatorIds = ["calc-basic", "calc-prog", "calc-sci-rpn", "calc-units-fx", "calc-graph"];
 
+// Shared by the exact staged Wasm check and the published read-only witness.
+export function exerciseRounding(app) {
+  for (const [input, answer, padded] of [
+    ["round 2 half-even 1.005","1","1.00"],
+    ["round 2 half-up 1.005","1.01","1.01"],
+    ["round 2 floor -1.001","-1.01","-1.01"],
+    ["round 2 ceiling -1.001","-1","-1.00"],
+    ["round 2 half-up 9.995","10","10.00"],
+    ["round 18 ceiling 0.1","0.1","0.100000000000000000"],
+    ["round 2 half-even 1.005","1","1.00"],
+  ]) {
+    app.update(1,input);
+    assert.equal(app.records().ans,answer,input);
+    assert.equal(app.records().tape.at(-1).result,padded,input);
+    assert.ok(app.view().includes("Display: "+padded),input+" display");
+  }
+  const before=app.snapshot();
+  app.update(1,"round 19 half-up 1");
+  assert.equal(app.snapshot(),before,"invalid scale must preserve state");
+  app.update(1,"round 2 half-even 1.005");
+}
+
 function exercise(id, app) {
   const send = line => app.update(1, line);
   const records = () => app.records();
@@ -20,6 +42,7 @@ function exercise(id, app) {
     send("5000000000000000000 + 5000000000000000000"); assert.equal(records().ans,"10000000000000000000");
     const before = app.snapshot();
     send("5000000000000000000 + 5000000000000000001"); assert.equal(app.snapshot(),before,"overflow must not change state");
+    exerciseRounding(app);
   } else if (id === "calc-prog") {
     send("width 64"); send("set 18446744073709551615");
     assert.equal(records().dec,"18446744073709551615");
@@ -71,6 +94,7 @@ export async function calculatorWitness(version, transport = fetch) {
     restored.restore(saved);
     assert.equal(restored.snapshot(),saved,id+" cold snapshot");
     assert.deepEqual(restored.records(),app.records(),id+" cold records");
+    if(id==="calc-basic") assert.ok(restored.view().includes("Display: 1.00"),"rounded display survives cold restore");
     await exact();
     receipts.push({id,version,bytes:bytes.length,sha,coldRestore:true});
   }
