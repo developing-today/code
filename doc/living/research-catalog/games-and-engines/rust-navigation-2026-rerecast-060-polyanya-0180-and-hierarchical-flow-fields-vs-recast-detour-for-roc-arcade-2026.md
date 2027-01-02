@@ -50,14 +50,14 @@ When dozens or hundreds of enemies converge on one target (tower defense, twin-s
 
 ## 4. Comparative Architecture Matrix
 
-| Dimension | `rerecast` `0.6.0` + `polyanya` `0.18.0` | Hierarchical Flow Fields | C++ `Recast` + `Detour` + `DetourCrowd` |
-| --- | --- | --- | --- |
-| **Language & License** | Pure Rust (`MIT/Apache-2.0`), `no_std` core | Pure Rust (`MIT/Apache-2.0`) | C++ (`Zlib`) |
-| **Path Quality** | Exact any-angle optimal paths across arbitrary polygons | Grid-quantized + straight-line `INT_BITS_LOS` shortcut | A* over navmesh polygons + funnel string-pulling |
-| **3D / Multi-Floor Support** | Full (tiled 3D voxelization + multi-layer bridges/cost layers) | 2D / 2.5D sector grids (3D X-Z projection) | Full (tiled 3D + off-mesh links) |
-| **Crowd Scaling (100+ Agents)** | `O(agents)` path queries; needs separate local avoidance | `O(goals)` field generation; `O(1)` per-agent lookup | Built-in `DetourCrowd` RVO local steering |
-| **Wasm & Determinism** | Native `wasm32` + `libm` deterministic navmesh builds | Native `wasm32` + integer-heavy deterministic grid math | Requires Emscripten/C++ FFI; platform `libm` variance |
-| **Best Arcade Fit** | Action-adventure, stealth, arena AI, multi-level platformers | Bullet-heaven hordes, tower defense, RTS swarms | Legacy C++ engines or teams needing turnkey `DetourCrowd` |
+| Dimension                       | `rerecast` `0.6.0` + `polyanya` `0.18.0`                       | Hierarchical Flow Fields                                | C++ `Recast` + `Detour` + `DetourCrowd`                   |
+| ------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------- |
+| **Language & License**          | Pure Rust (`MIT/Apache-2.0`), `no_std` core                    | Pure Rust (`MIT/Apache-2.0`)                            | C++ (`Zlib`)                                              |
+| **Path Quality**                | Exact any-angle optimal paths across arbitrary polygons        | Grid-quantized + straight-line `INT_BITS_LOS` shortcut  | A* over navmesh polygons + funnel string-pulling          |
+| **3D / Multi-Floor Support**    | Full (tiled 3D voxelization + multi-layer bridges/cost layers) | 2D / 2.5D sector grids (3D X-Z projection)              | Full (tiled 3D + off-mesh links)                          |
+| **Crowd Scaling (100+ Agents)** | `O(agents)` path queries; needs separate local avoidance       | `O(goals)` field generation; `O(1)` per-agent lookup    | Built-in `DetourCrowd` RVO local steering                 |
+| **Wasm & Determinism**          | Native `wasm32` + `libm` deterministic navmesh builds          | Native `wasm32` + integer-heavy deterministic grid math | Requires Emscripten/C++ FFI; platform `libm` variance     |
+| **Best Arcade Fit**             | Action-adventure, stealth, arena AI, multi-level platformers   | Bullet-heaven hordes, tower defense, RTS swarms         | Legacy C++ engines or teams needing turnkey `DetourCrowd` |
 
 ## 5. Actionable Relevance to ROC Arcade (`#28437`) & `developing-today/code`
 

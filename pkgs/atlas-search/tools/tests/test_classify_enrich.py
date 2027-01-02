@@ -14,16 +14,30 @@ import classify_enrich as ce
 def rows():
     data = []
     for i in range(30):
-        data.append({"id": f"a{i}", "client": "opencode", "kind": "agent-run",
-                     "title": "nix flake rebuild darwin module",
-                     "source_path": "/home/user/code/flake.nix",
-                     "text": "nix derivation overlay home-manager switch",
-                     "topics": '["infra-nix"]', "projects": '["nix-config"]'})
-        data.append({"id": f"b{i}", "client": "muse", "kind": "conversation",
-                     "title": "dog vet appointment vaccination",
-                     "source_path": "/notes/pets.md",
-                     "text": "ronnie mary oliver vet clinic rabies",
-                     "topics": '["people-pets"]', "projects": '[]'})
+        data.append(
+            {
+                "id": f"a{i}",
+                "client": "opencode",
+                "kind": "agent-run",
+                "title": "nix flake rebuild darwin module",
+                "source_path": "/home/user/code/flake.nix",
+                "text": "nix derivation overlay home-manager switch",
+                "topics": '["infra-nix"]',
+                "projects": '["nix-config"]',
+            }
+        )
+        data.append(
+            {
+                "id": f"b{i}",
+                "client": "muse",
+                "kind": "conversation",
+                "title": "dog vet appointment vaccination",
+                "source_path": "/notes/pets.md",
+                "text": "ronnie mary oliver vet clinic rabies",
+                "topics": '["people-pets"]',
+                "projects": "[]",
+            }
+        )
     return data
 
 
@@ -32,14 +46,17 @@ class TestClassifier(unittest.TestCase):
         self.rows = rows()
         self.model = ce.MultiLabelNB().fit(
             [ce.doc_tokens(r) for r in self.rows],
-            [ce.parse_labels(r["topics"]) for r in self.rows])
+            [ce.parse_labels(r["topics"]) for r in self.rows],
+        )
 
     def test_predicts_known_labels(self):
         chosen, _ = self.model.predict(
-            ce.doc_tokens({"title": "nix flake overlay", "text": "derivation"}), 0.08)
+            ce.doc_tokens({"title": "nix flake overlay", "text": "derivation"}), 0.08
+        )
         self.assertEqual([c[0] for c in chosen], ["infra-nix"])
         chosen, _ = self.model.predict(
-            ce.doc_tokens({"title": "vet for the dog", "text": "rabies clinic"}), 0.08)
+            ce.doc_tokens({"title": "vet for the dog", "text": "rabies clinic"}), 0.08
+        )
         self.assertEqual([c[0] for c in chosen], ["people-pets"])
 
     def test_threshold_gates_weak_evidence(self):
@@ -59,8 +76,9 @@ class TestClassifier(unittest.TestCase):
         self.assertEqual(ce.parse_labels("not json"), [])
 
     def test_stamp_preserves_other_fields(self):
-        before = json.dumps({"kind": "high", "sensitivity": "high",
-                             "topics": "med", "projects": "med"})
+        before = json.dumps(
+            {"kind": "high", "sensitivity": "high", "topics": "med", "projects": "med"}
+        )
         after = json.loads(ce.stamp_confidence(before, "topics", 0.95))
         self.assertEqual(after["kind"], "high")
         self.assertEqual(after["sensitivity"], "high")
@@ -88,10 +106,12 @@ class TestClassifier(unittest.TestCase):
 
     def test_generic_terms_do_not_anchor_rare_projects(self):
         # Oracle: template vocabulary alone must not anchor a rare project.
-        for lab, doc in [("stewardship", ["memory", "cron"]),
-                         ("llc-admin", ["annual", "report", "filing"]),
-                         ("zettel", ["note", "notes"]),
-                         ("pm-dashboard", ["pm", "project"])]:
+        for lab, doc in [
+            ("stewardship", ["memory", "cron"]),
+            ("llc-admin", ["annual", "report", "filing"]),
+            ("zettel", ["note", "notes"]),
+            ("pm-dashboard", ["pm", "project"]),
+        ]:
             self.assertFalse(ce.anchored(lab, doc), lab)
         self.assertTrue(ce.anchored("stewardship", ["heartbeat"]))
         self.assertTrue(ce.anchored("llc-admin", ["llc"]))
@@ -107,7 +127,9 @@ class TestClassifier(unittest.TestCase):
     def test_internal_only_enumeration(self):
         # list_internal_dbs filters by prefix; secret stores never match.
         self.assertFalse("atlas-core-secret-main-01".startswith("atlas-core-internal-"))
-        self.assertTrue("atlas-core-internal-misc-01".startswith("atlas-core-internal-"))
+        self.assertTrue(
+            "atlas-core-internal-misc-01".startswith("atlas-core-internal-")
+        )
 
 
 if __name__ == "__main__":

@@ -28,7 +28,9 @@ summary = |g| "rolls=${g.rolls.to_str()} scored=${(scored_count(g.scores)).to_st
 seat : Game.State -> U64
 seat = |_g| 1
 
-program = Inspect.stdio_turns(Game.program, "yacht", summary, seat)
+stdio_game = { ..Game.program, snapshot: |g| (Game.program.snapshot)({ ..g, notice: 0 }) }
+
+program = Inspect.stdio_turns(stdio_game, "yacht", summary, seat)
 
 init : U64 -> Model
 init = |seed| (program.init)(seed)

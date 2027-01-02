@@ -26,6 +26,7 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::symbols::border;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use unicode_segmentation::UnicodeSegmentation;
@@ -135,8 +136,56 @@ pub fn areas(area: Rect) -> Areas {
     }
 }
 
-fn block(title: &str, focused: bool) -> Block<'_> {
-    let block = Block::bordered().title(title);
+/// ASCII fallback border set (`+-|`) for non-UTF-8 terminals.
+pub const ASCII_BORDERS: border::Set<'static> = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
+
+/// Select the DOS-style double-line Unicode border set when `unicode` is
+/// enabled, or the pure ASCII `+-|` fallback otherwise.
+#[must_use]
+pub const fn border_set(unicode: bool) -> border::Set<'static> {
+    if unicode {
+        border::DOUBLE
+    } else {
+        ASCII_BORDERS
+    }
+}
+
+/// Resolve which interactive panel contains `(col, row)` in `area`, if any.
+#[must_use]
+pub fn panel_at(area: Rect, focus: Focus, col: u16, row: u16) -> Option<Focus> {
+    let panels = focused_areas(area, focus);
+    let contains = |r: Rect| {
+        r.width > 0
+            && r.height > 0
+            && col >= r.x
+            && col < r.x.saturating_add(r.width)
+            && row >= r.y
+            && row < r.y.saturating_add(r.height)
+    };
+    if contains(panels.selector) {
+        Some(Focus::Selector)
+    } else if contains(panels.document) {
+        Some(Focus::Document)
+    } else if contains(panels.chat) || contains(panels.input) {
+        Some(Focus::Chat)
+    } else {
+        None
+    }
+}
+
+fn block(title: &str, focused: bool, unicode: bool) -> Block<'_> {
+    let block = Block::bordered()
+        .border_set(border_set(unicode))
+        .title(title);
     if focused {
         block.border_style(Style::new().add_modifier(Modifier::BOLD))
     } else {
@@ -220,13 +269,27 @@ fn focused_areas(area: Rect, focus: Focus) -> Areas {
     panels
 }
 
-fn help(focus: Focus, width: u16) -> &'static str {
+const fn help(focus: Focus, width: u16, unicode: bool) -> &'static str {
+    if !unicode {
+        return match (focus, width) {
+            (_, 0..=15) => " Tab ",
+            (_, 16..=28) => " Tab | Esc ",
+            (Focus::Selector, 29..=49) => " ^v Move | Enter Next | Tab ",
+            (Focus::Selector, _) => " ^v Move | Enter Next | Ctrl-R First | Tab | Esc ",
+            (Focus::Document, 29..=49) => " Keys to world | Tab | Esc ",
+            (Focus::Document, _) => " Keys to world | s Sort | / Filter | Tab | Esc ",
+            (Focus::FormField(_), _) => " Tab Next | Shift-Tab Previous | Tab to answer ",
+            (Focus::Chat, 29..=49) => " ^v History | Enter Send | Tab ",
+            (Focus::Chat, _) => " ^v Chat history | Enter Send | Tab | Esc ",
+        };
+    }
     match (focus, width) {
         (_, 0..=15) => " Tab ",
         (_, 16..=28) => " Tab · Esc ",
         (Focus::Selector, 29..=49) => " ↑↓ Move · Enter Next · Tab ",
         (Focus::Selector, _) => " ↑↓ Move · Enter Next · Ctrl-R First · Tab · Esc ",
-        (Focus::Document, _) => " Keys to world · Tab · Esc ",
+        (Focus::Document, 29..=49) => " Keys to world · Tab · Esc ",
+        (Focus::Document, _) => " Keys to world · s Sort · / Filter · Tab · Esc ",
         (Focus::FormField(_), _) => " Tab Next · Shift-Tab Previous · Tab to answer ",
         (Focus::Chat, 29..=49) => " ↑↓ History · Enter Send · Tab ",
         (Focus::Chat, _) => " ↑↓ Chat history · Enter Send · Tab · Esc ",
@@ -306,20 +369,31 @@ fn chat_window(lines: &[String], cells: u16, height: usize, offset: usize) -> Ve
 /// Draw the panels and the input line into `frame`, and place the
 /// cursor after the typed text.
 pub fn draw(frame: &mut Frame<'_>, panels: &Panels, prompt: &Prompt) {
-    draw_with_chat_offset(frame, panels, prompt, 0);
+    draw_with_options(frame, panels, prompt, 0, true);
 }
 
+#[allow(dead_code)]
 pub(crate) fn draw_with_chat_offset(
     frame: &mut Frame<'_>,
     panels: &Panels,
     prompt: &Prompt,
     chat_offset: usize,
 ) {
+    draw_with_options(frame, panels, prompt, chat_offset, true);
+}
+
+pub(crate) fn draw_with_options(
+    frame: &mut Frame<'_>,
+    panels: &Panels,
+    prompt: &Prompt,
+    chat_offset: usize,
+    unicode: bool,
+) {
     let areas = focused_areas(frame.area(), prompt.focus);
 
     frame.render_widget(
         Paragraph::new(text(&panels.selector))
-            .block(block(SELECTOR_TITLE, prompt.focus == Focus::Selector)),
+            .block(block(SELECTOR_TITLE, prompt.focus == Focus::Selector, unicode)),
         areas.selector,
     );
     frame.render_widget(
@@ -332,6 +406,7 @@ pub(crate) fn draw_with_chat_offset(
         .block(block(
             DOCUMENT_TITLE,
             matches!(prompt.focus, Focus::Document | Focus::FormField(_)),
+            unicode,
         )),
         areas.document,
     );
@@ -343,16 +418,17 @@ pub(crate) fn draw_with_chat_offset(
             chat_rows,
             chat_offset,
         )))
-        .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
+        .block(block(CHAT_TITLE, prompt.focus == Focus::Chat, unicode)),
         areas.chat,
     );
 
+    let sep = if unicode { "·" } else { "|" };
     let title = prompt.status.as_ref().map_or_else(
         || INPUT_TITLE.to_owned(),
-        |status| format!("{INPUT_TITLE}· {} ", escape_free(status)),
+        |status| format!("{INPUT_TITLE}{sep} {} ", escape_free(status)),
     );
-    let input = block(&title, prompt.focus == Focus::Chat)
-        .title_bottom(help(prompt.focus, areas.input.width));
+    let input = block(&title, prompt.focus == Focus::Chat, unicode)
+        .title_bottom(help(prompt.focus, areas.input.width, unicode));
     let inside = input.inner(areas.input);
     frame.render_widget(input, areas.input);
     if inside.is_empty() {
@@ -416,5 +492,42 @@ mod tests {
         assert_eq!(wrap_chat_line("abcdef", 2), vec!["ab", "cd", "ef"]);
         assert_eq!(draft_suffix("abcdef", 3), "def");
         assert_eq!(draft_suffix("hi", 5), "hi");
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn draw_switches_between_dos_double_unicode_and_ascii_borders() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let panels = Panels {
+            selector: vec!["room/a".to_owned()],
+            document: vec!["hello".to_owned()],
+            chat: vec!["[1] host: hi".to_owned()],
+            form_field_count: 0,
+        };
+        let prompt = Prompt::default();
+
+        let mut unicode_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        unicode_term
+            .draw(|f| draw_with_options(f, &panels, &prompt, 0, true))
+            .unwrap();
+        assert_eq!(unicode_term.backend().buffer().cell((0, 0)).unwrap().symbol(), "╔");
+
+        let mut ascii_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        ascii_term
+            .draw(|f| draw_with_options(f, &panels, &prompt, 0, false))
+            .unwrap();
+        assert_eq!(ascii_term.backend().buffer().cell((0, 0)).unwrap().symbol(), "+");
+        assert_eq!(ascii_term.backend().buffer().cell((0, 1)).unwrap().symbol(), "|");
+    }
+
+    #[test]
+    fn panel_at_maps_coordinates_to_expected_panels() {
+        let area = Rect::new(0, 0, 80, 24);
+        assert_eq!(panel_at(area, Focus::Chat, 2, 2), Some(Focus::Selector));
+        assert_eq!(panel_at(area, Focus::Chat, 40, 2), Some(Focus::Document));
+        assert_eq!(panel_at(area, Focus::Chat, 40, 18), Some(Focus::Chat));
+        assert_eq!(panel_at(area, Focus::Chat, 40, 22), Some(Focus::Chat));
     }
 }

@@ -12,6 +12,8 @@ import {
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 const WIDTH = 192;
@@ -131,7 +133,7 @@ export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "LIKO-12 virtual disk (.lk12)",
     scope:
-      "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform.",
+      "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/liko12.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/liko12.mjs",
@@ -1073,6 +1075,8 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate,
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};

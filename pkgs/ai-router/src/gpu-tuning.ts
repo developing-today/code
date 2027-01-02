@@ -38,7 +38,10 @@ export interface GpuState {
   free_available: boolean;
   other_pool_can_handle: boolean;
 }
-export interface GpuDecision { action: "on" | "off" | "hold"; reason: string }
+export interface GpuDecision {
+  action: "on" | "off" | "hold";
+  reason: string;
+}
 
 export function decideGpu(s: GpuState, cfg: GpuTuningConfig = DEFAULT_GPU_TUNING): GpuDecision {
   if (s.running) {
@@ -56,8 +59,7 @@ export function decideGpu(s: GpuState, cfg: GpuTuningConfig = DEFAULT_GPU_TUNING
   if (s.other_pool_can_handle && s.queued_uncached < cfg.min_queue_to_start)
     return { action: "hold", reason: "other pool can handle" };
   const uncachedRatio = s.recent_total > 0 ? 1 - s.recent_cache_hits / s.recent_total : 1;
-  if (s.queued_uncached < cfg.min_queue_to_start)
-    return { action: "hold", reason: "queue below start threshold" };
+  if (s.queued_uncached < cfg.min_queue_to_start) return { action: "hold", reason: "queue below start threshold" };
   if (uncachedRatio < cfg.min_uncached_ratio)
     return { action: "hold", reason: "cache covers most work; uncached ratio too low" };
   return { action: "on", reason: "queued uncached overflow" };
@@ -105,19 +107,21 @@ export function gpuPolicy(i: GpuPolicyInput): GpuDecision & { hoursRemaining: nu
     return { action: "off", reason: "no-longer-free: free credit exhausted", hoursRemaining };
   if (i.freeRemainingUsd < i.hourlyUsd)
     return { action: "off", reason: "next hour would exceed remaining free credit", hoursRemaining };
-  if (i.queued === 0 && i.otherPoolCanHandle)
-    return { action: "off", reason: "other pool can handle", hoursRemaining };
+  if (i.queued === 0 && i.otherPoolCanHandle) return { action: "off", reason: "other pool can handle", hoursRemaining };
   if (i.queued === 0 && i.idleMinutes >= i.idleOffMinutes)
     return { action: "off", reason: "low activity: idle past threshold", hoursRemaining };
   if (i.queued > 0) return { action: "on", reason: "queued overflow within free credit", hoursRemaining };
   return { action: "hold", reason: "within free credit, nothing queued", hoursRemaining };
 }
-export interface GpuModelOption { id: string; hourly_usd: number; quality: number }
+export interface GpuModelOption {
+  id: string;
+  hourly_usd: number;
+  quality: number;
+}
 export function pickGpuModel(models: GpuModelOption[], _freeUsd: number, qualityFloor = 0): GpuModelOption {
   const eligible = models.filter((m) => m.quality >= qualityFloor);
   const pool = eligible.length ? eligible : models;
   // More hours slightly over higher quality: cheapest per quality
   // point, with hours (inverse hourly cost) weighted first.
-  return [...pool].sort((a, b) =>
-    (a.hourly_usd / Math.sqrt(a.quality)) - (b.hourly_usd / Math.sqrt(b.quality)))[0];
+  return [...pool].sort((a, b) => a.hourly_usd / Math.sqrt(a.quality) - b.hourly_usd / Math.sqrt(b.quality))[0];
 }

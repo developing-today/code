@@ -3,6 +3,7 @@ import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
+import primitives.Cohort
 
 # Nurikabe: a seeded 7x7 island puzzle. The seed grows a hidden layout of
 # islands that never touch orthogonally, keeps the sea between them one piece
@@ -28,6 +29,7 @@ Command : [
 ]
 
 Model : {
+    difficulty : Str,
     seed : U64,
     puzzle : U64,
     level : U64,
@@ -164,6 +166,7 @@ puzzle_model = |seed, puzzle, level, bank, debt, attempt, losses| {
     salted = if attempt == 0 { puzzle } else { U64.bitwise_xor(puzzle, Rng.step(attempt * 2654435761 + 97)) }
     made = generate(salted)
     {
+        difficulty: "normal",
         seed: seed,
         puzzle: puzzle,
         level: level,
@@ -472,8 +475,40 @@ grade = |model| {
 ## Only commands that change the puzzle are taped into history (the snapshot
 ## tape). Notices -- invalid input, help, check, refusals -- change only the
 ## message, consume no move, and are never taped, so replay stays exact.
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(id_diff_parts) =>
+            if id_diff_parts.before == "difficulty" or id_diff_parts.before == "DIFFICULTY" or id_diff_parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(id_diff_parts.after) {
+                    Ok(id_diff_d) => if id_diff_d == "easy" or id_diff_d == "normal" or id_diff_d == "hard" { Ok(id_diff_d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(id_diff_d) => { ..m, difficulty: id_diff_d }
+        Err(_) => {
+            id_diff_next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and id_diff_next.difficulty == "normal" {
+                { ..id_diff_next, difficulty: m.difficulty }
+            } else {
+                id_diff_next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     result = apply(model, parse_command(model, raw))
     if result.tape == "" {
         result.model
@@ -844,7 +879,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 ## A deterministic digest of the puzzle and the player's marks. This is the
 ## legacy formula, kept so snapshots written before levels existed verify.
@@ -872,7 +907,56 @@ hash = |model| {
 
 ## Public records hold the numbers and the player's marks, never the layout.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
     RocJson.encode_or(RocJson.Object([
@@ -940,10 +1024,99 @@ restore_body = |text| {
 ## the snapshot publishes the same records (#32066). Older snapshots without
 ## it restore as before, and a refused one still restores the fresh game.
 snapshot : Model -> Str
-snapshot = |model| HistorySave.with_note(snapshot_body(model), "message", model.message)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| HistorySave.with_note(snapshot_body(model), "message", model.message)
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     model = restore_body(text)
     message = RocJson.string_field_or(text, "message", model.message)
     kept = { ..model, message: message }
@@ -1226,3 +1399,35 @@ expect move_budget(7) == 50 and move_budget(8) == 45 and move_budget(10) == 38 a
 
 # Records carry the campaign state and wants matches the manifest doc.
 expect Str.contains(records(play(0, ["hint"])), "\"debt\"") and Str.contains(records(play(0, ["hint"])), "\"attempt\"") and Str.contains(records(play(0, ["hint"])), "\"losses\"") and wants(init(0)) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}

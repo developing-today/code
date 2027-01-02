@@ -19,8 +19,8 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_and_legacy_catalog_match_ninety_entries_in_exact_order() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let prod_names: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -54,13 +54,13 @@ fn catalog_entries_appends_two_client_providers_with_expected_scope_ceiling_and_
         CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
     );
 
-    let prefix_names: Vec<&str> = CATALOG_ENTRIES[..97]
+    let prefix_names: Vec<&str> = CATALOG_ENTRIES[..110]
         .iter()
         .map(|entry| entry.name)
         .collect();
     assert_eq!(prefix_names.as_slice(), CATALOG);
 
-    let client_segment = &CATALOG_ENTRIES[97..99];
+    let client_segment = &CATALOG_ENTRIES[110..112];
     let client_names: Vec<&str> = client_segment.iter().map(|entry| entry.name).collect();
     assert_eq!(client_names, vec!["client.file.read", "client.notify"]);
 
@@ -147,7 +147,7 @@ fn platform_modules_occupy_contiguous_indices_28_through_40_with_only_audio_out_
             }
         })
         .count();
-    assert_eq!(runtime_count, 84);
+    assert_eq!(runtime_count, 97);
 }
 
 #[test]

@@ -1,9 +1,12 @@
+import primitives.Primitives
+import productivity_api.ProductivityApi
 import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocCap
 import lib.RocText
+import primitives.OptionalCap
 
 ## timers: named countdown timers and a Pomodoro cycle that keep ringing while
 ## the app is closed (#21554).
@@ -63,6 +66,7 @@ Model : {
     refused : U64,
     steps : U64,
     last_msg : Str,
+    refused_caps : List(Str),
 }
 
 App := {}.{
@@ -132,11 +136,15 @@ init = |_seed| {
     refused: 0,
     steps: 0,
     last_msg: "READY timers",
+    refused_caps: [],
 }
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
 wants : Model -> Str
-wants = |model| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| {
     requests = RocCap.requests(model.cap)
     if List.is_empty(requests) {
         "{}"
@@ -153,9 +161,22 @@ wants = |model| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
+    cap_res = OptionalCap.handle_cap_event(model.refused_caps, raw_ev)
+    m_cap = { ..model, refused_caps: cap_res.refused_caps }
     trimmed = trim_bytes(Str.to_utf8(raw_ev))
     if RocText.byte_at(trimmed, 0) == 123 {
-        handle_host_event(model, raw_ev)
+        handled_host = handle_host_event(m_cap, raw_ev)
+        if cap_res.handled {
+            req_cap = match RocJson.decode(raw_ev) {
+                Ok(ev_doc) => RocCap.answered(model.cap, RocJson.get_string_or(ev_doc, "id", ""))
+                Err(_) => ""
+            }
+            refused_all = OptionalCap.record_refusal(handled_host.refused_caps, req_cap)
+            next_msg = if handled_host.last_msg == model.last_msg { cap_res.notice } else { handled_host.last_msg }
+            { ..handled_host, refused_caps: refused_all, last_msg: next_msg }
+        } else {
+            handled_host
+        }
     } else {
         cmd = Line.parse_line(raw_ev)
         if cmd.command == "" {
@@ -620,7 +641,7 @@ layout = |model, width, height| {
         Ui.page("Timers", [
             Ui.heading(1, "Timers"),
             Ui.alert("info", model.last_msg),
-            Ui.table("Timers ${U64.to_str(List.len(model.timers))} as of ${clock_text(model)}", List.prepend(rows, header)),
+            Ui.table_with_caps("Timers ${U64.to_str(List.len(model.timers))} as of ${clock_text(model)}", Ui.default_table_caps, List.prepend(rows, header)),
             Ui.panel("Progress", meters),
             Ui.panel("Rang", [Ui.list("unordered", rings)]),
             Ui.status_bar_text(
@@ -664,6 +685,7 @@ num = |n| RocJson.Number(U64.to_str(n))
 timer_json : Timer -> RocJson
 timer_json = |t| RocJson.Object([
     { key: "name", value: RocJson.String(t.name) },
+    { key: "uri", value: RocJson.String(item_uri(t.name)) },
     { key: "pomo", value: RocJson.Bool(t.pomo) },
     { key: "phase", value: RocJson.String(t.phase) },
     { key: "round", value: num(t.round) },
@@ -794,6 +816,7 @@ restore = |raw| match RocJson.decode(raw) {
                 refused: RocJson.get_digits_u64_or(obj, "refused", 18, 0),
                 steps: RocJson.get_digits_u64_or(obj, "steps", 18, 0),
                 last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY timers")),
+                refused_caps: [],
             }
         }
     }
@@ -1160,4 +1183,28 @@ expect {
     and Str.contains(stdio_view(init(0)), "now=unknown")
     and Str.contains(view(m1), "Timers")
     and Str.contains(records(m1), "\"running\":1")
+}
+
+# --- Shared ProductivityApi & Primitives integration ------------------------
+
+item_uri : Str -> Str
+item_uri = |id| ProductivityApi.ref_uri(ProductivityApi.Domain.Timers, id)
+
+expect {
+    u = item_uri("pomodoro")
+    m1 = update(update(init(0), 1, "start tea 4m"), 0, now_result("r0", noon))
+    u == "id.timers/v1:timer:pomodoro"
+        and Primitives.canonical_app_id("timers") == "timers"
+        and Str.contains(records(m1), "\"uri\":\"id.timers/v1:timer:tea\"")
+        and (match ProductivityApi.parse_item_ref(u) { Ok(r) => r.id == "pomodoro", Err(_) => Bool.False })
+}
+
+# Oracle: OptionalCap refusal suppresses refused capability requests in wants and degrades cleanly.
+expect {
+    m0 = update(init(0), 1, "start tea 60")
+    refused = update(m0, 0, "{\"cap\":\"result\",\"id\":\"r0\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_again = update(refused, 1, "start coffee 30")
+    Str.contains(wants(m0), "time.now")
+        and OptionalCap.is_refused(refused.refused_caps, "time.now")
+        and wants(m_again) == "{}"
 }

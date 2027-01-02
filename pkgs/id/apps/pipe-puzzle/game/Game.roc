@@ -6,6 +6,8 @@ import kit.Record
 import lib.RocList
 import kit.Tape
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -44,9 +46,10 @@ import lib.RocText
 # junk cannot time a run out or pad the tape past its restore bound;
 # legacy PP1 tapes (wasdxf and beats) are unchanged.
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, tiles : List(U64), source : U64, drain : U64,
     cursor : U64, front : U64, entry : U64, filled : List(U64),
-    beats : U64, pours : U64, phase : Str, notice : Str, path : Str,
+    beats : U64, pours : U64, phase : Str, notice : Str, path : Str, paused : Bool,
 }
 
 Game := {}.{
@@ -179,10 +182,11 @@ init = |seed| {
     grid = grid_for(s)
     start = grid.source * width
     {
+        refused_caps: [],
         seed: s, difficulty: 2, tiles: grid.tiles, source: grid.source, drain: grid.drain,
         cursor: start, front: start, entry: west, filled: [],
         beats: 0, pours: 0, phase: "in_progress",
-        notice: "Turn the pipes to join source row ${(grid.source + 1).to_str()} to drain row ${(grid.drain + 1).to_str()}. Water starts after your first move.", path: "",
+        notice: "Turn the pipes to join source row ${(grid.source + 1).to_str()} to drain row ${(grid.drain + 1).to_str()}. Water starts after your first move.", path: "", paused: Bool.False,
     }
 }
 
@@ -454,6 +458,8 @@ canonical = |text|
     else if text == "h" or text == "help" or text == "[help]" { "h" }
     else if text == "reset" or text == "[reset]" or text == "restart" { "reset" }
     else if text == "tick" or text == "." { "tick" }
+    else if text == "p" or text == "pause" or text == "[pause]" { "pause" }
+    else if text == "resume" or text == "[resume]" { "resume" }
     else if is_marker(text) { text }
     else { "!" }
 
@@ -511,15 +517,47 @@ pointer = |m, raw| match RocJson.decode(raw) {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if Str.contains(key, "{") and !(RocCap.is_beat(key)) { pointer(m, key) }
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
+    if Str.contains(key, "{") and !(RocCap.is_beat(key)) { if m.paused { m } else { pointer(m, key) } }
     else if RocCap.is_beat(key) {
-        # Host beats are silent before the first move and after the run.
-        if m.phase == "in_progress" and started(m) { capped(tick(m)) } else { m }
+        # Host beats are silent before the first move, while paused, and after the run.
+        if m.phase == "in_progress" and started(m) and !m.paused { capped(tick(m)) } else { m }
     } else {
         canon = canonical(RocText.lowercase(Str.trim(key)))
         if canon == "" { m }
         else if canon == "reset" or canon == "r" { retry_model(m) }
+        else if canon == "pause" or canon == "resume" {
+            if m.phase != "in_progress" {
+                { ..m, notice: "Run over - press N next or R rematch." }
+            } else if canon == "resume" or m.paused {
+                { ..m, paused: Bool.False, notice: "Resumed." }
+            } else {
+                { ..m, paused: Bool.True, notice: "PAUSED - press [p] or resume to continue." }
+            }
+        }
+        else if m.paused {
+            if canon == "h" { { ..m, notice: "PAUSED - press [p] or resume to continue. WASD cursor, X rotate, U undo, F pour, G hint." } }
+            else { { ..m, notice: "PAUSED - press [p] or resume to continue." } }
+        }
         else if canon == "n" {
             if m.phase != "in_progress" { next_model(m) } else { capped(note(m, "~")) }
         }
@@ -562,7 +600,10 @@ grade = |m|
     } else { "-" }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 500)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -616,6 +657,7 @@ goal_line = |m|
 buttons : Model -> Str
 buttons = |m|
     if m.phase != "in_progress" { "Buttons: [Next] [Rematch] [Help]" }
+    else if m.paused { "Buttons: [Resume] [Reset] [Help]" }
     else if !started(m) { "Buttons: [Up] [Left] [Down] [Right] [Rotate] [Undo] [Pour] [Hint] [Level] [Reset]" }
     else { "Buttons: [Up] [Left] [Down] [Right] [Rotate] [Undo] [Pour] [Hint] [Reset] [Help]" }
 
@@ -623,16 +665,21 @@ view : Model -> Str
 view = |m| {
     hint =
         if m.phase != "in_progress" { "N next (win raises, loss eases the level)  R rematch (score divided)  H help" }
-        else if !started(m) { "WASD cursor  X rotate  U undo (-5)  F pour  G hint (-50)  V level before play  H help - or click a tile" }
-        else { "WASD cursor  X rotate  U undo (-5)  F pour  G hint (-50)  H help - or click a tile" }
-    "PIPE PUZZLE  ${level(m)}  ${score(m).to_str()} pts  grade ${grade(m)}\n${board(m)}\n${timing(m)}\n${goal_line(m)}\n${m.notice}\n${hint}\n${buttons(m)}"
+        else if m.paused { "PAUSED - P/resume continue  R rematch  H help" }
+        else if !started(m) { "WASD cursor  X rotate  U undo (-5)  F pour  G hint (-50)  P pause  V level before play  H help - or click a tile" }
+        else { "WASD cursor  X rotate  U undo (-5)  F pour  G hint (-50)  P pause  H help - or click a tile" }
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    "PIPE PUZZLE  ${level(m)}  ${score(m).to_str()} pts  grade ${grade(m)}${pause_tag}\n${board(m)}\n${timing(m)}\n${goal_line(m)}\n${m.notice}\n${hint}\n${buttons(m)}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = score(m).to_str()
     ar_hints = hints(m)
@@ -662,10 +709,20 @@ step_key = |m, key| if key == "." { update(m, 1, "tick") } else if key == "y" { 
 # only replay moves a player could have made, at the score those moves
 # earn, and any tape that does not re-snapshot identically is rejected.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("PP1", m.seed, m.difficulty, m.path)
+snapshot = |m| {
+    base = Tape.write("PP1", m.seed, m.difficulty, m.path)
+    if m.paused { "${base}|paused" } else { base }
+}
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path * 2 }, |seed, picked| { ..init(seed), difficulty: picked }, step_key, snapshot) ?? init(0)
+restore = |text| {
+    was_paused = Str.ends_with(text, "|paused")
+    base = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    match Tape.replay(base, "PP1", { seeds: seed_count, levels: 3, budget: max_path * 2 }, |seed, picked| { ..init(seed), difficulty: picked }, step_key, snapshot) {
+        Ok(replayed) => if was_paused and replayed.phase == "in_progress" { { ..replayed, paused: Bool.True } } else { replayed }
+        Err(_) => init(0)
+    }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -877,6 +934,41 @@ expect {
     padded.phase == "in_progress" and real_count(padded) == 0
     and moved.cursor == 1 and moved.phase == "in_progress"
     and restore(snapshot(moved)) == moved and restore("PP1002") == init(0)
+}
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started_m = update(init(0), 1, "d")
+    paused = update(started_m, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":500,\"now\":500}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":500,\"now\":1000}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.beats == paused.beats
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).beats == paused.beats
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.beats == resumed.beats + 1
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:250 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:250\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }
 
 expect {

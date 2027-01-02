@@ -208,7 +208,10 @@ function routeFor(
       const hasText = typeof args["text"] === "string" && args["text"].length > 0;
       const texts = args["texts"];
       const hasTexts =
-        Array.isArray(texts) && texts.length >= 1 && texts.length <= 100 && texts.every((t) => typeof t === "string" && t.length > 0);
+        Array.isArray(texts) &&
+        texts.length >= 1 &&
+        texts.length <= 100 &&
+        texts.every((t) => typeof t === "string" && t.length > 0);
       if (hasText === hasTexts) return invalid("ai.embed needs exactly one of text or texts (1..100 strings)");
       if (args["space"] !== undefined && typeof args["space"] !== "string") {
         return invalid("ai.embed space must be a string");

@@ -28,7 +28,9 @@ def _extract_job_block(active_yaml: str, job_name: str) -> str:
         re.M,
     )
     if not match:
-        raise AssertionError(f"Job '{job_name}' not found in fleet-check-orchestrator.yml")
+        raise AssertionError(
+            f"Job '{job_name}' not found in fleet-check-orchestrator.yml"
+        )
     return match.group(1)
 
 
@@ -50,8 +52,14 @@ class CheckRunnerPolicy(unittest.TestCase):
             re.findall(r"^\s+runs-on:\s*(.*?)\s*$", resolve_block, re.M),
             ["ubuntu-24.04"],
         )
-        self.assertRegex(resolve_block, r"(?m)^\s+provider:\s*\$\{\{\s*steps\.select\.outputs\.provider\s*\}\}\s*$")
-        self.assertRegex(resolve_block, r"(?m)^\s+runs_on:\s*\$\{\{\s*steps\.select\.outputs\.runs_on\s*\}\}\s*$")
+        self.assertRegex(
+            resolve_block,
+            r"(?m)^\s+provider:\s*\$\{\{\s*steps\.select\.outputs\.provider\s*\}\}\s*$",
+        )
+        self.assertRegex(
+            resolve_block,
+            r"(?m)^\s+runs_on:\s*\$\{\{\s*steps\.select\.outputs\.runs_on\s*\}\}\s*$",
+        )
         self.assertIn("blacksmith-4vcpu-ubuntu-2404", resolve_block)
 
         # execute job must depend on resolve and consume needs.resolve.outputs.runs_on
@@ -63,11 +71,17 @@ class CheckRunnerPolicy(unittest.TestCase):
         )
         self.assertEqual(
             re.findall(r"^\s*RUNNER_PROVIDER:[ \t]*(.+)$", execute_block, re.M),
-            ["${{ needs.resolve.outputs.provider }}", "${{ needs.resolve.outputs.provider }}"],
+            [
+                "${{ needs.resolve.outputs.provider }}",
+                "${{ needs.resolve.outputs.provider }}",
+            ],
         )
         self.assertEqual(
             re.findall(r"^\s*RUNNER_LABEL:[ \t]*(.+)$", execute_block, re.M),
-            ["${{ needs.resolve.outputs.runs_on }}", "${{ needs.resolve.outputs.runs_on }}"],
+            [
+                "${{ needs.resolve.outputs.runs_on }}",
+                "${{ needs.resolve.outputs.runs_on }}",
+            ],
         )
 
         # Reusable workflows stay wired and statically GitHub-hosted
@@ -86,13 +100,19 @@ class CheckRunnerPolicy(unittest.TestCase):
             ts,
             re.S,
         )
-        self.assertIsNotNone(fn_match, "selectRunner() not found in checks_orchestrator.ts")
+        self.assertIsNotNone(
+            fn_match, "selectRunner() not found in checks_orchestrator.ts"
+        )
         params, body = fn_match.group(1), fn_match.group(2)
-        self.assertNotIn("_repo", params, "selectRunner must inspect repo rather than ignoring it")
+        self.assertNotIn(
+            "_repo", params, "selectRunner must inspect repo rather than ignoring it"
+        )
         self.assertIn('repo.startsWith("developing-today/")', body)
         self.assertIn('repo.startsWith("developing-today-forks/")', body)
         self.assertIn('return "blacksmith";', body)
-        self.assertIn('if (norm === "blacksmith" || norm === "github") return norm;', body)
+        self.assertIn(
+            'if (norm === "blacksmith" || norm === "github") return norm;', body
+        )
 
 
 if __name__ == "__main__":

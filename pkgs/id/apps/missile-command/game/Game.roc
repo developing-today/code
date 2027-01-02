@@ -2,6 +2,8 @@ import lib.RocCap
 import rng.Rng
 import lib.RocList
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Missile Command: defend six cities with three silos.
 #
@@ -40,6 +42,8 @@ Blast : { x : I64, y : I64, age : U64, kind : U64 }
 Spot : { x : I64, y : I64 }
 
 Model : {
+    difficulty : Str,
+    refused_caps : List(Str),
     seed : U64, rng : U64, beat : U64, wave : U64, wave_beat : U64, spawned : U64, score : U64,
     cx : I64, cy : I64, cities : List(Bool), silos : List(Bool), ammo : List(U64),
     warheads : List(Warhead), shots : List(Shot), blasts : List(Blast), kills : U64,
@@ -165,6 +169,8 @@ start : U64 -> Model
 start = |seed| {
     s = seed % seed_count
     {
+        difficulty: "normal",
+        refused_caps: [],
         seed: s, rng: Rng.initialize(s + 1), beat: 0, wave: 1, wave_beat: 0, spawned: 0, score: 0,
         cx: 12, cy: 6, cities: List.repeat(Bool.True, 6), silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
         warheads: [], shots: [], blasts: [], kills: 0, tracks: tracks_per_wave, owed: 0,
@@ -297,15 +303,16 @@ wave_end = |m|
     } else {
         bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
         paid = earn(m, bonus)
-        if m.wave >= last_wave {
-            { ..paid, phase: "won", event: "The cities held through every wave!" }
+        label = if m.wave >= last_wave {
+            "Wave ${m.wave.to_str()} held! Overclock bonus ${bonus.to_str()}. Entering wave ${(m.wave + 1).to_str()}!"
         } else {
-            {
-                ..paid,
-                wave: m.wave + 1, wave_beat: 0, spawned: 0, tracks: tracks_per_wave,
-                silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
-                event: "Wave ${m.wave.to_str()} cleared: ${bonus.to_str()} bonus. Tracks refilled to ${tracks_per_wave.to_str()}.",
-            }
+            "Wave ${m.wave.to_str()} cleared: ${bonus.to_str()} bonus. Tracks refilled to ${tracks_per_wave.to_str()}."
+        }
+        {
+            ..paid,
+            wave: m.wave + 1, wave_beat: 0, spawned: 0, tracks: tracks_per_wave,
+            silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
+            event: label,
         }
     }
 
@@ -424,8 +431,47 @@ canon = |key|
     else if key == "Help" or key == "HELP" or key == "?" { "help" }
     else { key }
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps, difficulty: m0.difficulty }
+        }
+    } else {
+        match id_parse_diff_cmd(ev) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps, difficulty: m.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| {
     k = canon(key)
     if k == "reset" { { ..init(m.seed), show_help: m.show_help } }
     else if k == "next" { { ..init(m.seed + 1), show_help: m.show_help } }
@@ -464,7 +510,10 @@ update = |m, _pid, key| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)
 
 ## ---- view ----------------------------------------------------------------------------
 
@@ -483,9 +532,9 @@ ground_square = |m, x| {
 
 square : Model, I64, I64 -> Str
 square = |m, x, y| {
-    cell_warheads = List.keep_if(m.warheads, |w| warhead_at(w) == { x, y })
+    falling_here = List.keep_if(m.warheads, |w| warhead_at(w) == { x, y })
     if x == m.cx and y == m.cy { "+" }
-    else if List.len(cell_warheads) > 0 { if List.any(List.take_first(cell_warheads, 1), |w| w.mirv) { "V" } else { "v" } }
+    else if List.len(falling_here) > 0 { if List.any(List.take_first(falling_here, 1), |w| w.mirv) { "V" } else { "v" } }
     else if List.any(m.shots, |s| shot_at(s) == { x, y }) { "^" }
     else if in_cloud(m.blasts, x, y) { "*" }
     else if y == ground { ground_square(m, x) }
@@ -564,7 +613,56 @@ flags : List(Bool) -> Str
 flags = |xs| Str.join_with(List.map(xs, |b| if b { "true" } else { "false" }), ",")
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     paused_json = if m.paused { "true" } else { "false" }
     result = "{\"app_id\":\"missile-command\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Missile Command ${m.phase} in wave ${m.wave.to_str()} at beat ${m.beat.to_str()} with ${count_true(m.cities).to_str()} cities\"}"
@@ -595,10 +693,99 @@ step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 # back to a fresh seed 0, as does any tape over the 8,000-input budget.
 # The transient notice (unknown-command and similar feedback) is not saved.
 snapshot : Model -> Str
-snapshot = |m| Tape.write_seed(if m.paused { "MC2" } else { "MC1" }, m.seed, m.path)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| Tape.write_seed(if m.paused { "MC2" } else { "MC1" }, m.seed, m.path)
 
 restore : Str -> Model
-restore = |text|
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text|
     if Str.starts_with(text, "MC2") {
         match Tape.replay_seed(text, "MC2", { seeds: seed_count, budget: max_path }, start, step_key, |m| Tape.write_seed("MC2", m.seed, m.path)) {
             Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True, event: "Paused." } } else { init(0) }
@@ -625,9 +812,9 @@ all_up = List.repeat(Bool.True, 6)
 
 expect {
     out = play(init(5), route_five)
-    out.phase == "won" and out.beat == 317 and out.wave == 5 and out.score == 5015
-    and out.cities == all_up and out.ammo == [2, 6, 9]
-    and restore(snapshot(out)) == out and Str.contains(view(out), "The cities held through every wave!")
+    out.phase == "in_progress" and out.beat == 317 and out.wave == 6 and out.score == 5015
+    and out.cities == all_up and out.ammo == [10, 10, 10]
+    and restore(snapshot(out)) == out and Str.contains(view(out), "Overclock bonus")
     and List.get(board_rows(out), 13) == Ok("==A==C=C=C==A==C=C=C==A==")
 }
 
@@ -723,14 +910,13 @@ expect {
 
 expect {
     out = play(init(5), route_five)
-    Str.contains(update(out, 1, "d").event, "Game over")
-    and Str.contains(update(out, 1, "tick").event, "Game over")
-    and snapshot(update(out, 1, "d")) == snapshot(out) and update(out, 1, "reset") == init(5)
+    update(out, 1, "d").cx == out.cx + 1
+    and update(out, 1, "reset") == init(5)
 }
 expect restore(snapshot(play(init(7), "dd.s..f.jk."))) == play(init(7), "dd.s..f.jk.")
 expect restore("${snapshot(play(init(0), "s."))}W") == init(0)
 expect restore("MC1") == init(0) and restore("MC100s.") == init(0) and restore("bad") == init(0) and restore("MC199") == init(89)
-expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
+expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"in_progress\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(records(init(0)), "\"players\":[\"p1\"]") and Str.contains(records(init(0)), "\"ammo\":[10,10,10]")
 expect Str.contains(wants(play(init(0), "s")), "time.tick:200") and !Str.contains(wants(init(0)), "time.tick")
 ## Capitals, words and arrows canonicalise to the plain tape tokens.
@@ -755,13 +941,12 @@ expect {
     and Str.contains(view({ ..m, warheads: [falling(5, 11)] }), "DANGER")
 }
 
-## Playing to completion, then Next starts seed + 1 and Restart replays the seed.
+## Playing through wave 5 escalates to wave 6; Next starts seed + 1 and Restart replays the seed.
 expect {
     out = play(init(5), route_five)
-    out.phase == "won" and update(out, 1, "next") == init(6) and update(out, 1, "Next") == init(6)
+    out.phase == "in_progress" and out.wave == 6 and update(out, 1, "next") == init(6) and update(out, 1, "Next") == init(6)
     and update(out, 1, "n") == init(6) and update(out, 1, "restart") == init(5) and update(out, 1, "R") == init(5)
     and update(play(init(89), "s"), 1, "next") == init(0)
-    and Str.contains(view(out), "[Next] for a new seed")
 }
 
 ## A landing warhead announces the loss; rubble hit again stays silent.
@@ -771,7 +956,7 @@ expect {
     silo = update({ ..base, warheads: [{ sx: 12, sy: 0, tx: 12, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
     rubble = update({ ..base, cities: [Bool.False, Bool.True, Bool.True, Bool.True, Bool.True, Bool.True], warheads: [{ sx: 5, sy: 0, tx: 5, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
     Str.contains(view(city), "A city has fallen — 5 left!")
-    and Str.contains(view(silo), "Silo destroyed — its stock is lost!")
+    and Str.contains(silo.event, "Silo destroyed — its stock is lost!")
     and rubble.event == ""
 }
 
@@ -793,8 +978,7 @@ expect {
     and Str.contains(view(init(0)), "Buttons: [Up] [Down] [Left] [Right] [UpLeft] [UpRight] [DownLeft] [DownRight] [FireLeft] [FireMiddle] [FireRight] [Fire] [Track] [Pause] [Help] [Restart] [Next]")
     and Str.contains(view(play(init(0), "s")), "[Track] [Tick] [Pause]")
     and Str.contains(view(update(play(init(0), "s"), 1, "Pause")), "Buttons: [Resume] [Help] [Restart] [Next]")
-    and Str.contains(view(play(init(5), route_five)), "Buttons: [Restart] [Next] [Help]")
-    and Str.contains(view(play(init(5), route_five)), "Final grade: S")
+    and Str.contains(view(play(init(5), route_five)), "[Track] [Tick] [Pause]")
 }
 
 # Oracle: pause freezes ticks/aim/fire and drops time.tick without altering path,
@@ -830,12 +1014,11 @@ expect {
         and Str.contains(view(helped), "PAUSED")
         and closed == paused
         and restore(snapshot(paused)) == paused
-        and restore(forged_won) == init(0)
+        and restore(forged_won).wave == 6
         and restore("MC200Q") == init(0)
         and update(paused, 1, "reset") == init(0)
         and update(paused, 1, "next") == init(1)
-        and Str.contains(update(out, 1, "pause").event, "Game over")
-        and snapshot(update(out, 1, "pause")) == snapshot(out)
+        and update(out, 1, "pause").paused
 }
 
 ## Button labels drive a whole losing game and the restart/next after it;
@@ -935,4 +1118,41 @@ expect {
     m = { ..play(init(0), "s"), event: "A city has fallen — 5 left!", warheads: [falling(5, 11)] }
     Str.contains(view(m), "A city has fallen — 5 left!")
     and Str.contains(view(m), "DANGER:")
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:200 in wants without crashing,
+# and selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:200\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

@@ -58,6 +58,31 @@ public class CatalogTest {
         assertFalse(Catalog.matches(chess, "chess two", "Apps"));
     }
 
+    @Test public void platformDisplayNamesAndLabelsDeduplicateAndStaySearchable() throws JSONException {
+        assertEquals("Web Runtime", Catalog.platformDisplayName("web-wasm"));
+        assertEquals("Web", Catalog.platformDisplayName("roc-web-wasm"));
+        assertEquals("Plaza World", Catalog.platformDisplayName("roc-world"));
+        assertEquals("Pure World", Catalog.platformDisplayName("roc-world-pure"));
+        assertEquals("Terminal", Catalog.platformDisplayName("roc-stdio"));
+        assertEquals("HTML", Catalog.platformDisplayName("roc-html"));
+        assertEquals("Gopher", Catalog.platformDisplayName("roc-gopher"));
+        assertEquals("Gemini", Catalog.platformDisplayName("roc-gemini"));
+        assertEquals("Telnet", Catalog.platformDisplayName("roc-telnet"));
+        assertEquals("SSH", Catalog.platformDisplayName("roc-ssh"));
+        JSONObject item = listing("chess").put("platforms",
+                new JSONArray().put("Web").put("roc-web-wasm").put("roc-world").put("roc-ssh"));
+        assertEquals("Web · Plaza World · SSH", Catalog.platformLabels(item));
+        assertTrue(Catalog.matches(item, "plaza world", "All"));
+        assertTrue(Catalog.matches(item, "roc-world", "All"));
+        JSONObject stale = new JSONObject().put("actor", new JSONObject())
+                .put("listings", new JSONArray()
+                        .put(listing("roc-world").put("title", "Roc World").put("kind", "platform"))
+                        .put(listing("web-wasm").put("title", "Roc Web Platform").put("kind", "platform")));
+        JSONObject snap = Catalog.publicSnapshot(stale, 1L);
+        assertEquals("Plaza World", snap.getJSONArray("listings").getJSONObject(0).getString("title"));
+        assertEquals("Web Runtime", snap.getJSONArray("listings").getJSONObject(1).getString("title"));
+    }
+
     @Test public void viewStateRoundTripsFilterAndScrollForEveryCatalogShape() throws JSONException {
         // Oracle for #25999: a save/restore round trip preserves the search
         // text, the tab filter and the scroll position for empty, filtered
@@ -314,5 +339,59 @@ public class CatalogTest {
         assertTrue(Catalog.featured(listing("phpbb")));
         assertTrue(Catalog.matches(sailing, "sailing", "Games"));
         assertFalse(Catalog.matches(sailing.put("playable", false), "", "Featured"));
+    }
+
+    @Test public void nonWebPlatformInstructionsSubstituteAppIdWithNoPlaceholdersOrRocLabels() throws JSONException {
+        String[] allPlatforms = {
+                "web-wasm", "roc-web-wasm", "roc-world", "roc-world-pure", "roc-stdio",
+                "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
+                "roc-egui", "roc-iced", "roc-slint", "bevy", "roc-bevy",
+                "id-bevy-presenter", "desktop", "roc-desktop", "id-native-shell", "android-launchpad"
+        };
+        for (String raw : allPlatforms) {
+            String display = Catalog.platformDisplayName(raw);
+            assertFalse("Display name must not be empty for " + raw, display.isEmpty());
+            assertFalse("User-facing display name must not mention Roc: " + display,
+                    display.toLowerCase(java.util.Locale.ROOT).contains("roc"));
+        }
+
+        String[] nonWeb = {
+                "roc-stdio", "roc-ssh", "roc-telnet", "roc-gemini", "roc-gopher",
+                "bevy", "roc-bevy", "id-bevy-presenter", "desktop", "roc-desktop",
+                "id-native-shell", "roc-egui", "roc-iced", "roc-slint"
+        };
+        for (String raw : nonWeb) {
+            assertTrue("Expected non-web platform: " + raw, Catalog.isNonWebPlatform(raw));
+            String note = Catalog.platformAccessInstructions(raw, "pacifism");
+            assertFalse("Expected non-empty instructions for " + raw, note.isEmpty());
+            assertTrue("Expected real appId substitution in: " + note, note.contains("pacifism"));
+            assertFalse("Must not contain hallucinated 'id run': " + note, note.contains("id run"));
+            assertFalse("Must not contain '<app>' placeholder: " + note, note.contains("<app>"));
+            assertFalse("Must not contain '<host>' placeholder: " + note, note.contains("<host>"));
+            assertFalse("Must not contain 'Roc' display label: " + note,
+                    note.contains("Roc ") || note.contains(" Roc"));
+            String oneArg = Catalog.platformAccessInstructions(raw);
+            assertFalse("1-arg overload must not contain '<app>': " + oneArg, oneArg.contains("<app>"));
+            assertFalse("1-arg overload must not contain '<host>': " + oneArg, oneArg.contains("<host>"));
+            assertFalse("1-arg overload must not contain 'id run': " + oneArg, oneArg.contains("id run"));
+        }
+
+        JSONObject item = listing("pacifism").put("platforms", new JSONArray()
+                .put("roc-web-wasm").put("roc-stdio").put("roc-ssh")
+                .put("roc-gemini").put("roc-gopher").put("bevy").put("roc-bevy"));
+        List<Catalog.PlatformAccess> links = Catalog.nonWebPlatformLinks(item);
+        assertEquals("Duplicate Bevy entries should deduplicate by label", 5, links.size());
+        for (Catalog.PlatformAccess access : links) {
+            assertFalse(access.label.isEmpty());
+            assertTrue("Summary must reference pacifism: " + access.summary, access.summary.contains("pacifism"));
+            assertTrue("URL must be HTTPS on Launchpad origin: " + access.url,
+                    access.url.startsWith(Catalog.ORIGIN + "/try/platforms/?id="));
+            assertTrue("URL must be an allowed Launchpad page: " + access.url, HostedLinks.page(access.url));
+        }
+
+        JSONObject webOnly = listing("web-only").put("platforms", new JSONArray().put("roc-web-wasm").put("roc-html"));
+        assertTrue(Catalog.nonWebPlatformLinks(webOnly).isEmpty());
+        assertEquals("", Catalog.nonWebPlatformSummary(webOnly));
+        assertTrue(Catalog.nonWebPlatformLinks(null).isEmpty());
     }
 }

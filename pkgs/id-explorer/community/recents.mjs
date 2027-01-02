@@ -9,7 +9,7 @@ const routes = new Map([
   ["/try/flight/","Flight Simulator"], ["/try/tables/","Tables"], ["/try/realms/","Realms"],
   ["/try/peers/","Peers"], ["/try/realms/expedition.html","Lantern Trail"],
 ]);
-const labels = new Map([["irc","Chat"],["phpbb","Forum"],["obsidian","Vault"]]);
+const labels = new Map([["irc","Chat"],["phpbb","Forum"],["forums","Forums"],["obsidian","Vault"],["vault","Vault"]]);
 const slug = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
 export function appPath(url) {

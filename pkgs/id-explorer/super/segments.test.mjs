@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {blake3Hex} from '../graph/blake3.mjs'
 import {readSegments, writeSegments} from './segments.mjs'
 
 // This transport oracle uses a deterministic byte envelope. The Fleet harness
 // separately exercises the real ID graph codec with native BLAKE3 descriptors.
-const digest=b=>'content/raw-blake3-256.'+createHash('sha256').update(b).digest('hex')
+const enc=new TextEncoder()
+const digest=b=>'content/raw-blake3-256.'+blake3Hex(b instanceof Uint8Array?b:enc.encode(String(b)))
 const graph={digest,descriptor:o=>digest(JSON.stringify(o)),
   pack:({objects,blobs},full)=>{
     assert.equal(full,true)

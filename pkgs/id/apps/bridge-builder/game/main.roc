@@ -2,6 +2,7 @@ package [Game] {
     lib: "../../../examples/roc-world/package.roc",
     rng: "../../../packages/id-rng/package.roc",
     kit: "../../../packages/id-midway-kit/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }
 # ABI boundary note (Refs #20792, Refs #20785): Pure Roc library package
 # (`package [Game]`) consuming `pkgs/id/examples/roc-world/package.roc`,

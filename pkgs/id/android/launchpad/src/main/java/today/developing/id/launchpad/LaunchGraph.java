@@ -92,7 +92,7 @@ final class LaunchGraph {
     }
     private static String roomPath(String room) {
         if ("connections".equals(room)) return "/try/graph/";
-        String app = "chat".equals(room) ? "irc" : "phpbb";
+        String app = "chat".equals(room) ? "irc" : "forums";
         return "/try/player/?app=" + app + "&room=" + room;
     }
     Node room(String name) {
@@ -151,9 +151,15 @@ final class LaunchGraph {
                     String value = values.optString(j);
                     if (value.isEmpty()) continue;
                     if ("platforms".equals(field)) {
-                        Node host = nodes.get("listing:" + value);
-                        if (host == null || !"Platform".equals(host.kind))
-                            host = node("target:" + value, "Target", value);
+                        String hostId = "roc-web-wasm".equals(value) && nodes.containsKey("listing:web-wasm")
+                                ? "web-wasm" : value;
+                        Node host = nodes.get("listing:" + hostId);
+                        if (host == null || !"Platform".equals(host.kind)) {
+                            host = node("target:" + value, "Target", Catalog.platformDisplayName(value));
+                            if (host.detail.isEmpty() && Catalog.isNonWebPlatform(value)) {
+                                host.detail = Catalog.platformAccessInstructions(value);
+                            }
+                        }
                         if (host != app) pair(app, "Supports", host, "Supported by");
                     } else {
                         Node cap = node("cap:" + value, "Capability", value);
@@ -202,7 +208,7 @@ final class LaunchGraph {
             }
             if (!"/try/player/".equals(uri.getRawPath())) return null;
             String app = q.remove("app"), room = q.remove("room"), thread = q.remove("thread");
-            if (!q.isEmpty() || !("phpbb".equals(app) || "irc".equals(app))
+            if (!q.isEmpty() || !CatalogRouting.supportsRoom(app)
                     || !Catalog.validRoom(room) || "connections".equals(room)
                     || thread == null || !ID.matcher(thread).matches()) return null;
             return "post:" + room + ":" + thread;

@@ -59,7 +59,7 @@ test("Public directory oracle • only discussion events count, all pages preser
 });
 
 test("Section links select one room and category without leaking other context",()=>{
-  assert.equal(directoryLink("forum",true,"games"),"/try/player/?app=phpbb&room=forum&section=games");
+  assert.equal(directoryLink("forum",true,"games"),"/try/player/?app=forums&room=forum&section=games");
   assert.equal(directoryLink("sailing",false),"/try/player/?app=irc&room=sailing");
   assert.throws(()=>directoryLink("chat&target=bad",true));
   assert.throws(()=>directoryLink("forum",true,"<img>"));

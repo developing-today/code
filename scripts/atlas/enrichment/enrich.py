@@ -60,6 +60,10 @@ from datetime import datetime, timezone
 TASK = "clef_classify"
 TASK_VERSION = 2
 MODEL_ID = "@cf/cloudflare/clef-flash"
+# Ingestion caps chunks at 6,000 chars (publish.py MAX_CHUNK_CHARS);
+# sending 24,000 to Clef only ever billed legacy oversized chunks.
+# Head+tail keeps both ends for the sensitivity questions.
+MAX_STATE_CHARS = 6000
 # Clef-flash list price $0.038 / 1M input tokens ~= 3,455 neurons / 1M.
 NEURONS_PER_MTOK = 3455
 USD_PER_MTOK = 0.038
@@ -68,8 +72,10 @@ USD_PER_MTOK = 0.038
 # lowest tiers may leave for a hosted model.
 TIER_RANK = {"public": 0, "internal": 1, "private": 2, "sensitive": 3}
 LEGACY_TIER = {
-    "shareable": "public", "personal": "internal",
-    "local-only": "private", "secret-bearing": "sensitive",
+    "shareable": "public",
+    "personal": "internal",
+    "local-only": "private",
+    "secret-bearing": "sensitive",
 }
 ELIGIBLE = ("public", "internal", "shareable", "personal")
 DEFAULT_SHARDS = [
@@ -78,10 +84,21 @@ DEFAULT_SHARDS = [
     "atlas-core-internal-fleet-repos-03",
 ]
 TOPICS = [
-    "fleet-repos", "work-engineering", "agent-tooling", "finances",
-    "infra-nix", "models-and-plans", "content", "security",
-    "cloudflare", "health", "personal-admin", "home-lab",
-    "people-pets", "media", "misc",
+    "fleet-repos",
+    "work-engineering",
+    "agent-tooling",
+    "finances",
+    "infra-nix",
+    "models-and-plans",
+    "content",
+    "security",
+    "cloudflare",
+    "health",
+    "personal-admin",
+    "home-lab",
+    "people-pets",
+    "media",
+    "misc",
 ]
 KINDS = ["agent-run", "code", "prose", "data"]
 QUESTIONS = {
@@ -180,9 +197,19 @@ def job_id(content_hash: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def state_text(text: str | None) -> str:
+    """Bounded Clef state: whole chunk if it fits, else head+tail."""
+    t = text or ""
+    if len(t) <= MAX_STATE_CHARS:
+        return t
+    head = MAX_STATE_CHARS * 2 // 3
+    tail = MAX_STATE_CHARS - head - len("\n[...]\n")
+    return t[:head] + "\n[...]\n" + t[-tail:]
+
+
 def est_tokens(text: str) -> int:
     # Rough planning estimate; the cap is a guardrail, not a meter.
-    return max(1, len(text) // 4) + 400  # + question schema overhead
+    return max(1, min(len(text), MAX_STATE_CHARS) // 4) + 400  # + schema
 
 
 def est_neurons(tokens: int) -> int:
@@ -245,8 +272,12 @@ def parse_answer(answer) -> tuple[str | None, float | None]:
     return label, conf
 
 
-def assess(answers: dict, current_sensitivity: str | None,
-           min_confidence: float, raise_threshold: float) -> dict:
+def assess(
+    answers: dict,
+    current_sensitivity: str | None,
+    min_confidence: float,
+    raise_threshold: float,
+) -> dict:
     """Classify one answer set; name every human-review reason.
 
     Sensitivity is never lowered: proposed_tier is max(current,
@@ -269,9 +300,11 @@ def assess(answers: dict, current_sensitivity: str | None,
     if proposed and TIER_RANK[proposed] > TIER_RANK[current]:
         effective = proposed
     reasons = []
-    for name, label, conf in (("kind", kind, kind_conf),
-                              ("topic", topic, topic_conf),
-                              ("sensitivity", proposed, sens_conf)):
+    for name, label, conf in (
+        ("kind", kind, kind_conf),
+        ("topic", topic, topic_conf),
+        ("sensitivity", proposed, sens_conf),
+    ):
         if label is None:
             reasons.append(f"missing-{name}")
         elif conf is None:
@@ -282,16 +315,19 @@ def assess(answers: dict, current_sensitivity: str | None,
         reasons.append(f"sensitivity-raise:{current}->{effective}")
     if secret_p is not None and secret_p >= raise_threshold:
         reasons.append("secret-like")
-    if raise_p is not None and raise_p >= raise_threshold \
-            and effective == current:
+    if raise_p is not None and raise_p >= raise_threshold and effective == current:
         reasons.append("sensitivity-raise-flag")
     confidences = {
-        "kind": kind_conf, "topic": topic_conf, "sensitivity": sens_conf,
-        "contains_secret_like": secret_p, "sensitivity_raise": raise_p,
+        "kind": kind_conf,
+        "topic": topic_conf,
+        "sensitivity": sens_conf,
+        "contains_secret_like": secret_p,
+        "sensitivity_raise": raise_p,
     }
     known = [c for c in (kind_conf, topic_conf, sens_conf) if c is not None]
     return {
-        "kind": kind, "topic": topic,
+        "kind": kind,
+        "topic": topic,
         "sensitivity_proposed": proposed,
         "sensitivity_effective": effective,
         "confidences": confidences,
@@ -355,8 +391,13 @@ class Turso:
         return cell.get("value")
 
 
-def _post_json(url: str, token: str, payload: dict, timeout: int = 60,
-               opener=urllib.request.urlopen) -> dict:
+def _post_json(
+    url: str,
+    token: str,
+    payload: dict,
+    timeout: int = 60,
+    opener=urllib.request.urlopen,
+) -> dict:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
@@ -371,21 +412,23 @@ def _post_json(url: str, token: str, payload: dict, timeout: int = 60,
 
 def clef_classify(account_id: str, token: str, text: str) -> dict:
     payload = _post_json(
-        f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
-        f"/ai/run/{MODEL_ID}",
+        f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{MODEL_ID}",
         token,
-        {"model": "clef-flash", "state": text[:24000],
-         "questions": QUESTIONS},
+        {"model": "clef-flash", "state": state_text(text), "questions": QUESTIONS},
     )
     if not payload.get("success"):
         raise RuntimeError(f"workers ai error: {payload.get('errors')}")
     return payload["result"]
 
 
-def router_batch_classify(base_url: str, token: str, rows: list[dict],
-                          wait_seconds: int = 600,
-                          opener=urllib.request.urlopen,
-                          sleep=time.sleep) -> dict[str, dict]:
+def router_batch_classify(
+    base_url: str,
+    token: str,
+    rows: list[dict],
+    wait_seconds: int = 600,
+    opener=urllib.request.urlopen,
+    sleep=time.sleep,
+) -> dict[str, dict]:
     """Submit leased rows to the AI router batch API; retrieve answers.
 
     Items are /decision payloads keyed by job_id. Returns
@@ -394,13 +437,16 @@ def router_batch_classify(base_url: str, token: str, rows: list[dict],
     """
     base = base_url.rstrip("/")
     items = [
-        {"id": job_id(r["content_hash"]), "kind": "decision",
-         "payload": {"state": (r["text"] or "")[:24000],
-                     "questions": QUESTIONS}}
+        {
+            "id": job_id(r["content_hash"]),
+            "kind": "decision",
+            "payload": {"state": state_text(r["text"]), "questions": QUESTIONS},
+        }
         for r in rows
     ]
-    submitted = _post_json(f"{base}/batch/submit", token,
-                           {"items": items}, opener=opener)
+    submitted = _post_json(
+        f"{base}/batch/submit", token, {"items": items}, opener=opener
+    )
     batch_id = submitted.get("job_id") or submitted.get("id")
     if not batch_id:
         raise RuntimeError("router batch submit returned no job_id")
@@ -415,8 +461,10 @@ def router_batch_classify(base_url: str, token: str, rows: list[dict],
         if job.get("state") in ("done", "failed"):
             break
         if time.time() >= deadline:
-            raise RuntimeError(f"router batch {batch_id} not done in "
-                               f"{wait_seconds}s (state={job.get('state')})")
+            raise RuntimeError(
+                f"router batch {batch_id} not done in "
+                f"{wait_seconds}s (state={job.get('state')})"
+            )
         sleep(5)
     results = job.get("results") or {}
     by_hash = {}
@@ -467,12 +515,17 @@ def census(db: Turso) -> dict:
     )
     out = {str(r["sensitivity"]): r["n"] for r in rows}
     for key, sql, args in (
-        ("enriched",
-         "SELECT COUNT(*) AS n FROM enrichment_records WHERE task = ?",
-         [TASK]),
-        ("review_pending",
-         "SELECT COUNT(*) AS n FROM enrichment_review_queue "
-         "WHERE task = ? AND status = 'pending'", [TASK]),
+        (
+            "enriched",
+            "SELECT COUNT(*) AS n FROM enrichment_records WHERE task = ?",
+            [TASK],
+        ),
+        (
+            "review_pending",
+            "SELECT COUNT(*) AS n FROM enrichment_review_queue "
+            "WHERE task = ? AND status = 'pending'",
+            [TASK],
+        ),
     ):
         try:
             out[key] = db.execute(sql, args)[0]["n"]
@@ -485,17 +538,25 @@ def census(db: Turso) -> dict:
     return out
 
 
-def _stamp(db: Turso, row: dict, answers: dict, verdict: dict,
-           now: str) -> None:
+def _stamp(db: Turso, row: dict, answers: dict, verdict: dict, now: str) -> None:
     record_id = job_id(row["content_hash"])
     db.execute(
         """INSERT OR IGNORE INTO enrichment_records
            (record_id, content_hash, task, task_version, schema_hash,
             result_json, sensitivity, model_id, confidence, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        [record_id, row["content_hash"], TASK, TASK_VERSION, SCHEMA_HASH,
-         json.dumps({"answers": answers, "assessment": verdict}),
-         row["sensitivity"], MODEL_ID, verdict["confidence"], now],
+        [
+            record_id,
+            row["content_hash"],
+            TASK,
+            TASK_VERSION,
+            SCHEMA_HASH,
+            json.dumps({"answers": answers, "assessment": verdict}),
+            row["sensitivity"],
+            MODEL_ID,
+            verdict["confidence"],
+            now,
+        ],
     )
     if verdict["review_reasons"]:
         db.execute(
@@ -503,31 +564,50 @@ def _stamp(db: Turso, row: dict, answers: dict, verdict: dict,
                (record_id, content_hash, task, reasons_json,
                 confidences_json, status, created_at)
                VALUES (?,?,?,?,?,'pending',?)""",
-            [record_id, row["content_hash"], TASK,
-             json.dumps(verdict["review_reasons"]),
-             json.dumps(verdict["confidences"]), now],
+            [
+                record_id,
+                row["content_hash"],
+                TASK,
+                json.dumps(verdict["review_reasons"]),
+                json.dumps(verdict["confidences"]),
+                now,
+            ],
         )
 
 
 def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
     stats = {
-        "scanned": 0, "classified": 0, "failed": 0, "skipped_cap": 0,
-        "low_confidence_queued": 0, "remaining": None,
-        "by_kind": Counter(), "by_topic": Counter(),
-        "by_sensitivity": Counter(), "by_review_reason": Counter(),
-        "_conf_sum": Counter(), "_conf_n": Counter(),
+        "scanned": 0,
+        "classified": 0,
+        "failed": 0,
+        "skipped_cap": 0,
+        "low_confidence_queued": 0,
+        "remaining": None,
+        "by_kind": Counter(),
+        "by_topic": Counter(),
+        "by_sensitivity": Counter(),
+        "by_review_reason": Counter(),
+        "_conf_sum": Counter(),
+        "_conf_n": Counter(),
     }
     if not args.dry_run:
         for ddl in DDL:
             db.execute(ddl)
-    anti_join = "" if args.dry_run else """
+    anti_join = (
+        ""
+        if args.dry_run
+        else """
              AND NOT EXISTS (
                SELECT 1 FROM enrichment_records e
                WHERE e.content_hash = c.content_hash
                  AND e.task = ? AND e.task_version = ?
                  AND e.schema_hash = ?)"""
-    params = [args.max_jobs] if args.dry_run else \
-        [TASK, TASK_VERSION, SCHEMA_HASH, args.max_jobs]
+    )
+    params = (
+        [args.max_jobs]
+        if args.dry_run
+        else [TASK, TASK_VERSION, SCHEMA_HASH, args.max_jobs]
+    )
     rows = db.execute(
         f"""SELECT c.content_hash, c.text, c.sensitivity FROM chunks c
             WHERE c.sensitivity IN ({ELIGIBLE_SQL}){anti_join}
@@ -543,8 +623,10 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
         neurons = est_neurons(tokens)
         usd = tokens * USD_PER_MTOK / 1_000_000
         over_neurons = budget["neurons"] + neurons > args.max_neurons_per_run
-        over_usd = args.max_usd_per_run > 0 and \
-            budget["usd"] + usd > args.max_usd_per_run + 1e-9
+        over_usd = (
+            args.max_usd_per_run > 0
+            and budget["usd"] + usd > args.max_usd_per_run + 1e-9
+        )
         if over_neurons or over_usd:
             stats["skipped_cap"] += 1
             break
@@ -561,24 +643,25 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
         provider = "ai-router-batch"
         try:
             answers_by_hash = router_batch_classify(
-                os.environ["AI_ROUTER_URL"], os.environ["AI_ROUTER_TOKEN"],
+                os.environ["AI_ROUTER_URL"],
+                os.environ["AI_ROUTER_TOKEN"],
                 [r for r, _, _ in leased],
                 wait_seconds=args.batch_wait_seconds,
             )
         except Exception as exc:
             answers_by_hash = {
-                r["content_hash"]: {"error": type(exc).__name__}
-                for r, _, _ in leased
+                r["content_hash"]: {"error": type(exc).__name__} for r, _, _ in leased
             }
     if args.via == "direct" and leased:
         # Classify in parallel (provider-bound); all shard writes stay
         # serial below so Turso never sees concurrent stamp writers.
         def _one(item):
             row = item[0]
-            result = clef_classify(args.account_id,
-                                   os.environ["CF_AI_TOKEN"],
-                                   row["text"] or "")
+            result = clef_classify(
+                args.account_id, os.environ["CF_AI_TOKEN"], row["text"] or ""
+            )
             return row["content_hash"], result.get("answers", result)
+
         with ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
             futures = {pool.submit(_one, item): item for item in leased}
             for fut in as_completed(futures):
@@ -586,8 +669,7 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
                 try:
                     answers_by_hash[row["content_hash"]] = fut.result()[1]
                 except Exception as exc:
-                    answers_by_hash[row["content_hash"]] = {
-                        "error": exc}
+                    answers_by_hash[row["content_hash"]] = {"error": exc}
     stop = False
     for row, neurons, usd in leased:
         if stop:
@@ -600,8 +682,9 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
                 if isinstance(err, Exception):
                     raise err
                 raise RuntimeError(f"classify: {err}")
-            verdict = assess(answers, row["sensitivity"],
-                             args.min_confidence, args.raise_threshold)
+            verdict = assess(
+                answers, row["sensitivity"], args.min_confidence, args.raise_threshold
+            )
             _stamp(db, row, answers, verdict, now)
             stats["classified"] += 1
             stats["by_kind"][verdict["kind"] or "unknown"] += 1
@@ -610,28 +693,44 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
             if verdict["review_reasons"]:
                 stats["low_confidence_queued"] += 1
                 stats["by_review_reason"].update(
-                    r.split(":")[0] for r in verdict["review_reasons"])
+                    r.split(":")[0] for r in verdict["review_reasons"]
+                )
             for field, conf in verdict["confidences"].items():
                 if conf is not None:
                     stats["_conf_sum"][field] += conf
                     stats["_conf_n"][field] += 1
-            outcome = "done" if not verdict["review_reasons"] \
-                else "done:review-queued"
+            outcome = "done" if not verdict["review_reasons"] else "done:review-queued"
         except Exception as exc:  # provider/transport: record, stop on 429
             outcome = f"failed:{type(exc).__name__}"
             stats["failed"] += 1
             db.execute(
                 "INSERT INTO enrichment_ledger VALUES (?,?,?,?,?,?,?,?)",
-                [run_id, row["content_hash"], provider, MODEL_ID,
-                 neurons, usd, outcome, now],
+                [
+                    run_id,
+                    row["content_hash"],
+                    provider,
+                    MODEL_ID,
+                    neurons,
+                    usd,
+                    outcome,
+                    now,
+                ],
             )
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
                 stop = True
             continue
         db.execute(
             "INSERT INTO enrichment_ledger VALUES (?,?,?,?,?,?,?,?)",
-            [run_id, row["content_hash"], provider, MODEL_ID,
-             neurons, usd, outcome, now],
+            [
+                run_id,
+                row["content_hash"],
+                provider,
+                MODEL_ID,
+                neurons,
+                usd,
+                outcome,
+                now,
+            ],
         )
     return _finish(db, stats, dry_run=False)
 
@@ -642,12 +741,12 @@ def _finish(db: Turso, stats: dict, dry_run: bool) -> dict:
             stats["remaining"] = remaining(db)
         except RuntimeError:
             stats["remaining"] = None
-    for key in ("by_kind", "by_topic", "by_sensitivity",
-                "by_review_reason"):
+    for key in ("by_kind", "by_topic", "by_sensitivity", "by_review_reason"):
         stats[key] = dict(sorted(stats[key].items()))
     sums, ns = stats.pop("_conf_sum"), stats.pop("_conf_n")
     stats["confidence_means"] = {
-        k: round(sums[k] / ns[k], 4) for k in sorted(ns) if ns[k]}
+        k: round(sums[k] / ns[k], 4) for k in sorted(ns) if ns[k]
+    }
     return stats
 
 
@@ -656,40 +755,65 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=["census", "run"])
     p.add_argument("--shards", default=",".join(DEFAULT_SHARDS))
     p.add_argument("--max-jobs", type=int, default=200)
-    p.add_argument("--max-neurons-per-run", type=int, default=41,
-                   help="classification slice: 1,000/day over 24 hourly runs (#37138)")
-    p.add_argument("--max-usd-per-run", type=float, default=0.0,
-                   help="0 = free-allocation-only (neuron cap binds)")
-    p.add_argument("--min-confidence", type=float, default=0.30,
-                   help="kind/topic/sensitivity below this queue for review")
-    p.add_argument("--raise-threshold", type=float, default=0.5,
-                   help="secret-like/raise probability at/above this queues")
-    p.add_argument("--via", choices=["direct", "router-batch"],
-                   default="direct",
-                   help="direct Clef-flash ($0) or AI router batch submit/"
-                        "retrieve (opt-in; pool may use paid legs)")
+    p.add_argument(
+        "--max-neurons-per-run",
+        type=int,
+        default=41,
+        help="classification slice: 1,000/day over 24 hourly runs (#37138)",
+    )
+    p.add_argument(
+        "--max-usd-per-run",
+        type=float,
+        default=0.0,
+        help="0 = free-allocation-only (neuron cap binds)",
+    )
+    p.add_argument(
+        "--min-confidence",
+        type=float,
+        default=0.30,
+        help="kind/topic/sensitivity below this queue for review",
+    )
+    p.add_argument(
+        "--raise-threshold",
+        type=float,
+        default=0.5,
+        help="secret-like/raise probability at/above this queues",
+    )
+    p.add_argument(
+        "--via",
+        choices=["direct", "router-batch"],
+        default="direct",
+        help="direct Clef-flash ($0) or AI router batch submit/"
+        "retrieve (opt-in; pool may use paid legs)",
+    )
     p.add_argument("--batch-wait-seconds", type=int, default=600)
-    p.add_argument("--parallel", type=int, default=12,
-                   help="concurrent provider calls (writes stay serial)")
-    p.add_argument("--account-id",
-                   default=os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""))
+    p.add_argument(
+        "--parallel",
+        type=int,
+        default=12,
+        help="concurrent provider calls (writes stay serial)",
+    )
+    p.add_argument("--account-id", default=os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""))
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
     shards = [s.strip() for s in args.shards.split(",") if s.strip()]
 
     if any(not shard_token(s) for s in shards):
-        print("per-shard Turso token missing (ATLAS_TURSO_TOKENS_JSON / "
-              "ATLAS_TURSO_TOKEN)", file=sys.stderr)
+        print(
+            "per-shard Turso token missing (ATLAS_TURSO_TOKENS_JSON / "
+            "ATLAS_TURSO_TOKEN)",
+            file=sys.stderr,
+        )
         return 2
     if args.command == "run" and not args.dry_run:
         if args.via == "direct" and (
-                not os.environ.get("CF_AI_TOKEN") or not args.account_id):
-            print("CF_AI_TOKEN / CLOUDFLARE_ACCOUNT_ID not set",
-                  file=sys.stderr)
+            not os.environ.get("CF_AI_TOKEN") or not args.account_id
+        ):
+            print("CF_AI_TOKEN / CLOUDFLARE_ACCOUNT_ID not set", file=sys.stderr)
             return 2
         if args.via == "router-batch" and (
-                not os.environ.get("AI_ROUTER_URL")
-                or not os.environ.get("AI_ROUTER_TOKEN")):
+            not os.environ.get("AI_ROUTER_URL") or not os.environ.get("AI_ROUTER_TOKEN")
+        ):
             print("AI_ROUTER_URL / AI_ROUTER_TOKEN not set", file=sys.stderr)
             return 2
 
@@ -699,10 +823,20 @@ def main(argv=None) -> int:
     # the first shard consume the whole run and starve the rest
     # forever (observed live 2027-01-02).
     per_shard_neurons = max(1, -(-args.max_neurons_per_run // len(shards)))
-    total = {"scanned": 0, "classified": 0, "failed": 0, "skipped_cap": 0,
-             "low_confidence_queued": 0, "remaining": 0}
-    by = {"by_kind": Counter(), "by_topic": Counter(),
-          "by_sensitivity": Counter(), "by_review_reason": Counter()}
+    total = {
+        "scanned": 0,
+        "classified": 0,
+        "failed": 0,
+        "skipped_cap": 0,
+        "low_confidence_queued": 0,
+        "remaining": 0,
+    }
+    by = {
+        "by_kind": Counter(),
+        "by_topic": Counter(),
+        "by_sensitivity": Counter(),
+        "by_review_reason": Counter(),
+    }
     for name in shards:
         db = Turso(shard_host(name), shard_token(name))
         if args.command == "census":
@@ -715,23 +849,35 @@ def main(argv=None) -> int:
         budget["neurons"] += shard_budget["neurons"]
         budget["usd"] += shard_budget["usd"]
         print(json.dumps({"shard": name, **stats}))
-        for key in ("scanned", "classified", "failed", "skipped_cap",
-                    "low_confidence_queued"):
+        for key in (
+            "scanned",
+            "classified",
+            "failed",
+            "skipped_cap",
+            "low_confidence_queued",
+        ):
             total[key] += stats[key]
         if stats["remaining"] is not None:
             total["remaining"] += stats["remaining"]
         for key in by:
             by[key].update(stats[key])
     if args.command == "run":
-        print(json.dumps({
-            "run_id": run_id, "dry_run": args.dry_run, "via": args.via,
-            **total,
-            **{k: dict(sorted(v.items())) for k, v in by.items()},
-            "est_neurons": budget["neurons"],
-            "est_usd_list": round(budget["usd"], 6),
-            "cost_usd": 0 if args.max_usd_per_run == 0 else
-            round(budget["usd"], 6),
-        }))
+        print(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "dry_run": args.dry_run,
+                    "via": args.via,
+                    **total,
+                    **{k: dict(sorted(v.items())) for k, v in by.items()},
+                    "est_neurons": budget["neurons"],
+                    "est_usd_list": round(budget["usd"], 6),
+                    "cost_usd": 0
+                    if args.max_usd_per_run == 0
+                    else round(budget["usd"], 6),
+                }
+            )
+        )
     return 0
 
 

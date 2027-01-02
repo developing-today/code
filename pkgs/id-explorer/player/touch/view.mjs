@@ -16,7 +16,30 @@
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
 import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "../club/cli-sprites.mjs";
-import { createVirtualStick, getPadStyle, setPadStyle } from "../virtual-stick.mjs";
+import {
+  DEFAULT_STICK_REPEAT,
+  computeRepeatMs,
+  createStickConfigControls,
+  createVirtualStick,
+  getPadStyle,
+  getStickRepeatConfig,
+  setPadStyle,
+} from "../virtual-stick.mjs";
+
+export const DEFAULT_TOUCH_STICK_REPEAT_MS = 140;
+
+/**
+ * Resolve repeat interval (ms) for a touch pad stick group.
+ * Defaults directional pads to continuous repeat unless explicitly opted out
+ * via `stickRelease: true` or `repeat: 0`.
+ */
+export function resolveTouchStickRepeat(grp) {
+  if (grp?.stickRelease) return 0;
+  if (typeof grp?.repeat === "number" && Number.isFinite(grp.repeat)) {
+    return grp.repeat > 0 ? grp.repeat : 0;
+  }
+  return DEFAULT_TOUCH_STICK_REPEAT_MS;
+}
 
 export const usesTouchScreen = id => Object.hasOwn(screens, id);
 
@@ -300,6 +323,7 @@ export function createTouch(id, { send, active = () => true }) {
   const state = {};
   let screen = null, last = null, held = null, holdEpoch = 0, stopEpoch = 0, painted = "", looping = null, checking = null, refused = false;
   let padStyle = getPadStyle();
+  let cmdOpen = false;
   const sticks = new Map();
   let swallowedNodes = new WeakSet();
   let holdAbort = null;
@@ -431,19 +455,21 @@ export function createTouch(id, { send, active = () => true }) {
 
   function mountStick(slot, grp) {
     const map = buildStickMap(grp);
-    const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
+    const repeat = resolveTouchStickRepeat(grp);
     const stickRelease = Boolean(grp.stickRelease);
+    const hasExplicitRepeat = typeof grp?.repeat === "number" && Number.isFinite(grp.repeat) && grp.repeat > 0;
     const existing = sticks.get(slot);
     if (existing && existing.mode === grp.stick && existing.stickRelease === stickRelease) {
       existing.cfg.map = map;
       existing.cfg.repeat = repeat;
+      existing.cfg.hasExplicitRepeat = hasExplicitRepeat;
       existing.cfg.stickRelease = stickRelease;
       return;
     }
     if (existing) {
       destroyStick(slot, existing);
     }
-    const cfg = { map, repeat, stickRelease, lastSector: null };
+    const cfg = { map, repeat, hasExplicitRepeat, stickRelease, lastSector: null };
     const labels = grp.stick === "2way-x"
       ? { w: "◀", e: "▶" }
       : grp.stick === "2way-y"
@@ -454,8 +480,16 @@ export function createTouch(id, { send, active = () => true }) {
       mode: grp.stick,
       labels,
       active: () => isActive() && !getDoc()?.hidden,
-      initialDelayMs: 260,
-      repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
+      initialDelayMs: () => getStickRepeatConfig().initialDelayMs,
+      repeatMs: state => {
+        if (cfg.stickRelease || cfg.repeat <= 0) return 0;
+        const userCfg = getStickRepeatConfig();
+        const opts =
+          userCfg.baseMs === DEFAULT_STICK_REPEAT.baseMs && cfg.hasExplicitRepeat
+            ? { baseMs: cfg.repeat }
+            : {};
+        return computeRepeatMs(state, userCfg, opts);
+      },
       onChange: cfg.stickRelease
         ? next => {
             if (next.sector === cfg.lastSector) return;
@@ -496,6 +530,15 @@ export function createTouch(id, { send, active = () => true }) {
       if (epoch !== stopEpoch || root.isConnected === false || !last) return;
       padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
       redraw();
+      return;
+    }
+    if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__toggleCmdBar) {
+      cmdOpen = !cmdOpen;
+      redraw();
+      if (cmdOpen) {
+        const inp = root.querySelector?.(".touch-cmd-field input");
+        inp?.focus?.({ preventScroll: true });
+      }
       return;
     }
     if (item.loop) { toggleLoop(item); return; }
@@ -648,9 +691,16 @@ export function createTouch(id, { send, active = () => true }) {
   });
   root.addEventListener("submit", event => {
     event.preventDefault();
-    const input = event.target.querySelector("input"), value = input.value.trim();
-    if (!value || !screen?.field) return;
-    const commands = screen.field.send(value);
+    const form = event.target;
+    const input = form.querySelector("input"), value = input?.value?.trim?.() ?? "";
+    if (!value) return;
+    if (form.classList?.contains?.("touch-cmd-field")) {
+      input.value = "";
+      send([value]);
+      return;
+    }
+    if (!screen?.field) return;
+    const commands = typeof screen.field.send === "function" ? screen.field.send(value) : value;
     input.value = "";
     if (commands) send([commands].flat());
   });
@@ -811,12 +861,35 @@ export function createTouch(id, { send, active = () => true }) {
           attributes: { type: "button", "aria-pressed": String(padStyle === "stick") },
           item: { do: { __togglePadStyle: true } },
         }),
+        el("div", "touch-stick-config-slot", {
+          part: "stickconfig",
+          ready: slot => {
+            if (slot.childNodes?.length) return;
+            const doc = getDoc();
+            if (typeof doc?.createElement !== "function") return;
+            const ctrl = createStickConfigControls(doc);
+            slot.replaceChildren?.(ctrl.wrap) ?? slot.append?.(ctrl.wrap);
+          },
+        }),
       ] }),
       refused && el("p", "touch-refused", { part: "refused", text: "Nothing changed.", attributes: { role: "status" } }),
       field && el("form", "touch-field", { part: "field", kids: [
         el("input", "", { attributes: { "aria-label": field.label, placeholder: field.hint ?? field.label, autocomplete: "off",
           autocapitalize: "off", spellcheck: "false", inputmode: field.mode, maxlength: field.max ?? 200 } }),
         el("button", "", { text: field.go ?? "Send", attributes: { type: "submit" } }),
+      ] }),
+      !field && el("div", "touch-cmd-wrap", { part: "cmdwrap", kids: [
+        el("button", "touch-cmd-toggle", {
+          part: "cmdtoggle",
+          text: cmdOpen ? "Hide Cmd" : "Cmd",
+          attributes: { type: "button", "aria-pressed": String(cmdOpen), "aria-label": "Toggle custom command input" },
+          item: { do: { __toggleCmdBar: true } },
+        }),
+        cmdOpen && el("form", "touch-field touch-cmd-field", { part: "cmdfield", kids: [
+          el("input", "", { attributes: { "aria-label": "Custom command", placeholder: "Type a command or word…", autocomplete: "off",
+            autocapitalize: "off", spellcheck: "false", maxlength: 200 } }),
+          el("button", "", { text: "Send", attributes: { type: "submit" } }),
+        ] }),
       ] }),
       guide && el("p", "puzzle-guide", { text: guide }),
     ]);

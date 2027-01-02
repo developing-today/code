@@ -122,6 +122,11 @@
     "licenseState": {
       "type": "string",
       "enum": ["declared", "detected", "disagreement", "unknown"]
+    },
+    "boardId": {
+      "type": "string",
+      "pattern": "^system:[a-z0-9-]+:cart:[a-z0-9-]+$",
+      "maxLength": 64
     }
   }
 }

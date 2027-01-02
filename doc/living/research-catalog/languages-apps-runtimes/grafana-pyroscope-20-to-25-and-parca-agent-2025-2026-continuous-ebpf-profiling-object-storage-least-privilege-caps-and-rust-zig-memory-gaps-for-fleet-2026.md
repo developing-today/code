@@ -29,15 +29,15 @@ Both stacks share a critical architectural boundary for Rust/Zig/native workload
 
 Grafana Alloy's `pyroscope.ebpf` component embeds `grafana/opentelemetry-ebpf-profiler` (a fork of `open-telemetry/opentelemetry-ebpf-profiler`) and runs in the host PID namespace. Rather than granting blanket `securityContext.privileged: true`, operators on hardened Linux/Talos clusters can scope exact capabilities plus a read-only `/sys/kernel/tracing` mount (or `/sys/kernel/debug` on older kernels):
 
-| Linux Capability | Exact Purpose in `pyroscope.ebpf` |
-| --- | --- |
-| `BPF` | Load and manage eBPF programs and maps |
-| `PERFMON` | Attach `perf_event` probes and read hardware/software counters |
-| `SYS_PTRACE` | Inspect `/proc/<pid>/` process metadata |
+| Linux Capability     | Exact Purpose in `pyroscope.ebpf`                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `BPF`                | Load and manage eBPF programs and maps                                                                         |
+| `PERFMON`            | Attach `perf_event` probes and read hardware/software counters                                                 |
+| `SYS_PTRACE`         | Inspect `/proc/<pid>/` process metadata                                                                        |
 | `CHECKPOINT_RESTORE` | Follow `/proc/<pid>/map_files/*` magic links for ELF symbol reading (Linux 5.9+; `SYS_ADMIN` on older kernels) |
-| `SYS_RESOURCE` | Raise `RLIMIT_MEMLOCK` for eBPF maps |
-| `DAC_READ_SEARCH` | Read target ELF binaries and `/proc` entries across UID boundaries |
-| `SYSLOG` | Read kernel ring buffer for eBPF verifier diagnostics |
+| `SYS_RESOURCE`       | Raise `RLIMIT_MEMLOCK` for eBPF maps                                                                           |
+| `DAC_READ_SEARCH`    | Read target ELF binaries and `/proc` entries across UID boundaries                                             |
+| `SYSLOG`             | Read kernel ring buffer for eBPF verifier diagnostics                                                          |
 
 ### Operational Caveats (OTLP Profiles Signal)
 
@@ -54,12 +54,12 @@ Grafana Alloy's `pyroscope.ebpf` component embeds `grafana/opentelemetry-ebpf-pr
 
 A recurring production pitfall documented across both Pyroscope and Parca deployments is assuming zero-touch eBPF profiling covers all performance dimensions:
 
-| Profiling Dimension | Zero-Touch eBPF (`parca-agent` / `pyroscope.ebpf`) | In-Process SDK / Allocator Hooks |
-| --- | --- | --- |
-| **CPU Hot Spots (Native Rust/Zig/C/Go)** | Excellent (97–99 Hz, <1% overhead, zero code changes) | Good (language-specific `pprof`/runtime samplers) |
-| **Heap Allocations & Memory Leaks** | **Not directly captured** at kernel boundary | Required (`jemalloc` prof, `heaptrack`, Go `pprof` heap, Pyroscope SDK `mem_enabled=True`) |
-| **Lock Contention / App-Level Spans** | Limited to kernel futex/scheduler events | Required (Traces-to-Profiles span linking, `tracy`, `perfetto`) |
-| **Stripped Rust/Zig Release Binaries** | Needs `.eh_frame` + debuginfo/symbol server (or `debug = "line-tables-only"`) | Self-symbolizes or exports build-ID-indexed symbols |
+| Profiling Dimension                      | Zero-Touch eBPF (`parca-agent` / `pyroscope.ebpf`)                            | In-Process SDK / Allocator Hooks                                                           |
+| ---------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **CPU Hot Spots (Native Rust/Zig/C/Go)** | Excellent (97–99 Hz, <1% overhead, zero code changes)                         | Good (language-specific `pprof`/runtime samplers)                                          |
+| **Heap Allocations & Memory Leaks**      | **Not directly captured** at kernel boundary                                  | Required (`jemalloc` prof, `heaptrack`, Go `pprof` heap, Pyroscope SDK `mem_enabled=True`) |
+| **Lock Contention / App-Level Spans**    | Limited to kernel futex/scheduler events                                      | Required (Traces-to-Profiles span linking, `tracy`, `perfetto`)                            |
+| **Stripped Rust/Zig Release Binaries**   | Needs `.eh_frame` + debuginfo/symbol server (or `debug = "line-tables-only"`) | Self-symbolizes or exports build-ID-indexed symbols                                        |
 
 ## 4. Actionable Relevance to `developing-today/code` (`fleet`, `id`, Rust/Zig Binaries)
 
