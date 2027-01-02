@@ -156,7 +156,7 @@ def _val(v):
     return v["value"]
 
 
-def pipeline(host: str, token: str, stmts, attempts: int = 6):
+def pipeline(host: str, token: str, stmts, attempts: int = 3):
     reqs = [{"type": "execute",
              "stmt": {"sql": s, "args": [_arg(a) for a in args]}}
             for s, args in stmts]
@@ -168,7 +168,7 @@ def pipeline(host: str, token: str, stmts, attempts: int = 6):
         req.add_header("Authorization", f"Bearer {token}")
         req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
+            with urllib.request.urlopen(req, timeout=900) as resp:
                 out = json.loads(resp.read().decode())
             break
         except Exception as e:  # transient gateway / MVCC contention
