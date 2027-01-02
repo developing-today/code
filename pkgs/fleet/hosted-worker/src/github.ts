@@ -996,6 +996,7 @@ export interface GitHubMcpSurface {
     repo: string,
     opts?: GitHubListOpts & { workflowId?: string; branch?: string; status?: string },
   ): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
+  listWorkflowRunJobs?(repo: string, runId: number): Promise<GitHubPaginatedResult<Record<string, unknown>>>;
   rerunWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }>;
   cancelWorkflowRun?(repo: string, runId: number): Promise<{ runId: number; cancelRequested: true }>;
   getRateLimitFull?(): Promise<Record<string, unknown>>;
@@ -5429,6 +5430,29 @@ export class AppRotationGitHubWriter
       ? `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(opts.workflowId)}/runs`
       : `${GITHUB_API}/repos/${repo}/actions/runs`;
     return this.getPaginatedRecords(`${base}?${params.toString()}`, page, perPage, "workflow_runs", opts.bypassCache);
+  }
+
+  /** Jobs of one workflow run (GET /repos/{repo}/actions/runs/{runId}/jobs).
+   * Bypasses the ETag cache: the atlas scheduler reads step start times
+   * to decide whether a failed neuron-capped run may be retried. */
+  async listWorkflowRunJobs(
+    repo: string,
+    runId: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<Record<string, unknown>>> {
+    validateRepoName(repo);
+    if (!Number.isInteger(runId) || runId <= 0) {
+      throw new FailClosed(400, "invalid_workflow_run_id", `invalid workflow run id: ${runId}`);
+    }
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    return this.getPaginatedRecords(
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/jobs?per_page=${perPage}&page=${page}`,
+      page,
+      perPage,
+      "jobs",
+      opts.bypassCache ?? true,
+    );
   }
 
   async rerunWorkflowRun(repo: string, runId: number): Promise<{ runId: number; rerunRequested: true }> {

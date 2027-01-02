@@ -78,5 +78,5 @@
 
 ## Fleet Schedule & CI Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 1 Muse cron L329–L482, 149 table rows at `ba47d49f1173`; header retains 2026-11-03 baseline pending next full live recount; Surface 4 GitHub Actions schedules L765–L886 verified `103/104` top-level `on.schedule` workflows across `199` `.github/workflows/*.yml` files, with `.github/workflows/tofu-cloudflare.yml` unregistered).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 1 Muse cron L356–L509, 149 table rows at `d5d7ef1d61b6`; header retains 2026-11-03 baseline pending next full live recount; Surface 4 GitHub Actions schedules L792–L912 verified `106/107` top-level `on.schedule` workflows across `202` `.github/workflows/*.yml` files, with `.github/workflows/tofu-cloudflare.yml` unregistered).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).

@@ -37,3 +37,7 @@ op account list  # NOT yet verified on this sandbox — this is the first real s
 ## Known quirks & what has NOT worked
 
 - Nothing has been recorded as failed — because nothing beyond `--version`/`--help` has been recorded as _tried_. That gap is the finding: if a future workflow depends on `op`, run and document the sign-in test above first, and do not assume the Bitwarden flows transfer.
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of fleet schedules, including the Surface 1 `op-bws-reconcile-seat-init` bootstrap hook (`scripts/fleet/op-bws-reconcile/seat-init.sh`).
