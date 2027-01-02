@@ -28,7 +28,7 @@ use crate::model::{
 };
 use crate::naming::{GenerationPartition, slugify};
 use crate::profile::{KeyCustody, SanPolicy, check_broker_sans, resolve_profile};
-use crate::timeparse::Rfc3339;
+use crate::timeparse::{Rfc3339, resolve_cross_not_after};
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, DnValue, IsCa, Issuer, KeyPair, KeyUsagePurpose,
     PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_ML_DSA_44, PKCS_ML_DSA_65,

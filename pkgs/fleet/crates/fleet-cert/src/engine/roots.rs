@@ -24,6 +24,11 @@ fn create_root_set_at(
     if req.not_after <= req.not_before {
         return Err(CertError::usage("not-after must be later than not-before"));
     }
+    // Cross-certificates never clone the root expiry (#9163):
+    // resolve (and refuse an over-cap explicit value) before any
+    // key generation, so a bad ceremony window fails fast.
+    let cross_not_after =
+        resolve_cross_not_after(req.not_before, req.not_after, req.cross_not_after)?;
     if req.organization.trim().is_empty()
         || req.organization.chars().any(char::is_control)
         || req.country.trim().is_empty()
@@ -126,6 +131,10 @@ fn create_root_set_at(
                 let issuer = Issuer::new(signer.params.clone(), &signer.key);
                 let mut cross_params = subject.params.clone();
                 cross_params.serial_number = Some(random_serial());
+                // Capped validity, not the subject root's cloned
+                // expiry: min(root not-after, not-before + 15y)
+                // unless an in-cap explicit value was given.
+                cross_params.not_after = cross_not_after.0;
                 // Cross-certificates are enforced (unlike the anchor):
                 // cap depth at policy+issuing tiers below the cross.
                 cross_params.is_ca =
@@ -223,6 +232,8 @@ pub fn renew_root_set(
     if req.not_after <= req.not_before {
         return Err(CertError::usage("not-after must be later than not-before"));
     }
+    let cross_not_after =
+        resolve_cross_not_after(req.not_before, req.not_after, req.cross_not_after)?;
     let old = load_bundle(&req.root_bundle)?;
     if old.manifest.bundle_type != BundleType::RootSet {
         return Err(CertError::usage(format!(
@@ -372,6 +383,9 @@ pub fn renew_root_set(
         };
         let mut params = subject.handle.params.clone();
         params.serial_number = Some(random_serial());
+        // Reissued crosses get the capped validity too (#9163),
+        // never the renewed root's cloned expiry.
+        params.not_after = cross_not_after.0;
         let subject_key = ExistingPublicKey {
             raw: subject.public_key.clone(),
             algorithm: signature_algorithm_for(record.algorithm),
@@ -495,6 +509,7 @@ pub fn rotate_root_set(
         cross_signing,
         not_before: req.not_before,
         not_after: req.not_after,
+        cross_not_after: req.cross_not_after,
         allow_legacy_root_strength: req.allow_legacy_root_strength,
         private_store: req.private_store.clone(),
     };
@@ -524,6 +539,7 @@ mod tests {
             cross_signing: CrossSigningMode::None,
             not_before: t1,
             not_after: t0,
+            cross_not_after: None,
             allow_legacy_root_strength: false,
             private_store: None,
         };
@@ -533,6 +549,7 @@ mod tests {
             organization: "   ".into(),
             not_before: t0,
             not_after: t1,
+            cross_not_after: None,
             ..bad_window
         };
         assert!(create_root_set(&blank_org, &dir).is_err());

@@ -72,7 +72,10 @@ does not enforce PQ-only.
 
 Same subject/SPKI/SKI/KU as the subject root; issuer-side fields
 differ: serial from issuer space, validity capped to issuer
-(cross ≤10–15y, intermediates ≤10y expiring ≥1y before issuer),
+(cross ≤10–15y — engine-enforced cap `min(root notAfter,
+notBefore + 15y)`, `--cross-not-after`/`--cross-valid-for` for an
+in-cap explicit value, past-cap refused; intermediates ≤10y
+expiring ≥1y before issuer),
 pathLen decremented, `inhibitAnyPolicy=0` critical on CA certs,
 and frozen distribution extensions (implemented in fleet-cert
 when a base domain is set; synthetic bundles without one embed

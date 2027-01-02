@@ -66,6 +66,7 @@ fn root_request(algorithms: Vec<AlgorithmId>) -> RootCreateRequest {
         cross_signing: CrossSigningMode::Both,
         not_before: ts(NB),
         not_after: ts("2046-01-01T00:00:00Z"),
+        cross_not_after: None,
         allow_legacy_root_strength: false,
         private_store: None,
     }
@@ -941,4 +942,91 @@ fn final_profile_pathlen_and_distribution_urls() {
         text.contains("http://pki.example.test/crl/p256-a-g1.crl"),
         "leaf CDP"
     );
+}
+
+#[test]
+fn cross_certificates_cap_at_fifteen_years_not_root_expiry() {
+    // Oracle: final PKI design 2027-01-02 (#9163) — self-signed
+    // roots to 2050-07-07, cross-certificates capped at 10–15y.
+    // Regression: cross params cloned the subject root params, so
+    // every cross-certificate inherited the 2050 root expiry.
+    let tmp = TempDir::new("cross-cap");
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2027-01-01T12:00:00Z");
+    req.not_after = ts("2050-07-07T12:00:00Z");
+    let manifest = engine::create_root_set(&req, &tmp.path().join("roots")).unwrap();
+    let roots: Vec<_> = manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root")
+        .collect();
+    let crosses: Vec<_> = manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+        .collect();
+    assert_eq!(roots.len(), 2);
+    assert_eq!(crosses.len(), 2, "classical pair cross-certifies both ways");
+    for rec in &roots {
+        assert_eq!(rec.not_after, ts("2050-07-07T12:00:00Z"));
+        assert_eq!(rec.path_len, None, "root pathLen absent (synthetic)");
+    }
+    for rec in &crosses {
+        assert_eq!(
+            rec.not_after,
+            ts("2042-01-01T12:00:00Z"),
+            "cross expiry is not-before + 15y, never the cloned 2050 root expiry"
+        );
+        assert_eq!(rec.not_before, ts("2027-01-01T12:00:00Z"));
+        assert_eq!(rec.path_len, Some(2));
+    }
+
+    // An explicit in-cap cross expiry is honored exactly.
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2027-01-01T12:00:00Z");
+    req.not_after = ts("2050-07-07T12:00:00Z");
+    req.cross_not_after = Some(ts("2037-07-07T12:00:00Z"));
+    let manifest = engine::create_root_set(&req, &tmp.path().join("roots-explicit")).unwrap();
+    for rec in manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+    {
+        assert_eq!(rec.not_after, ts("2037-07-07T12:00:00Z"));
+    }
+}
+
+#[test]
+fn cross_not_after_past_cap_is_refused_and_short_roots_clamp() {
+    // Oracle: same design cap — an explicit cross expiry past
+    // min(root not-after, not-before + 15y) is a usage error
+    // before any key generation, and a root shorter than 15y caps
+    // its crosses at its own not-after.
+    let tmp = TempDir::new("cross-cap-refuse");
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2027-01-01T12:00:00Z");
+    req.not_after = ts("2050-07-07T12:00:00Z");
+    req.cross_not_after = Some(ts("2050-07-07T12:00:00Z"));
+    let out = tmp.path().join("roots-over-cap");
+    let err = engine::create_root_set(&req, &out).unwrap_err();
+    assert!(
+        err.to_string().contains("cross-certificate cap"),
+        "over-cap cross expiry names the cap: {err}"
+    );
+    assert!(
+        !out.join("manifest.json").exists(),
+        "refused before any bundle is written"
+    );
+
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2026-01-01T00:00:00Z");
+    req.not_after = ts("2036-01-01T00:00:00Z");
+    let manifest = engine::create_root_set(&req, &tmp.path().join("roots-short")).unwrap();
+    for rec in manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+    {
+        assert_eq!(rec.not_after, ts("2036-01-01T00:00:00Z"));
+    }
 }

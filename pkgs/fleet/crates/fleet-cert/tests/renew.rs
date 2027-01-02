@@ -71,6 +71,7 @@ fn make_roots(dir: &Path) {
             cross_signing: CrossSigningMode::Both,
             not_before: ts("2026-01-01T00:00:00Z"),
             not_after: ts("2046-01-01T00:00:00Z"),
+            cross_not_after: None,
             allow_legacy_root_strength: false,
             private_store: None,
         },
@@ -944,6 +945,7 @@ fn root_renew_request(root: &Path, allow_key_reuse: bool) -> RootRenewRequest {
         },
         not_before: ts("2026-01-15T00:00:00Z"),
         not_after: ts("2048-01-01T00:00:00Z"),
+        cross_not_after: None,
         allow_key_reuse,
     }
 }
@@ -953,6 +955,7 @@ fn root_rotate_request(root: &Path) -> RootRotateRequest {
         root_bundle: root.to_path_buf(),
         not_before: ts("2027-01-01T00:00:00Z"),
         not_after: ts("2047-01-01T00:00:00Z"),
+        cross_not_after: None,
         allow_legacy_root_strength: false,
         private_store: None,
     }
