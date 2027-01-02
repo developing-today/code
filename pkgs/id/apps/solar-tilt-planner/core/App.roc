@@ -400,27 +400,11 @@ seed_default_presets = |ws| {
         ("temperate", { lat: 40, offset: 5 }),
         ("northern", { lat: 60, offset: 10 }),
     ]
-    List.fold(defaults, ws, |acc, pair| {
-        (name, p) = pair
-        match Workspace.save_preset(acc, name, format_plan_cmd(p), compact_summary(p)) {
-            Ok(next) => next
-            Err(_) => acc
-        }
-    })
+    WorkspaceModes.seed_defaults(ws, defaults, format_plan_cmd, compact_summary)
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words|
-    match Commands.arg(words, 1) {
-        "defaults" =>
-            if List.len(words) == 2 {
-                ws = seed_default_presets(model.workspace)
-                { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Loaded featured presets: tropical, temperate, northern." }
-            } else {
-                { ..model, ok: Bool.False, message: "Usage: preset defaults" }
-            }
-        _ => WorkspaceModes.preset_with(model, words, "Run a tilt plan", load_active_fields, "Usage: preset save|load|del <name> | preset defaults")
-    }
+handle_preset = |model, words| WorkspaceModes.preset_with_defaults(model, words, "Run a tilt plan", load_active_fields, seed_default_presets, "Loaded featured presets: tropical, temperate, northern.")
 
 handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceModes.history(model, words)

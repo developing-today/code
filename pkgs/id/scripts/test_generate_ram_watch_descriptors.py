@@ -193,6 +193,37 @@ class GenerateRamWatchDescriptorsTest(unittest.TestCase):
         self.assertIsNone(re.search(r"\beval\s*\(", esm))
         self.assertIsNone(re.search(r"\bnew\s+Function\s*\(", esm))
 
+    def test_all_25_vms_have_nonzero_vendored_coverage(self) -> None:
+        gen = _load_generator()
+        descriptors, _summary = gen.build_descriptors(REPO_ROOT)
+        _existing_ids, existing_sys_sha, existing_sys_cart = gen._parse_existing_descriptors(
+            [gen.FIXTURES_PATH, gen.VENDORED_MANUAL_PATH]
+        )
+
+        covered_sys_sha = set(existing_sys_sha)
+        covered_sys_cart = set(existing_sys_cart)
+        for d in descriptors:
+            covered_sys_sha.add((d["systemId"], d["cartridgeSha256"].lower()))
+            covered_sys_cart.add((d["systemId"], d["cartridgeId"]))
+
+        vc = json.loads(VENDORED_JSON_PATH.read_text(encoding="utf-8"))
+        carts = vc if isinstance(vc, list) else vc.get("cartridges", [])
+
+        by_sys_total: dict[str, int] = {}
+        by_sys_covered: dict[str, int] = {}
+        for c in carts:
+            sid = str(c["systemId"])
+            sha = str(c["sha256"]).lower()
+            cid = str(c["cartridgeId"])
+            by_sys_total[sid] = by_sys_total.get(sid, 0) + 1
+            if (sid, sha) in covered_sys_sha or (sid, cid) in covered_sys_cart:
+                by_sys_covered[sid] = by_sys_covered.get(sid, 0) + 1
+
+        self.assertEqual(len(by_sys_total), 25, f"Expected 25 VMs in vendored-cartridges.json, got {len(by_sys_total)}")
+        zero_vms = [sid for sid in sorted(by_sys_total) if by_sys_covered.get(sid, 0) == 0]
+        self.assertEqual(zero_vms, [], f"VMs with 0% vendored RAM-watch coverage: {zero_vms}")
+        self.assertGreaterEqual(sum(by_sys_covered.values()), 1150)
+
 
 if __name__ == "__main__":
     unittest.main()

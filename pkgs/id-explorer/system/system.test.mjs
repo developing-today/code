@@ -1184,5 +1184,54 @@ test("R8 M5 regression (Defect 2): per-systemId vmTelemetryUserOverrides prevent
   }
 });
 
+test("R8 M6 regression: selectReplayRomUploadStrategy uploads non-vendored published cartridges via inline_base64/binary_put while keeping vendored server_resolved (oracle: Challenger B)", async () => {
+  const modUrl = pathToFileURL(path.join(here, "system.mjs")).href + "?m6_rom_strategy=" + Date.now();
+  const { selectReplayRomUploadStrategy } = await import(modUrl);
+
+  const MIB = 1024 * 1024;
+  // Published non-vendored cartridges must supply ROM bytes rather than relying on vendored server_resolved
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: false, isPublished: true, romByteLength: 4096 }),
+    "inline_base64",
+    "published non-vendored <= 4 MiB ROM must use inline_base64",
+  );
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: false, isPublished: true, romByteLength: 4 * MIB }),
+    "inline_base64",
+    "published non-vendored == 4 MiB ROM must use inline_base64",
+  );
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: false, isPublished: true, romByteLength: 4 * MIB + 1 }),
+    "binary_put",
+    "published non-vendored > 4 MiB ROM must use binary_put",
+  );
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: false, isPublished: true, romByteLength: 16 * MIB }),
+    "binary_put",
+    "published non-vendored == 16 MiB ROM must use binary_put",
+  );
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: false, isPublished: true, romByteLength: 16 * MIB + 1 }),
+    "too_large",
+    "published non-vendored > 16 MiB ROM must return too_large",
+  );
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: false, isPublished: true, romByteLength: 0 }),
+    "none",
+    "published non-vendored empty ROM must return none",
+  );
+
+  // Vendored cartridges continue to use server_resolved regardless of isPublished
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: true, isPublished: false, romByteLength: 4096 }),
+    "server_resolved",
+  );
+  assert.equal(
+    selectReplayRomUploadStrategy({ isVendored: true, isPublished: true, romByteLength: 4096 }),
+    "server_resolved",
+  );
+});
+
+
 
 

@@ -30,7 +30,10 @@ fn base_input(mode: Mode, authority_sync_scopes: Vec<SyncScope>) -> ResolutionIn
 
 #[test]
 fn five_layer_precedence_and_monotonic_ceiling_narrowing() -> Result<(), ResolveError> {
-    let mut input = base_input(Mode::HostedTenant, vec![SyncScope::Metadata, SyncScope::Full]);
+    let mut input = base_input(
+        Mode::HostedTenant,
+        vec![SyncScope::Metadata, SyncScope::Full],
+    );
     input.tenant = Some(LayerOverride {
         name: "tenant-acme".to_owned(),
         behavior: Behavior {
