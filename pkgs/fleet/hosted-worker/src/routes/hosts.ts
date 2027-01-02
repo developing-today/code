@@ -3,7 +3,7 @@
 // Desktop Commander dispatch, and agent tool execution.
 
 import { assertCallerTenancy, authenticate, authorizeRoute, type AuthDeps, type CallerContext } from "../auth.ts";
-import { readJsonBody } from "../body.ts";
+import { readBodyText, readJsonBody } from "../body.ts";
 import type { AuthenticateHostClientResult, McpxClientHostConfig } from "../config.ts";
 import { FailClosed } from "../errors.ts";
 import {
@@ -321,6 +321,29 @@ const POOL_PREVIEW_RE = /^\/v1\/pools\/([^/]+)\/select-preview$/;
 const AGENT_SESSION_RE = /^\/v1\/agents\/sessions\/([^/]+)$/;
 const AGENT_SESSION_ACTION_RE = /^\/v1\/agents\/sessions\/([^/]+)\/(messages|prompt|interrupt)$/;
 
+async function readJsonObjectBody(req: Request): Promise<Record<string, unknown>> {
+  const parsed: unknown = await readJsonBody(req);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+async function readOptionalJsonObjectBody(req: Request): Promise<Record<string, unknown>> {
+  const rawText = (await readBodyText(req)).trim();
+  if (rawText === "") return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new FailClosed(400, "invalid_body", "request body is not valid JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function typedCommanderRoute(path: string, op: TypedCommanderOp): RouteDef {
   return {
     method: "POST",
@@ -328,11 +351,8 @@ function typedCommanderRoute(path: string, op: TypedCommanderOp): RouteDef {
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const parsed: unknown = await readJsonBody(req);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
-      }
-      const res = await dispatchTypedCommander(deps, op, parsed as Record<string, unknown>);
+      const parsed = await readJsonObjectBody(req);
+      const res = await dispatchTypedCommander(deps, op, parsed);
       return json(res.body, res.status);
     },
   };
@@ -357,9 +377,8 @@ export const routes: RouteDef[] = [
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const raw = (await readJsonBody(req)) as Record<string, unknown>;
-      const { client_secret: _strippedSecret, ...body } =
-        raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+      const raw = await readJsonObjectBody(req);
+      const { client_secret: _strippedSecret, ...body } = raw;
       if (!body?.hostname || typeof body.hostname !== "string") {
         throw new FailClosed(400, "invalid_body", "hostname is required");
       }
@@ -384,7 +403,7 @@ export const routes: RouteDef[] = [
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const res = await dispatchHostAction(deps, {
         host: typeof body.host === "string" ? body.host : undefined,
         pool: typeof body.pool === "string" ? body.pool : undefined,
@@ -417,7 +436,7 @@ export const routes: RouteDef[] = [
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const res = await dispatchHostAction(deps, {
         host: typeof body.host === "string" ? body.host : undefined,
         pool: typeof body.pool === "string" ? body.pool : undefined,
@@ -505,7 +524,7 @@ export const routes: RouteDef[] = [
       const store = hostsStoreFrom(deps);
       const host = await store.findHostByName(id);
       if (!host) throw new FailClosed(404, "host_not_found", `host '${id}' not found`);
-      const patch = (await readJsonBody(req)) as Record<string, unknown>;
+      const patch = await readJsonObjectBody(req);
       if (typeof patch.display_name === "string") host.display_name = patch.display_name.trim();
       if (typeof patch.enabled === "boolean") host.enabled = patch.enabled;
       if (
@@ -578,11 +597,8 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const id = pathSeg(new URL(req.url).pathname, 3);
-      const parsed: unknown = await readJsonBody(req);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
-      }
-      const host = await applyHostTransportSet(hostsStoreFrom(deps), id, parsed as Record<string, unknown>);
+      const parsed = await readJsonObjectBody(req);
+      const host = await applyHostTransportSet(hostsStoreFrom(deps), id, parsed);
       return json({ ok: true, host });
     },
   },
@@ -793,8 +809,8 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const id = pathSeg(new URL(req.url).pathname, 3);
-      const body = (await readJsonBody(req).catch(() => ({}))) as { capability?: unknown };
-      const cap = typeof body?.capability === "string" && body.capability.trim() ? body.capability.trim() : undefined;
+      const body = await readOptionalJsonObjectBody(req);
+      const cap = typeof body.capability === "string" && body.capability.trim() ? body.capability.trim() : undefined;
       const result = await runCapabilitySelfTest(deps, id, cap);
       if (!result) throw new FailClosed(404, "host_not_found", `host '${id}' not found`);
       return json({ ok: true, host_id: result.host.host_id, results: result.results });
@@ -808,7 +824,7 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const id = pathSeg(new URL(req.url).pathname, 3);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const res = await dispatchHostAction(deps, {
         host: id,
         action: "configure",
@@ -909,7 +925,7 @@ export const routes: RouteDef[] = [
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const rawName = typeof body.name === "string" ? body.name.trim() : "";
       const rawId = typeof body.pool_id === "string" ? body.pool_id.trim() : rawName;
       if (!rawId) throw new FailClosed(400, "invalid_body", "pool_id or name is required");
@@ -963,7 +979,7 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const id = pathSeg(new URL(req.url).pathname, 3);
-      const patch = (await readJsonBody(req)) as Record<string, unknown>;
+      const patch = await readJsonObjectBody(req);
       const pool = await applyPoolUpdate(hostsStoreFrom(deps), id, patch);
       return json({ ok: true, pool });
     },
@@ -992,7 +1008,7 @@ export const routes: RouteDef[] = [
       const store = hostsStoreFrom(deps);
       const pool = await store.getPool(poolId);
       if (!pool) throw new FailClosed(404, "pool_not_found", `pool '${poolId}' not found`);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const hostId = typeof body.host_id === "string" ? body.host_id.trim() : "";
       if (!hostId) throw new FailClosed(400, "invalid_body", "host_id is required");
       const existing = pool.members.find((m) => m.host_id === hostId);
@@ -1042,14 +1058,13 @@ export const routes: RouteDef[] = [
       const url = new URL(req.url);
       const poolId = pathSeg(url.pathname, 3);
       const hostId = pathSeg(url.pathname, 5);
+      const body = await readOptionalJsonObjectBody(req);
       let drained = true;
-      try {
-        const raw: unknown = await readJsonBody(req);
-        if (raw && typeof raw === "object" && !Array.isArray(raw) && typeof (raw as Record<string, unknown>).drained === "boolean") {
-          drained = (raw as Record<string, unknown>).drained as boolean;
+      if (body.drained !== undefined) {
+        if (typeof body.drained !== "boolean") {
+          throw new FailClosed(400, "invalid_body", "drained must be a boolean");
         }
-      } catch {
-        // Empty body defaults to drained = true
+        drained = body.drained;
       }
       const pool = await applyPoolMemberDrain(hostsStoreFrom(deps), poolId, hostId, drained);
       return json({ ok: true, pool });
@@ -1088,7 +1103,7 @@ export const routes: RouteDef[] = [
     door: "hosts",
     handler: async (req, ctx, deps) => {
       caller(ctx);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const res = await dispatchHostAction(deps, {
         host: typeof body.host === "string" ? body.host : undefined,
         pool: typeof body.pool === "string" ? body.pool : undefined,
@@ -1201,7 +1216,7 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const agentSessionId = pathSeg(new URL(req.url).pathname, 4);
-      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const body = await readJsonObjectBody(req);
       const res = await dispatchHostAction(deps, {
         host: typeof body.host === "string" ? body.host : undefined,
         pool: typeof body.pool === "string" ? body.pool : undefined,
@@ -1231,7 +1246,7 @@ export const routes: RouteDef[] = [
     handler: async (req, ctx, deps) => {
       caller(ctx);
       const agentSessionId = pathSeg(new URL(req.url).pathname, 4);
-      const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+      const body = await readOptionalJsonObjectBody(req);
       const res = await dispatchHostAction(deps, {
         host: typeof body.host === "string" ? body.host : undefined,
         pool: typeof body.pool === "string" ? body.pool : undefined,

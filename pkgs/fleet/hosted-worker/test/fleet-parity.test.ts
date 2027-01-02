@@ -966,3 +966,87 @@ test("oracle: HTTP parity routes for /v1/bridge/*, /v1/kv/*, /v1/queue/*, and /v
   assert.equal(aeOpenBody.ok, false);
   assert.equal(aeOpenBody.exit, 2);
 });
+
+test("oracle: PATCH /v1/pools/:id and POST /v1/pools/:id/members/:host_id/drain reject non-object and malformed JSON with 400 without mutating state", async () => {
+  const { deps, hostsStore, rpToken } = await makeParityHarness();
+  await hostsStore.upsertPool({
+    pool_id: "pool-strict",
+    name: "Strict Pool",
+    description: "original",
+    enabled: true,
+    auto_enroll: false,
+    max_session_age_sec: 1800,
+    required_capabilities: [],
+    wanted_capabilities: [],
+    excluded_capabilities: [],
+    members: [{ host_id: "host-strict-1", weight: 1, drained: false }],
+    rr_cursor: 0,
+    created_at: new Date(NOW_MS).toISOString(),
+    updated_at: new Date(NOW_MS).toISOString(),
+  });
+
+  // PATCH /v1/pools/:id must reject null, [], "str", and malformed JSON with 400
+  for (const rawBody of ["null", "[]", '"str"', "{bad json"]) {
+    const res = await dispatch(
+      bearerReq("/v1/pools/pool-strict", rpToken, {
+        method: "PATCH",
+        body: rawBody,
+      }),
+      deps,
+    );
+    assert.equal(res.status, 400, `PATCH /v1/pools/:id must return 400 for body ${rawBody}`);
+  }
+  const poolAfterBadPatch = await hostsStore.getPool("pool-strict");
+  assert.equal(poolAfterBadPatch?.name, "Strict Pool");
+  assert.equal(poolAfterBadPatch?.description, "original");
+
+  // POST /v1/pools/:id/members/:host_id/drain must reject malformed JSON, non-objects, and non-boolean drained with 400 WITHOUT mutating drain state
+  for (const rawBody of ["{bad json", "null", "[]", '"str"', JSON.stringify({ drained: "yes" })]) {
+    const res = await dispatch(
+      bearerReq("/v1/pools/pool-strict/members/host-strict-1/drain", rpToken, {
+        method: "POST",
+        body: rawBody,
+      }),
+      deps,
+    );
+    assert.equal(res.status, 400, `POST /v1/pools/:id/members/:host_id/drain must return 400 for body ${rawBody}`);
+    const afterBad = await hostsStore.getPool("pool-strict");
+    assert.equal(
+      afterBad?.members[0]?.drained,
+      false,
+      `drain state must remain false after rejected body ${rawBody}`,
+    );
+  }
+
+  // Empty body defaults drained = true
+  const emptyDrainRes = await dispatch(
+    bearerReq("/v1/pools/pool-strict/members/host-strict-1/drain", rpToken, {
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(emptyDrainRes.status, 200);
+  const emptyDrainBody = (await emptyDrainRes.json()) as {
+    ok: boolean;
+    pool: { members: Array<{ host_id: string; drained: boolean }> };
+  };
+  assert.equal(emptyDrainBody.ok, true);
+  assert.equal(emptyDrainBody.pool.members[0]?.drained, true);
+
+  // Explicit { drained: false } undrains cleanly
+  const undrainRes = await dispatch(
+    bearerReq("/v1/pools/pool-strict/members/host-strict-1/drain", rpToken, {
+      method: "POST",
+      body: JSON.stringify({ drained: false }),
+    }),
+    deps,
+  );
+  assert.equal(undrainRes.status, 200);
+  const undrainBody = (await undrainRes.json()) as {
+    ok: boolean;
+    pool: { members: Array<{ host_id: string; drained: boolean }> };
+  };
+  assert.equal(undrainBody.ok, true);
+  assert.equal(undrainBody.pool.members[0]?.drained, false);
+});
+

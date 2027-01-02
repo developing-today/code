@@ -1296,6 +1296,10 @@ export async function applyPoolUpdate(
   poolId: string,
   patch: Record<string, unknown>,
 ): Promise<HostPool> {
+  const rawPatch: unknown = patch;
+  if (typeof rawPatch !== "object" || rawPatch === null || Array.isArray(rawPatch)) {
+    throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
+  }
   const pool = await store.getPool(poolId);
   if (!pool) throw new FailClosed(404, "pool_not_found", `pool '${poolId}' not found`);
   if (typeof patch.name === "string") pool.name = patch.name.trim();
