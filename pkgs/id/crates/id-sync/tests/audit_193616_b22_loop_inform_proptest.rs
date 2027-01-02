@@ -264,3 +264,7 @@ proptest! {
         prop_assert_eq!(verify_notice(&query, &bloated_dup), Err(NoticeError::EvidenceShape));
     }
 }
+
+// ABI.md drift audit (2027-01-02T17:23:35Z, base 77be6704dde8, model Gemini):
+// Pure-Rust proptest suite for id_sync::federation::slices::b22_loop_inform (LoopInformer, verify_notice, Arrival, NoticeKind, Refusal, NoticeError). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.

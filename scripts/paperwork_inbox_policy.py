@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import hashlib
 
+UNFILED_EXPORT_DIR = "inbox-unfiled"
+
 
 def digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
@@ -56,7 +58,26 @@ class Inbox:
             return {"ok": False, "refusal": "import-incomplete"}
         if not d["title"] or not d["tag"]:
             return {"ok": False, "refusal": "unconfirmed"}
-        if destination in existing_paths:
+        # Export paths are relative, canonical, and cannot overlap the
+        # reserved namespace for unfiled originals.
+        if (
+            not isinstance(destination, str)
+            or "\\" in destination
+            or "\x00" in destination
+            or any(part in ("", ".", "..") for part in destination.split("/"))
+            or destination.split("/")[0] == UNFILED_EXPORT_DIR
+        ):
+            return {"ok": False, "refusal": "invalid-destination"}
+        if destination in existing_paths or any(
+            other_id != doc_id
+            and other["filed_to"] is not None
+            and (
+                other["filed_to"] == destination
+                or destination.startswith(other["filed_to"] + "/")
+                or other["filed_to"].startswith(destination + "/")
+            )
+            for other_id, other in self.docs.items()
+        ):
             return {"ok": False, "refusal": "would-overwrite-original"}
         d["filed_to"] = destination
         return {"ok": True}
@@ -75,7 +96,9 @@ class Inbox:
         hits = [
             i
             for i, d in self.docs.items()
-            if not d["denied"] and query.lower() in (d["title"] or d["name"]).lower()
+            if d["complete"]
+            and not d["denied"]
+            and query.lower() in (d["title"] or d["name"]).lower()
         ]
         return {
             "count": len(hits),
@@ -86,21 +109,28 @@ class Inbox:
         return [
             {
                 "id": i,
-                "path": d["filed_to"] or d["name"],
+                "path": d["filed_to"] or f"{UNFILED_EXPORT_DIR}/{i}",
+                "original_name": d["name"],
                 "hash": d["hash"],
                 "title": d["title"],
                 "tag": d["tag"],
             }
             for i, d in sorted(self.docs.items())
-            if not d["denied"]
+            if d["complete"] and not d["denied"]
         ]
 
     @staticmethod
     def verify_manifest(manifest, files):
         """files: {path: content} in the clean directory."""
         errors = []
+        seen_paths = set()
         for entry in manifest:
-            content = files.get(entry["path"])
+            path = entry["path"]
+            if path in seen_paths:
+                errors.append(f"duplicate-path:{path}")
+                continue
+            seen_paths.add(path)
+            content = files.get(path)
             if content is None:
                 errors.append(f"missing:{entry['path']}")
             elif digest(content) != entry["hash"]:
