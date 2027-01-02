@@ -3,7 +3,9 @@ name: atlas summaries
 # CI tier policy: see .github/ci-policy.md
 #
 # #37138 summaries lane: after-the-fact Atlas record summaries,
-# hosted. Every 6 hours a bounded batch of shareable/personal chunk
+# hosted. Every 6 hours (03:37/09:37/15:37/21:37 UTC, staggered 3 h
+# from atlas-enrichment so the two Workers AI loops never overlap)
+# a bounded batch of shareable/personal chunk
 # records lacking a summary is summarized with Workers AI
 # granite-4.0-h-micro via the cf CLI (free-allocation neuron cap in
 # summaries.py; no GCP spend) and written back as task='summary'
@@ -18,13 +20,13 @@ on:
     inputs:
       max_jobs:
         description: "Max records this run"
-        default: "500"
+        default: "250"
       dry_run:
         description: "Dry run (no provider calls, no writes)"
         type: boolean
         default: false
   schedule:
-    - cron: "47 */6 * * *"
+    - cron: "37 3,9,15,21 * * *"
 
 permissions:
   contents: read
@@ -45,7 +47,7 @@ jobs:
           persist-credentials: false
       - name: Run the summaries unit tests
         working-directory: scripts/atlas/enrichment
-        run: python3 -m unittest test_summaries test_enrich -v
+        run: python3 -m unittest test_summaries test_enrich test_audit -v
       - name: Install pinned cf CLI
         run: |
           set -euo pipefail
@@ -79,7 +81,7 @@ jobs:
       - name: Run summaries batch
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
-          MAX_JOBS: ${{ inputs.max_jobs || '500' }}
+          MAX_JOBS: ${{ inputs.max_jobs || '250' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
@@ -87,10 +89,12 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
           python3 scripts/atlas/enrichment/summaries.py run \
             --max-jobs "$MAX_JOBS" \
-            --max-neurons-per-run 6000 \
+            --max-neurons-per-run 1000 \
             --parallel 12 \
             $extra
       - name: Census after
         env:
           CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
         run: python3 scripts/atlas/enrichment/summaries.py census
+      - name: Audit (coverage, violations must be 0, stale stamps)
+        run: python3 scripts/atlas/enrichment/audit.py

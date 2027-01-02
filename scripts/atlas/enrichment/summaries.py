@@ -25,8 +25,10 @@ Provider: Workers AI via the `cf` CLI only (wrangler is banned),
 model @cf/ibm-granite/granite-4.0-h-micro — the cheapest credible
 text-generation model in the catalog at check time (2027-01-02:
 $0.017/M input, $0.112/M output tokens). No GCP spend. Spend is
-capped in neurons (--max-neurons-per-run, default 8000, inside the
-10,000/day free allocation); estimated neurons are reserved before
+capped in neurons (--max-neurons-per-run; the scheduled loop passes
+1000, this lane's allocation of 4,000/day of the 10,000/day free
+allocation -- classify 4,000/day, 2,000/day reserve; see
+doc/fleet-schedule-registry.md); estimated neurons are reserved before
 each call and actual usage.neurons from the provider response is
 recorded per row. Cap exhaustion stops leasing cleanly.
 

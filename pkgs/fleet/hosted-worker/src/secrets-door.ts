@@ -389,11 +389,18 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
-    // #37138: hosted Atlas enrichment batch. Reads the Atlas Turso
-    // write token and the Workers AI inference token over OIDC.
+    // #37138: hosted Atlas enrichment batch. Reads the internal
+    // content-store Turso token and the Workers AI-capable
+    // Cloudflare token over OIDC (lane-8 audit 2027-01-02:
+    // turso.atlas-rw-token 404s on the scan shards and
+    // cloudflare.api-token-ai-inference is revoked/absent; both
+    // names below are verified live by the summaries lane).
     workflow: "atlas-enrichment.yml",
     events: ["workflow_dispatch", "schedule"],
-    names: ["turso.atlas-rw-token", "cloudflare.api-token-ai-inference"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+    ],
   },
   {
     // #37138 summaries lane: hosted Atlas record summaries. Reads

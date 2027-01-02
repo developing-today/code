@@ -20,9 +20,22 @@ run cleanly; the next scheduled run resumes because records are keyed
 by content_hash and already-enriched chunks are anti-joined out.
 
 Secrets arrive by environment only, fetched per run over Actions OIDC
-from the Secrets Door (names: turso.atlas-rw-token,
-cloudflare.api-token-ai-inference). Values are never logged; output is
+from the Secrets Door (names: turso.atlas-core-internal-content-token,
+cloudflare.api-token-web-search). Values are never logged; output is
 counts only.
+
+Target store (lane-8 audit, 2027-01-02): the canonical internal
+content store, not the fleet-repos scan shards. The originally merged
+shard list could never run: turso.atlas-rw-token 404s on those shards
+(per-shard tokens would be needed for all 28 internal shards) and
+cloudflare.api-token-ai-inference is revoked. The content store holds
+every eligible chunk (533,758 personal at audit), its token is already
+granted to the summaries lane, and stamps land beside summary stamps
+in the same enrichment_records table. Neuron budget: this lane is
+allocated 1,000 neurons/run x 4 runs/day = 4,000/day of the 10,000/day
+Workers AI free allocation (summaries 4,000/day, 2,000/day reserve
+for search reranking, manual runs, and embeddings bursts); see
+doc/fleet-schedule-registry.md.
 """
 
 from __future__ import annotations
@@ -44,11 +57,7 @@ MODEL_ID = "@cf/cloudflare/clef-flash"
 NEURONS_PER_MTOK = 3455
 USD_PER_MTOK = 0.038
 ELIGIBLE = ("shareable", "personal")
-DEFAULT_SHARDS = [
-    "atlas-core-internal-fleet-repos-01",
-    "atlas-core-internal-fleet-repos-02",
-    "atlas-core-internal-fleet-repos-03",
-]
+DEFAULT_SHARDS = ["atlas-core-internal-content"]
 TOPICS = [
     "fleet-repos", "work-engineering", "agent-tooling", "finances",
     "infra-nix", "models-and-plans", "content", "security",
@@ -220,18 +229,34 @@ def census(db: Turso) -> dict:
         "SELECT sensitivity, COUNT(*) AS n FROM chunks GROUP BY sensitivity"
     )
     out = {str(r["sensitivity"]): r["n"] for r in rows}
+    out["eligible"] = sum(n for s, n in out.items() if s in ELIGIBLE)
     try:
         rec = db.execute(
-            "SELECT COUNT(*) AS n FROM enrichment_records WHERE task = ?",
+            "SELECT COUNT(DISTINCT e.content_hash) AS n "
+            "FROM enrichment_records e "
+            "JOIN chunks c ON c.content_hash = e.content_hash "
+            "WHERE e.task = ? AND c.sensitivity IN ('shareable','personal')",
             [TASK],
         )
         out["enriched"] = rec[0]["n"]
+        viol = db.execute(
+            "SELECT COUNT(*) AS n FROM enrichment_records "
+            "WHERE task = ? AND sensitivity NOT IN ('shareable','personal')",
+            [TASK],
+        )
+        out["violations"] = viol[0]["n"]
     except RuntimeError:
         out["enriched"] = 0
+        out["violations"] = 0
+    out["remaining_eligible"] = out["eligible"] - out["enriched"]
+    out["coverage_pct"] = (
+        round(100.0 * out["enriched"] / out["eligible"], 4)
+        if out["eligible"] else 100.0
+    )
     return out
 
 
-def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
+def run_shard(db: Turso, args, run_id: str, budget: dict, limit: int) -> dict:
     stats = {"leased": 0, "done": 0, "failed": 0, "skipped_cap": 0}
     if not args.dry_run:
         for ddl in DDL:
@@ -245,12 +270,12 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
                  AND e.task = ? AND e.task_version = ?
                  AND e.schema_hash = ?)
            ORDER BY c.id DESC LIMIT ?""",
-        [TASK, TASK_VERSION, SCHEMA_HASH, args.max_jobs],
+        [TASK, TASK_VERSION, SCHEMA_HASH, limit],
     ) if not args.dry_run else db.execute(
         """SELECT content_hash, text, sensitivity FROM chunks
            WHERE sensitivity IN ('shareable','personal')
            ORDER BY id DESC LIMIT ?""",
-        [args.max_jobs],
+        [limit],
     )
     for row in rows:
         if not eligible(row["sensitivity"]):
@@ -258,10 +283,9 @@ def run_shard(db: Turso, args, run_id: str, budget: dict) -> dict:
         tokens = est_tokens(row["text"] or "")
         neurons = est_neurons(tokens)
         usd = tokens * USD_PER_MTOK / 1_000_000
-        if (
-            budget["neurons"] + neurons > args.max_neurons_per_run
-            or budget["usd"] + usd > args.max_usd_per_run + 1e-9
-            and args.max_usd_per_run > 0
+        if budget["neurons"] + neurons > args.max_neurons_per_run or (
+            args.max_usd_per_run > 0
+            and budget["usd"] + usd > args.max_usd_per_run + 1e-9
         ):
             stats["skipped_cap"] += 1
             break
@@ -324,7 +348,8 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=["census", "run"])
     p.add_argument("--shards", default=",".join(DEFAULT_SHARDS))
     p.add_argument("--max-jobs", type=int, default=200)
-    p.add_argument("--max-neurons-per-run", type=int, default=8000)
+    p.add_argument("--max-neurons-per-run", type=int, default=1000,
+                   help="lane allocation: 1000/run x 4/day = 4000/day")
     p.add_argument("--max-usd-per-run", type=float, default=0.0,
                    help="0 = free-allocation-only (neuron cap binds)")
     p.add_argument("--account-id",
@@ -349,7 +374,10 @@ def main(argv=None) -> int:
         if args.command == "census":
             print(json.dumps({"shard": name, **census(db)}))
         else:
-            stats = run_shard(db, args, run_id, budget)
+            remaining = args.max_jobs - total["leased"]
+            if remaining <= 0:
+                break
+            stats = run_shard(db, args, run_id, budget, remaining)
             print(json.dumps({"shard": name, **stats}))
             for k in total:
                 total[k] += stats[k]
