@@ -19,7 +19,10 @@ on:
     inputs:
       max_records:
         description: "Max GitHub records this run"
-        default: "200"
+        default: "1000"
+      since:
+        description: "Override watermark (ISO8601 Z; recovery replay, never regresses stored watermark)"
+        default: ""
       dry_run:
         description: "Dry run (fetch + anti-join only, no writes)"
         type: boolean
@@ -67,11 +70,13 @@ jobs:
       - name: Land the GitHub estate delta
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          MAX_RECORDS: ${{ inputs.max_records || '200' }}
+          MAX_RECORDS: ${{ inputs.max_records || '1000' }}
+          SINCE: ${{ inputs.since || '' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           set -euo pipefail
           extra=""
           if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
+          if [ -n "$SINCE" ]; then extra="$extra --since $SINCE"; fi
           python3 scripts/atlas/ingestion/publish.py run \
             --max-records "$MAX_RECORDS" $extra
