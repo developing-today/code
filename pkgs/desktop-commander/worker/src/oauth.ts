@@ -607,22 +607,27 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
 // expiry), so revocation/deletion in KV takes effect within a
 // minute in a warm isolate — the same order as KV's own edge-cache
 // propagation. Negative results are never cached.
-const accessTokenCache = new Map<string, number>();
+const accessTokenCache = new WeakMap<object, Map<string, number>>();
 const ACCESS_TOKEN_CACHE_MS = 60_000;
 
 export async function isValidAccessToken(env: OAuthEnv, token: string): Promise<boolean> {
   if (!token || /[\s\x00-\x1f\x7f]/.test(token)) return false;
   const key = `at:${await sha256Hex(token)}`;
   const now = Date.now();
-  const cachedUntil = accessTokenCache.get(key);
+  let cache = accessTokenCache.get(env.OAUTH_KV);
+  if (!cache) {
+    cache = new Map();
+    accessTokenCache.set(env.OAUTH_KV, cache);
+  }
+  const cachedUntil = cache.get(key);
   if (cachedUntil !== undefined && cachedUntil > now) return true;
   const record = await env.OAUTH_KV.get<TokenRecord>(key, "json");
   const valid = record !== null && record.exp > Math.floor(now / 1000);
   if (valid) {
-    if (accessTokenCache.size > 1024) accessTokenCache.clear();
-    accessTokenCache.set(key, Math.min(now + ACCESS_TOKEN_CACHE_MS, record.exp * 1000));
+    if (cache.size > 1024) cache.clear();
+    cache.set(key, Math.min(now + ACCESS_TOKEN_CACHE_MS, record.exp * 1000));
   } else {
-    accessTokenCache.delete(key);
+    cache.delete(key);
   }
   return valid;
 }
