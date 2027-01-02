@@ -17,7 +17,10 @@ Oracles, per the testing doctrine:
   page fetched, watermark never jumps over an untaken record;
 * batching: landing N records costs O(N/BATCH) pipeline calls per
   store, not O(N) round-trips (counting-wrapper oracle), and every
-  chunk still lands exactly once.
+  chunk still lands exactly once;
+* census freshness: census reports the stored watermark (the hourly
+  loop's currency oracle), and reports None — never raises — before
+  any watermark table exists.
 """
 
 import unittest
@@ -194,6 +197,17 @@ class PaginationWatermark(unittest.TestCase):
         all_ts = sorted([i["updated_at"] for i in issues]
                         + [c["updated_at"] for c in comments])
         self.assertEqual(taken, all_ts[:200])  # nothing skipped
+
+
+class CensusWatermark(unittest.TestCase):
+    def test_census_reports_watermark_and_tolerates_absent_table(self):
+        shard, content, keyword = make_stores()
+        # No ingest_watermarks table yet: None, not an exception.
+        self.assertIsNone(publish.census(shard, content, keyword)["watermark"])
+        publish.set_watermark(shard, "github:o/r", "2027-01-02T12:43:54Z")
+        out = publish.census(shard, content, keyword, repo="o/r")
+        self.assertEqual(out["watermark"], "2027-01-02T12:43:54Z")
+        self.assertEqual(out["shard"], 1)
 
 
 if __name__ == "__main__":

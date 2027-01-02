@@ -452,7 +452,10 @@ def get_watermark(shard, source: str) -> str | None:
         rows = shard.execute(
             "SELECT watermark FROM ingest_watermarks WHERE source = ?",
             [source])
-    except RuntimeError:
+    except (RuntimeError, sqlite3.Error):
+        # Turso surfaces a missing table as RuntimeError (named HTTP
+        # error); the SQLite store raises sqlite3.Error. Both mean
+        # "no watermark stored yet", not a failed read.
         return None
     return rows[0]["watermark"] if rows else None
 
@@ -552,7 +555,7 @@ def github_records(token: str, repo: str, since: str,
 
 # ----------------------------------------------------------------- main
 
-def census(shard, content, keyword) -> dict:
+def census(shard, content, keyword, repo: str = DEFAULT_REPO) -> dict:
     out = {}
     for name, db in (("shard", shard), ("content", content),
                      ("keyword", keyword)):
@@ -562,8 +565,11 @@ def census(shard, content, keyword) -> dict:
             "SELECT vec_state, COUNT(*) AS n FROM ingest_ledger "
             "GROUP BY vec_state")
         out["ledger"] = {r["vec_state"]: r["n"] for r in rows}
-    except RuntimeError:
+    except (RuntimeError, sqlite3.Error):
         out["ledger"] = {}
+    # Freshness read-back: counts alone cannot show whether the hourly
+    # loop is current; the stored watermark can (cycle-4 lane 1).
+    out["watermark"] = get_watermark(shard, f"github:{repo}")
     return out
 
 
@@ -576,7 +582,9 @@ def main(argv=None) -> int:
     p.add_argument("--keyword", default=DEFAULT_KEYWORD)
     p.add_argument("--since", default=None,
                    help="override watermark (ISO8601 Z)")
-    p.add_argument("--max-records", type=int, default=200)
+    # Default matches the hourly workflow bound (atlas-ingestion.yml);
+    # a stale 200 here made manual runs drain at 1/5 the hosted rate.
+    p.add_argument("--max-records", type=int, default=1000)
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
 
@@ -599,7 +607,7 @@ def main(argv=None) -> int:
         return 2
 
     if args.command == "census":
-        print(json.dumps(census(shard, content, keyword)))
+        print(json.dumps(census(shard, content, keyword, args.repo)))
         return 0
 
     gh_token = os.environ.get("GITHUB_TOKEN", "")
@@ -621,7 +629,7 @@ def main(argv=None) -> int:
     print(json.dumps({"source": source, "since": since,
                       "watermark": watermark, "dry_run": args.dry_run,
                       **stats}))
-    print(json.dumps(census(shard, content, keyword)))
+    print(json.dumps(census(shard, content, keyword, args.repo)))
     return 0
 
 
