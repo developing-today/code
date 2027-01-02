@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 class AtlasReleaseTests(unittest.TestCase):
     def test_workflow_only_selects_the_reader(self):
         workflow = (HERE.parents[3] / ".github/workflows/id-explorer-deploy.yml").read_text()
-        self.assertIn("LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}", workflow)
+        self.assertIn("LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'true' }}", workflow)
         self.assertNotIn("LAUNCHPAD_ATLAS_DOOR", workflow)
         self.assertNotIn("secrets.LAUNCHPAD_ATLAS_", workflow)
 
