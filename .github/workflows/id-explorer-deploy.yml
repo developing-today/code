@@ -1128,7 +1128,9 @@ jobs:
         env:
           RECOVERED_WEB: ${{ steps.recovery.outputs.live }}
           # Only the session reader is selectable. Door credentials stay on the server.
-          LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}
+          # Atlas is enabled by default (#31062); set the repository variable
+          # to 'false' to disable it for a release build.
+          LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'true' }}
 
       - name: Attest and generate SBOM for unsigned Launchpad signing input
         uses: ./.github/actions/attest-and-sbom

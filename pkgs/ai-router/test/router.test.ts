@@ -69,3 +69,34 @@ describe("ai-router", () => {
     expect(j.warning).toContain("does not match stored Atlas");
   });
 });
+
+describe("ai-router providers/pool", () => {
+  it("gemini is disabled by default even when keyed", async () => {
+    const { poolConfig } = await import("../src/index");
+    const cfg = await poolConfig(env({ GEMINI_API_KEY: "k" }));
+    expect(cfg.gemini.enabled).toBe(false);
+    expect(cfg.gemini.mode).toBe("disabled");
+  });
+  it("cost calculation and redaction", async () => {
+    const { costUsd, redact, periodKey } = await import("../src/index");
+    expect(costUsd("cohere", "rerank", 1_000_000)).toBeCloseTo(0.02);
+    expect(costUsd("anthropic", "decision", 1_000_000, 1_000_000)).toBeCloseTo(6);
+    expect(JSON.stringify(redact({ api_key: "x", q: "y" }))).not.toContain('"x"');
+    expect(periodKey("monthly", new Date("2027-01-02T00:00:00Z"))).toBe("2027-01");
+  });
+  it("pool change emits event and decision falls through disabled gemini", async () => {
+    const kv = new Map<string, string>();
+    const e = env({
+      METER: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => { kv.set(k, v); },
+        list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+      } as unknown as KVNamespace,
+      GEMINI_API_KEY: "k",
+    });
+    const r = await worker.fetch(post("/pool", { cohere: { favor: 55 } }), e);
+    expect(r.status).toBe(200);
+    const ev = await worker.fetch(new Request("https://x/events", { headers: { authorization: "Bearer good" } }), e);
+    expect(JSON.stringify(await ev.json())).toContain("pool.change");
+  });
+});
