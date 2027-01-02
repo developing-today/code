@@ -14,7 +14,7 @@ fn non_publish_key() -> impl Strategy<Value = String> {
             indices
                 .into_iter()
                 .map(|index| char::from(NON_PUBLISH_KEY_CHARS[usize::from(index)]))
-                .collect()
+                .collect::<String>()
         })
         .prop_filter("must not start with publish-state prefix", |k| {
             !k.starts_with(RECORD_KEY_PREFIX)
