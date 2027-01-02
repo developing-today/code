@@ -6,7 +6,7 @@ require (
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
-	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
+	github.com/creack/pty v1.1.25
 	github.com/mattn/go-runewidth v0.0.34
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
