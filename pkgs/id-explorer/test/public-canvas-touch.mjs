@@ -8,11 +8,14 @@ import { TAP_CASES } from "./tap-browser.mjs";
 
 const args=process.argv.slice(2);
 const candidateMorris=args[0]==="--candidate-morris";
-if(candidateMorris) args.shift();
+const candidatePairs=args[0]==="--candidate-pairs";
+const candidate=candidateMorris || candidatePairs;
+if(candidate) args.shift();
 const version = parseArgs(args);
 // Candidate-only browser rehearsal: serve exactly one local renderer
 // module in this isolated page. Actual-public mode never overrides assets.
-const overlay = candidateMorris ? await readFile(new URL("../player/club/boards.mjs",import.meta.url)) : null;
+const overlayPath=candidateMorris?"boards.mjs":"cards.mjs";
+const overlay = candidate ? await readFile(new URL("../player/club/"+overlayPath,import.meta.url)) : null;
 let overlayLoads=0;
 const origin = "https://id-launchpad.developing-today.workers.dev";
 const get = async path => {
@@ -29,7 +32,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-cor
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const receipts = [];
 try {
-  for (const [id, steps] of (candidateMorris ? TAP_CASES.filter(([id])=>id==="morris-mill") : TAP_CASES)) {
+  for (const [id, steps] of (candidate ? TAP_CASES.filter(([id])=>id===(candidateMorris?"morris-mill":"pairs-parlor")) : TAP_CASES)) {
     const entries = catalog.filter(row => row.id === id);
     assert.equal(entries.length, 1, id);
     const entry = entries[0];
@@ -47,7 +50,7 @@ try {
           blocked.push({ method: req.method(), path: new URL(req.url()).pathname });
           return route.abort();
         }
-        if (overlay && new URL(req.url()).pathname === "/try/player/club/boards.mjs") {
+        if (overlay && new URL(req.url()).pathname === "/try/player/club/"+overlayPath) {
           overlayLoads++;
           return route.fulfill({status:200,contentType:"text/javascript",body:overlay});
         }
@@ -139,7 +142,7 @@ try {
   }
 } finally { await browser.close(); }
 for (const r of receipts) console.log(JSON.stringify(r));
-if(candidateMorris) {
+if(candidate) {
   assert.ok(overlayLoads>=2,"candidate renderer not loaded in both contexts");
-  console.log("CANDIDATE_MORRIS_TOUCH_OK", receipts.length, digest(overlay));
+  console.log(candidateMorris?"CANDIDATE_MORRIS_TOUCH_OK":"CANDIDATE_PAIRS_TOUCH_OK", receipts.length, digest(overlay));
 } else console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
