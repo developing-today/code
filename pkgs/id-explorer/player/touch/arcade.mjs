@@ -168,6 +168,12 @@ export const arcade = {
   },
   "tetromino-well"({ r, text }) {
     const rows = rowsOf(text, /^ ?\d+\|([^|]{10})\|/), over = r.topped_out || r.phase !== "in_progress";
+    // Match the ordinary hold deck's horizontal DAS/ARR. Rotation and
+    // hard drop are one command per press, not repeated cursor travel.
+    const directions = pad(["q", "a", "drop", "d"], { stick: "2way-x", repeat: 160, mid: key("↺", "z", { name: "Turn the other way" }) });
+    directions.items = directions.items.map(item => ["a", "d"].includes(item.do)
+      ? { ...item, repeat: 160, repeatStart: 210 }
+      : { ...item, repeat: 0 });
     return {
       arcade: true,
       status: `${over ? "Game over · " : ""}${plural(r.score, "point")} · ${plural(r.lines, "line")}`,
@@ -175,7 +181,8 @@ export const arcade = {
       shown: rows.length ? undefined : text,
       notes: [`Now ${r.current_piece}, then ${r.next_three.join(", ")}`],
       groups: [over ? keys(again("Try again", "retry"), key("Start over", "reset"))
-        : pad(["q", "a", "drop", "d"], { stick: "2way-x", repeat: 130, mid: key("↺", "z", { name: "Turn the other way" }) }), !over && keys(key("Restart", "retry"))].filter(Boolean),
+        : r.paused ? keys(key("Resume", "resume")) : directions,
+        !over && !r.paused && keys(key("Pause", "pause"), key("Restart", "retry"))].filter(Boolean),
       guide: "▲ turns the piece, ▼ drops it. Fill whole rows to clear them.",
     };
   },
