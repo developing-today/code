@@ -33,6 +33,7 @@ const { draw: drawPlayhouse } = await import("../player/club/playhouse.mjs");
 const { extractTextGrid } = await import("../player/club/grid-canvas.mjs");
 const { wireBoard } = await import("../player/club/tap.mjs");
 const { thumbnail } = await import("../player/club/gallery.mjs");
+const { clubBoard } = await import("../player/club/view.mjs");
 
 function makeRecorder(canvas = null) {
   const calls = [];
@@ -478,4 +479,35 @@ test("Lantern Boxes parses every guest preset with exact edge order and safe tap
     assert.equal(drawBoards(malformed._rec.c,"lantern-boxes",bad),false);
     assert.deepEqual(malformed.midwayFigures,[]);
   }
+});
+
+
+test("Fleet Five illustrated canvas retains the entire visible tactical text and falls back on help",()=>{
+  const box=s=>"| "+s.padEnd(74)+" |";
+  const row=(left,right)=>box(left.padEnd(36)+" | "+right+" | fleet");
+  const lines=["+----+",box("FLEET FIVE [HARBOR] Seed 0 Cargo 0/14"),
+    box("GOAL: Bank 14 cargo"),"+----+",box("Voy 1/3 Petrel Roll 1/3"),box("Rival 2"),"+----+",
+    row(" D1     D2     D3     D4     D5","ROLES      "),
+    row(".---.  .---.  .---.  .---.  .---.","[-] Ship  6 "),
+    row(["[|2|]"," |5| "," |3| "," |5| "," |5| "].join("  "),"[+] Capt  5 "),
+    row("'---'  '---'  '---'  '---'  '---'","[-] Crew  4 "),
+    row(Array(5).fill("  .  ").join("  "),"Cargo: 0    "),
+    row("  ^                               ","Hold: 0/5   "),"+----+"];
+  const original=lines.join("\n"), prevDoc=globalThis.document;
+  globalThis.document={createElement:makeMockEl};
+  try {
+    const render=clubBoard("fleet-five",()=>{});
+    const pre=makeMockEl("pre");pre.textContent=original;
+    assert.equal(render(pre,"fleet-five","dice",true),true);
+    assert.equal(pre._children.length,2);
+    assert.ok(pre.querySelector("canvas")?.classList.contains("selectable"));
+    assert.equal(pre._children[1],original,"full original tactical dashboard remains visible");
+    const textOnly=makeMockEl("pre");textOnly.textContent=original;
+    assert.equal(render(textOnly,"fleet-five","dice",false),true);
+    assert.equal(textOnly._children.length,0);
+    assert.equal(textOnly.textContent,original);
+    const help=makeMockEl("pre");help.textContent=box("FLEET FIVE - HELP");
+    assert.equal(render(help,"fleet-five","dice",true),false);
+    assert.equal(help._children.length,0);
+  } finally {globalThis.document=prevDoc;}
 });

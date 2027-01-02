@@ -6,6 +6,8 @@ export const TAP_CASES = [
   ["pairs-parlor", [[288,143,"ddsx"]]],
   ["fleet-five", [[150,213,"dx"],[150,262,"x"]]],
   ["pig-picnic", [[240,103,"x"]]],
+  ["shutter-nine", [[96,75,"dx"]]],
+  ["summit-dice", [[182,39,"a"],[298,39,"d"]]],
 ];
 
 // Replay the same deal with ordinary pad presses. Both the visible cursor

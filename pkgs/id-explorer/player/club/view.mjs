@@ -50,6 +50,13 @@ export function clubBoard(gameId,send) {
     const [first,last] = region;
     if (!Number.isInteger(first) || !Number.isInteger(last)
       || first<1 || last<first || last>=lines.length) return false;
+    // Fleet Five's tactical dashboard includes role, voyage, cargo and
+    // hold details in the same rows as the dice. Retain the full visible
+    // text alongside the optional canvas; do not undo the tactical UI.
+    if (id==="fleet-five") {
+      pre.replaceChildren(canvas,lines.join("\n"));
+      return true;
+    }
     const title=document.createElement("span");
     title.className="midway-title";
     title.textContent=lines[0];
