@@ -39,3 +39,7 @@ The full UNSURE list is in the private repo. In public terms, the unresolved cat
 - Sizes are apparent (`lstat` sums from a full walk, no symlink following), except the nix store (`du -sb`).
 - Symlink map excludes `nix-persist/` and `.git/` internals; 897 links at depth ≤4 — the bulk are toolchain shims and wrappers. The 13 load-bearing restore links are the root symlinks into `hatch-personal/` plus a handful of workspace/notes links (full map in private repo).
 - A raw name-scan for secret-pattern filenames produced ~12,223 hits, overwhelmingly library/cache false positives (e.g. `tokenizer*` files in node_modules); they were classified under their parent cache/repo class, not as individual secrets.
+
+## Fleet Schedule Registry
+
+Recurring sandbox, host, GitHub Actions, and Cloudflare Worker schedules are tracked in the [Fleet Schedule Registry](../fleet-schedule-registry.md).
