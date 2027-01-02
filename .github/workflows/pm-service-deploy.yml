@@ -173,6 +173,13 @@ jobs:
           bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0002_mcpx_clients.sql --yes
           bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0003_mcpx_access_tokens.sql --yes
           bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0004_mcpx_client_identity.sql --yes
+      - name: Ensure PM_AUTH_DB MCPX and enrollment tables (idempotent 0005)
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
+        working-directory: pm-stack/pm-service
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          bunx wrangler d1 execute PM_AUTH_DB --remote --file=migrations/0005_mcpx_ensure_tables.sql --yes
       - name: Stage FLEET_SECRETS_DOOR_TOKEN and FLEET_HOSTS_TOKEN via Fleet OIDC
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
         working-directory: pm-stack/pm-service
