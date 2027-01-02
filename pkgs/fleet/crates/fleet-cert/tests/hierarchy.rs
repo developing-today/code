@@ -1110,7 +1110,7 @@ fn ml_dsa_tier_chain_87_root_65_intermediate_44_leaf() {
             &load_bundle(&root_dir).unwrap(),
         ],
         TrustSelection::Pq,
-        ts(AT),
+        ts("2026-02-01T00:00:00Z"),
     )
     .unwrap();
     assert!(
