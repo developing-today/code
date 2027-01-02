@@ -12,7 +12,11 @@ use proptest::prelude::*;
 
 #[test]
 fn sync_direction_and_custody_wire_states_round_trip() {
-    for dir in [SyncDirection::Push, SyncDirection::Pull, SyncDirection::Both] {
+    for dir in [
+        SyncDirection::Push,
+        SyncDirection::Pull,
+        SyncDirection::Both,
+    ] {
         let encoded = serde_json::to_vec(&dir);
         assert!(encoded.is_ok());
         if let Ok(bytes) = encoded {

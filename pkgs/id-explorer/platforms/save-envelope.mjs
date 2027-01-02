@@ -433,6 +433,37 @@ export function buildSaveKey(systemId, profileId, cartDigestSha256) {
   return `id:vm:v1:${systemId}:${profileId}:${cartDigestSha256}`;
 }
 
+const CANONICAL_BOARD_ID_RE = /^system:[a-z0-9-]+:cart:[a-z0-9-]+$/;
+
+function resolveCanonicalBoardIdFromOptions({ adapter = null, cartSlug = null, cartId = null, canonicalBoardId = undefined } = {}) {
+  if (canonicalBoardId !== undefined) {
+    if (typeof canonicalBoardId !== "string" || canonicalBoardId.length > 64 || !CANONICAL_BOARD_ID_RE.test(canonicalBoardId)) {
+      throw new Error(`Invalid canonicalBoardId: ${formatSafeValue(canonicalBoardId)}`);
+    }
+    return canonicalBoardId;
+  }
+  if (adapter && typeof adapter.getCanonicalBoardId === "function") {
+    const raw =
+      typeof cartSlug === "string" && cartSlug.trim()
+        ? cartSlug.trim()
+        : typeof cartId === "string" && cartId.trim()
+          ? cartId.trim()
+          : null;
+    if (raw) {
+      const slashIdx = raw.lastIndexOf("/");
+      const slug = slashIdx >= 0 ? raw.slice(slashIdx + 1) : raw;
+      if (KEBAB_RE.test(slug)) {
+        const resolved = adapter.getCanonicalBoardId(slug);
+        if (typeof resolved !== "string" || resolved.length > 64 || !CANONICAL_BOARD_ID_RE.test(resolved)) {
+          throw new Error(`Adapter returned invalid canonicalBoardId: ${formatSafeValue(resolved)}`);
+        }
+        return resolved;
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Create a deep-frozen id.vm-save/v1 envelope.
  */
@@ -443,6 +474,9 @@ export function createSaveEnvelope({
   sha256,
   stateVersion = 1,
   payload,
+  adapter = null,
+  cartSlug = null,
+  canonicalBoardId: optCanonicalBoardId = undefined,
 }) {
   buildSaveKey(systemId, profileId, sha256);
   if (typeof cartId !== "string" || !cartId.trim()) {
@@ -451,6 +485,12 @@ export function createSaveEnvelope({
   if (!Number.isSafeInteger(stateVersion) || stateVersion < 0) {
     throw new Error("stateVersion must be a non-negative safe integer");
   }
+  const canonicalBoardId = resolveCanonicalBoardIdFromOptions({
+    adapter,
+    cartSlug,
+    cartId,
+    canonicalBoardId: optCanonicalBoardId,
+  });
   const snap = snapshotSaveValue(payload);
   if (!snap.ok) {
     if (snap.code === "payload_too_complex") {
@@ -465,6 +505,7 @@ export function createSaveEnvelope({
     cartId,
     sha256,
     stateVersion,
+    ...(canonicalBoardId !== undefined ? { canonicalBoardId } : {}),
     payload: snap.value,
   });
 }
@@ -534,6 +575,15 @@ export function validateSaveEnvelope(blob, expected = {}) {
   }
   if (!Object.hasOwn(snap, "payload")) {
     return { ok: false, code: "missing_payload", reason: "save envelope missing payload" };
+  }
+  if (Object.hasOwn(snap, "canonicalBoardId") && snap.canonicalBoardId !== undefined) {
+    if (
+      typeof snap.canonicalBoardId !== "string" ||
+      snap.canonicalBoardId.length > 64 ||
+      !CANONICAL_BOARD_ID_RE.test(snap.canonicalBoardId)
+    ) {
+      return { ok: false, code: "invalid_board_id", reason: "envelope canonicalBoardId is invalid" };
+    }
   }
 
   if (expSystemId !== undefined && snap.systemId !== expSystemId) {
@@ -694,6 +744,7 @@ export function migrateSaveEnvelope(blob, opts = {}) {
       cartId: snap.cartId,
       sha256: snap.sha256,
       stateVersion: version,
+      ...(snap.canonicalBoardId !== undefined ? { canonicalBoardId: snap.canonicalBoardId } : {}),
       payload,
     }),
   };
@@ -1243,6 +1294,9 @@ export function createPersonalBestEnvelope({
   sha256,
   records = [],
   updatedAt = 0,
+  adapter = null,
+  cartSlug = null,
+  canonicalBoardId: optCanonicalBoardId = undefined,
 }) {
   buildPersonalBestKey({ systemId, profileId, cartDigestSha256: sha256 });
   if (typeof cartId !== "string" || cartId.trim().length === 0 || cartId.length > 256) {
@@ -1251,6 +1305,12 @@ export function createPersonalBestEnvelope({
   if (!Number.isSafeInteger(updatedAt) || updatedAt < 0) {
     throw new Error(`Invalid updatedAt for personal-best envelope: ${formatSafeValue(updatedAt)}`);
   }
+  const canonicalBoardId = resolveCanonicalBoardIdFromOptions({
+    adapter,
+    cartSlug,
+    cartId,
+    canonicalBoardId: optCanonicalBoardId,
+  });
   const recSnap = snapshotSaveValue(records);
   if (!recSnap.ok) {
     if (recSnap.code === "payload_too_complex") {
@@ -1268,7 +1328,12 @@ export function createPersonalBestEnvelope({
   const normalized = [];
   const seenKeys = new Set();
   for (let i = 0; i < recSnap.value.length; i++) {
-    const r = normalizePbRecord(recSnap.value[i], { allowDefaults: true });
+    const rawRec = recSnap.value[i];
+    const recWithBoard =
+      canonicalBoardId !== undefined && isPlainRecord(rawRec) && rawRec.boardId === undefined
+        ? { ...rawRec, boardId: canonicalBoardId }
+        : rawRec;
+    const r = normalizePbRecord(recWithBoard, { allowDefaults: true });
     if (!r.ok) {
       throw new Error(`Invalid personal-best record[${i}] (${r.code}): ${r.reason}`);
     }
@@ -1288,6 +1353,7 @@ export function createPersonalBestEnvelope({
     cartId,
     sha256,
     updatedAt,
+    ...(canonicalBoardId !== undefined ? { canonicalBoardId } : {}),
     records: normalized,
   };
   const budget = checkPbEnvelopeSizeBudget(envelope);
@@ -1416,6 +1482,20 @@ export function validatePersonalBestEnvelope(blob, expected = {}) {
     };
   }
 
+  if (Object.hasOwn(snap, "canonicalBoardId") && snap.canonicalBoardId !== undefined) {
+    if (
+      typeof snap.canonicalBoardId !== "string" ||
+      snap.canonicalBoardId.length > 64 ||
+      !CANONICAL_BOARD_ID_RE.test(snap.canonicalBoardId)
+    ) {
+      return {
+        ok: false,
+        code: "invalid_board_id",
+        reason: "personal-best envelope canonicalBoardId is invalid",
+      };
+    }
+  }
+
   const outEnvelope = {
     schema: PERSONAL_BEST_SCHEMA,
     systemId: snap.systemId,
@@ -1423,6 +1503,7 @@ export function validatePersonalBestEnvelope(blob, expected = {}) {
     cartId: snap.cartId,
     sha256: snap.sha256,
     updatedAt: snap.updatedAt,
+    ...(snap.canonicalBoardId !== undefined ? { canonicalBoardId: snap.canonicalBoardId } : {}),
     records: normalized,
   };
   const budget = checkPbEnvelopeSizeBudget(outEnvelope);
@@ -1445,12 +1526,18 @@ export function upsertPersonalBestRecord(envelope, record) {
   const validated = validatePersonalBestEnvelope(envelope);
   if (!validated.ok) return validated;
 
+  const env = validated.value;
   const recSnap = snapshotSaveValue(record);
   if (!recSnap.ok) return recSnap;
-  const norm = normalizePbRecord(recSnap.value, { allowDefaults: true });
+  const recWithBoard =
+    env.canonicalBoardId !== undefined &&
+    isPlainRecord(recSnap.value) &&
+    recSnap.value.boardId === undefined
+      ? { ...recSnap.value, boardId: env.canonicalBoardId }
+      : recSnap.value;
+  const norm = normalizePbRecord(recWithBoard, { allowDefaults: true });
   if (!norm.ok) return norm;
 
-  const env = validated.value;
   const incoming = norm.value;
   const targetKey = pbCompositeKey(incoming.boardId, incoming.levelId);
   const existingIdx = env.records.findIndex(
@@ -1510,6 +1597,7 @@ export function upsertPersonalBestRecord(envelope, record) {
       cartId: env.cartId,
       sha256: env.sha256,
       updatedAt: Math.max(env.updatedAt, incoming.recordedAt),
+      ...(env.canonicalBoardId !== undefined ? { canonicalBoardId: env.canonicalBoardId } : {}),
       records: nextRecords,
     };
     const budget = checkPbEnvelopeSizeBudget(candidateEnv);
@@ -1540,6 +1628,7 @@ export function upsertPersonalBestRecord(envelope, record) {
     cartId: env.cartId,
     sha256: env.sha256,
     updatedAt: Math.max(env.updatedAt, incoming.recordedAt),
+    ...(env.canonicalBoardId !== undefined ? { canonicalBoardId: env.canonicalBoardId } : {}),
     records: nextRecords,
   };
   const budget = checkPbEnvelopeSizeBudget(candidateEnv);

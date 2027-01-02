@@ -21,8 +21,13 @@ BASE = " ".join(f"word{i}" for i in range(60))
 
 
 def rec(id_, text, hash_=None, sensitivity="personal"):
-    return {"id": id_, "text": text, "content_hash": hash_ or f"h{id_}",
-            "sensitivity": sensitivity, "store": "test"}
+    return {
+        "id": id_,
+        "text": text,
+        "content_hash": hash_ or f"h{id_}",
+        "sensitivity": sensitivity,
+        "store": "test",
+    }
 
 
 class DecideTest(unittest.TestCase):
@@ -61,16 +66,29 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             inp = root / "in.jsonl"
-            rows = [rec(1, BASE), rec(2, BASE.upper()),
-                    rec(3, BASE, sensitivity="local-only")]
+            rows = [
+                rec(1, BASE),
+                rec(2, BASE.upper()),
+                rec(3, BASE, sensitivity="local-only"),
+            ]
             inp.write_text("".join(json.dumps(r) + "\n" for r in rows))
             out, ledger = root / "out.jsonl", root / "ledger.jsonl"
-            cmd = [sys.executable, str(SCRIPT), "--input", str(inp),
-                   "--output", str(out), "--ledger", str(ledger)]
-            first = json.loads(subprocess.run(cmd, capture_output=True, text=True,
-                                              check=True).stdout)
-            second = json.loads(subprocess.run(cmd, capture_output=True, text=True,
-                                               check=True).stdout)
+            cmd = [
+                sys.executable,
+                str(SCRIPT),
+                "--input",
+                str(inp),
+                "--output",
+                str(out),
+                "--ledger",
+                str(ledger),
+            ]
+            first = json.loads(
+                subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+            )
+            second = json.loads(
+                subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+            )
             self.assertEqual(first["new_decisions"], 1)
             self.assertEqual(first["skipped_secret_tier"], 1)
             self.assertEqual(second["new_decisions"], 0)

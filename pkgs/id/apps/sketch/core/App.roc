@@ -620,7 +620,7 @@ view = |model| {
         "Sketch Canvas",
         Ui.document([
             Ui.page("Sketch Canvas", [
-                Ui.section("Vector Strokes", [Ui.table("Committed", List.concat([header_row], stroke_rows))]),
+                Ui.section("Vector Strokes", [Ui.table_with_caps("Committed", Ui.default_table_caps, List.concat([header_row], stroke_rows))]),
                 Ui.section("Tombstones", [Ui.list("unordered", tomb_items)]),
                 Ui.section("Challenge", [Ui.note(challenge_banner(model))]),
                 Ui.section("Geometry", [Ui.note(practice_view(model))]),

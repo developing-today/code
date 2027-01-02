@@ -29,9 +29,33 @@ for tool in java curl sha256sum unzip git python3 tar; do
 done
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-url=https://services.gradle.org/distributions/gradle-8.14.5-bin.zip
-curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
-echo "6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854  $stage/gradle.zip" | sha256sum -c -
+gradle_dist="gradle-8.14.5-bin.zip"
+gradle_sha256="6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854"
+upstream_url="https://services.gradle.org/distributions/${gradle_dist}"
+downloaded=false
+mirror_url="${MAVEN_MIRROR_URL:-}"
+while [[ $mirror_url == */ ]]; do mirror_url="${mirror_url%/}"; done
+if [[ -n $mirror_url ]]; then
+  mirror_url_dist="${mirror_url}/distributions/${gradle_dist}"
+  if [[ -n ${MAVEN_MIRROR_TOKEN:-} ]]; then
+    if printf 'header = "Authorization: Bearer %s"\n' "${MAVEN_MIRROR_TOKEN}" \
+      | curl --retry 3 -fsS -K - "$mirror_url_dist" -o "$stage/gradle.zip"; then
+      downloaded=true
+    else
+      echo "Warning: Gradle distribution download from MAVEN_MIRROR_URL failed; falling back to upstream." >&2
+      rm -f -- "$stage/gradle.zip"
+    fi
+  elif curl --retry 3 -fsSL "$mirror_url_dist" -o "$stage/gradle.zip"; then
+    downloaded=true
+  else
+    echo "Warning: Gradle distribution download from MAVEN_MIRROR_URL failed; falling back to upstream." >&2
+    rm -f -- "$stage/gradle.zip"
+  fi
+fi
+if [[ $downloaded != true ]]; then
+  curl --retry 3 -fsSL "$upstream_url" -o "$stage/gradle.zip"
+fi
+echo "${gradle_sha256}  $stage/gradle.zip" | sha256sum -c -
 unzip -qo "$stage/gradle.zip" -d "$stage"
 
 "$stage/gradle-8.14.5/bin/gradle" --no-daemon --max-workers=2 --console=plain \

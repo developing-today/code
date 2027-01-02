@@ -107,7 +107,7 @@ fn base_manifest(
 fn all_six_builtin_surfaces_pass_validation_and_core_conformance_kit() {
     let identity = test_identity(42);
     let decls = all_builtin_surface_declarations(identity, 1, 1_700_000_000);
-    assert_eq!(decls.len(), 6);
+    assert_eq!(decls.len(), 11);
 
     for decl in &decls {
         validate_platform_declaration(decl, None)
@@ -133,7 +133,7 @@ fn all_six_builtin_surfaces_pass_validation_and_core_conformance_kit() {
 
     let reports =
         verify_all_builtin_surfaces_conformance(identity, 1, 1_700_000_000, &PROVIDER_REGISTRY);
-    assert_eq!(reports.len(), 6);
+    assert_eq!(reports.len(), 11);
     assert!(
         reports
             .iter()
@@ -200,6 +200,8 @@ fn builtin_surface_alias_parsing_and_matching_are_exact() {
         ("roc-gopher", BuiltinSurface::Gopher),
         ("world_session", BuiltinSurface::WorldSession),
         ("roc-world", BuiltinSurface::WorldSession),
+        ("native_desktop", BuiltinSurface::NativeDesktop),
+        ("id-native-shell", BuiltinSurface::NativeDesktop),
     ] {
         assert_eq!(BuiltinSurface::parse(input), Some(expected), "{input}");
     }
@@ -208,8 +210,46 @@ fn builtin_surface_alias_parsing_and_matching_are_exact() {
     assert!(platform_aliases_match("roc-gemini", "gemini"));
     assert!(platform_aliases_match("world_session", "roc-world"));
     assert!(platform_aliases_match("cli_terminal", "roc-stdio"));
+    assert!(platform_aliases_match("native_desktop", "id-native-shell"));
+    assert!(platform_aliases_match("id-native-shell", "native_desktop"));
     assert!(!platform_aliases_match("roc-ssh", "roc-telnet"));
     assert!(!platform_aliases_match("gemini", "gopher"));
+}
+
+#[test]
+fn presenter_and_shell_declarations_match_honest_runtime_capabilities() {
+    let identity = test_identity(77);
+
+    let bevy = BuiltinSurface::Bevy.declaration(identity, 1, 1_700_000_000);
+    assert_eq!(bevy.offered_capabilities, vec!["Screen", "Key", "AudioOut"]);
+
+    let hw = BuiltinSurface::HwShell.declaration(identity, 1, 1_700_000_000);
+    assert_eq!(
+        hw.offered_capabilities,
+        vec!["form.present", "form.result", "world.info"]
+    );
+
+    let godot = BuiltinSurface::Godot.declaration(identity, 1, 1_700_000_000);
+    assert_eq!(
+        godot.offered_capabilities,
+        vec!["Screen", "Key", "Ui", "Line", "RocText"]
+    );
+
+    let desktop = BuiltinSurface::NativeDesktop.declaration(identity, 1, 1_700_000_000);
+    assert_eq!(desktop.platform, "native_desktop");
+    assert_eq!(
+        desktop.offered_capabilities,
+        vec![
+            "Screen",
+            "Key",
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "form.present",
+            "form.result",
+        ]
+    );
 }
 
 #[test]

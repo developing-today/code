@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import primitives.Cohort
 
 # Arcade tic-tac-toe: a first-to-3 match of rounds, in a series of
 # matches whose record survives rematches.
@@ -72,6 +73,7 @@ Model : {
     penalty_o : U64,
     series_x : U64,
     series_o : U64,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -95,7 +97,7 @@ Game := {}.{
 ## series_o. `note` is transient feedback (hint / refused command); it
 ## is never snapshotted, so restore clears it.
 build : Str, U64, Str, U64, U64, U64, U64, Str, Str, Str, Str, U64, U64, U64, U64 -> Model
-build = |board, plays, winner, x_wins, o_wins, draws, round, starter, mode, champion, note, penalty_x, penalty_o, series_x, series_o| {
+build = |board, plays, winner, x_wins, o_wins, draws, round, starter, mode, champion, note, penalty_x, penalty_o, series_x, series_o| { difficulty: "normal",
     board: board,
     plays: plays,
     winner: winner,
@@ -154,7 +156,20 @@ min_u64 : U64, U64 -> U64
 min_u64 = |a, b| if a < b a else b
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, note: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     word = lower_ascii(trimmed)
     if is_reset(word) {
@@ -645,7 +660,10 @@ danger_flag = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "board", value: RocJson.String(model.board) },
         { key: "plays", value: RocJson.Number(model.plays.to_str()) },
@@ -674,7 +692,7 @@ records = |model| encode_or_crash(
                 { key: "result_kind", value: RocJson.String("match") },
                 { key: "players", value: RocJson.Array([RocJson.String("X"), RocJson.String("O")]) },
                 { key: "outcome", value: RocJson.String(result_outcome(model)) },
-                { key: "score", value: RocJson.Number(model.x_wins.to_str()) },
+                { key: "score", value: RocJson.Number(Cohort.difficulty_score_bonus(model.x_wins, model.difficulty).to_str()) },
                 { key: "summary", value: RocJson.String(result_summary(model)) },
             ]),
         },
@@ -692,11 +710,12 @@ records = |model| encode_or_crash(
 snapshot : Model -> Str
 snapshot = |model| {
     mode_char = if model.mode == "cpu" "C" else "D"
-    if model.penalty_x == 0 and model.penalty_o == 0 and model.series_x == 0 and model.series_o == 0 and model.draws <= 9 and model.round <= 9 {
+    core = if model.penalty_x == 0 and model.penalty_o == 0 and model.series_x == 0 and model.series_o == 0 and model.draws <= 9 and model.round <= 9 {
         "T2${model.board}${model.x_wins.to_str()}${model.o_wins.to_str()}${model.draws.to_str()}${model.round.to_str()}${model.starter}${mode_char}"
     } else {
         "T3${model.board}${model.x_wins.to_str()}${model.o_wins.to_str()}${pad2(model.draws)}${pad2(model.round)}${model.starter}${mode_char}P${(model.penalty_x / 25).to_str()}${(model.penalty_o / 25).to_str()}${model.series_x.to_str()}${model.series_o.to_str()}"
     }
+    if model.difficulty != "normal" { "${core}|diff:${model.difficulty}" } else { core }
 }
 
 pad2 : U64 -> Str
@@ -720,15 +739,23 @@ pad2 = |n| if n < 10 "0${n.to_str()}" else n.to_str()
 ## draw. Anything else — malformed, impossible, or forged — is a fresh
 ## match.
 restore : Str -> Model
-restore = |text| {
+restore = |raw_text| {
+    diff_split = Str.split_on(raw_text, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    text = List.get(diff_split, 0) ?? raw_text
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
-    if len == 9 {
-        restore_legacy(bytes)
+    if !diff_ok {
+        init(0)
+    } else if len == 9 {
+        { ..restore_legacy(bytes), difficulty: difficulty }
     } else if len == 17 {
-        restore_t2(text, bytes)
+        { ..restore_t2(text, bytes), difficulty: difficulty }
     } else if len == 24 {
-        restore_t3(text, bytes)
+        { ..restore_t3(text, bytes), difficulty: difficulty }
     } else {
         init(0)
     }
@@ -1435,3 +1462,19 @@ expect {
 # legacy champion) still round-trip byte-identically, and a long
 # draw-heavy match (10 draws, round 11) survives via T3.
 expect restore("T2---------1002XD") == init(0) and restore("T2XXXOO-O--1001XD") == init(0) and restore("T2---------3004OD") == init(0) and restore("T3---------000001XDP9000") == init(0) and restore("T3---------000001XDP0000") == init(0) and snapshot(restore("T2----O----1002OD")) == "T2----O----1002OD" and snapshot(restore("T2XXXOO----3003XD")) == "T2XXXOO----3003XD" and restore("T3---------001011XDP0000").round == 11 and restore("T3---------001011XDP0000").draws == 10 and snapshot(restore("T3---------001011XDP0000")) == "T3---------001011XDP0000"
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields and scales emitted score (hard > normal > easy).
+expect {
+    m_norm = { ..init(0), x_wins: 3 }
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score\":3")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_hard), "\"score\":5")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_easy), "\"score\":2")
+}
+

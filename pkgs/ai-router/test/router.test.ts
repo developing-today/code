@@ -8,7 +8,13 @@ function env(over: Partial<Env> = {}): Env {
   return {
     AI: {
       run: async (model: string) => {
-        if (model.includes("reranker")) return { response: [{ id: 1, score: 0.9 }, { id: 0, score: 0.1 }] };
+        if (model.includes("reranker"))
+          return {
+            response: [
+              { id: 1, score: 0.9 },
+              { id: 0, score: 0.1 },
+            ],
+          };
         if (model.includes("bge-m3")) return { data: [[0.1, 0.2]] };
         if (model.includes("clef")) return { answers: { urgent: { probability: 0.8 } } };
         throw new Error(`unexpected model ${model}`);
@@ -29,22 +35,28 @@ function kvEnv(over: Partial<Env> = {}) {
   const e = env({
     METER: {
       get: async (k: string) => kv.get(k) ?? null,
-      put: async (k: string, v: string) => { kv.set(k, v); },
-      list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+      put: async (k: string, v: string) => {
+        kv.set(k, v);
+      },
+      list: async ({ prefix }: any) => ({
+        keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+      }),
     } as unknown as KVNamespace,
     ...over,
   });
-  const queryEntries = () =>
-    [...kv.entries()].filter(([k]) => k.startsWith("query:")).map(([, v]) => JSON.parse(v));
+  const queryEntries = () => [...kv.entries()].filter(([k]) => k.startsWith("query:")).map(([, v]) => JSON.parse(v));
   return { e, kv, queryEntries };
 }
 
 describe("ai-router", () => {
   it("health is open, routes need capability", async () => {
     expect((await worker.fetch(new Request("https://x/health"), env())).status).toBe(200);
-    const denied = await worker.fetch(post("/decision", { state: "s", questions: { q: { type: "noul", instructions: "?" } } }, "narrow"), env());
+    const denied = await worker.fetch(
+      post("/decision", { state: "s", questions: { q: { type: "noul", instructions: "?" } } }, "narrow"),
+      env(),
+    );
     expect(denied.status).toBe(403);
-    expect((await denied.json() as any).error.message).toContain("ai:decision");
+    expect(((await denied.json()) as any).error.message).toContain("ai:decision");
   });
 
   it("extra scoped table unions without revoking the base table", async () => {
@@ -53,11 +65,21 @@ describe("ai-router", () => {
     expect((await worker.fetch(post("/rerank", { query: "q", documents: ["a"] }, "enrich"), e)).status).toBe(200);
     expect((await worker.fetch(post("/usage", {}, "enrich"), e)).status).toBe(200);
     expect((await worker.fetch(post("/pool", {}, "enrich"), e)).status).toBe(403);
-    expect((await worker.fetch(post("/decision", { state: "s", questions: { q: { type: "noul", instructions: "?" } } }, "enrich"), e)).status).toBe(403);
+    expect(
+      (
+        await worker.fetch(
+          post("/decision", { state: "s", questions: { q: { type: "noul", instructions: "?" } } }, "enrich"),
+          e,
+        )
+      ).status,
+    ).toBe(403);
     // Base table still works alongside the extra one.
     expect((await worker.fetch(post("/usage", {}, "good"), e)).status).toBe(200);
     // Extra-only deployment (no base table) also authorizes.
-    const extraOnly = env({ AI_ROUTER_TOKENS: undefined, AI_ROUTER_TOKENS_EXTRA: JSON.stringify({ enrich: ["ai:usage"] }) });
+    const extraOnly = env({
+      AI_ROUTER_TOKENS: undefined,
+      AI_ROUTER_TOKENS_EXTRA: JSON.stringify({ enrich: ["ai:usage"] }),
+    });
     expect((await worker.fetch(post("/usage", {}, "enrich"), extraOnly)).status).toBe(200);
   });
 
@@ -69,13 +91,18 @@ describe("ai-router", () => {
   });
 
   it("decision returns typed answers", async () => {
-    const r = await worker.fetch(post("/decision", { state: "down", questions: { urgent: { type: "noul", instructions: "urgent?" } } }), env());
+    const r = await worker.fetch(
+      post("/decision", { state: "down", questions: { urgent: { type: "noul", instructions: "urgent?" } } }),
+      env(),
+    );
     expect(((await r.json()) as any).answers.urgent.probability).toBe(0.8);
   });
 
   it("embed defaults to atlas space and refuses wrong-space vectors", async () => {
     const bad = env({
-      SERVICE_TOKEN: "t", ACCESS_CLIENT_ID: "i", ACCESS_CLIENT_SECRET: "s",
+      SERVICE_TOKEN: "t",
+      ACCESS_CLIENT_ID: "i",
+      ACCESS_CLIENT_SECRET: "s",
     });
     const orig = globalThis.fetch;
     globalThis.fetch = async () =>
@@ -83,7 +110,7 @@ describe("ai-router", () => {
     try {
       const r = await worker.fetch(post("/embed", { text: "hello" }), bad);
       expect(r.status).toBe(502);
-      expect((await r.json() as any).error.message).toContain(ATLAS_MODEL);
+      expect(((await r.json()) as any).error.message).toContain(ATLAS_MODEL);
     } finally {
       globalThis.fetch = orig;
     }
@@ -117,8 +144,12 @@ describe("ai-router providers/pool", () => {
     const e = env({
       METER: {
         get: async (k: string) => kv.get(k) ?? null,
-        put: async (k: string, v: string) => { kv.set(k, v); },
-        list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+        put: async (k: string, v: string) => {
+          kv.set(k, v);
+        },
+        list: async ({ prefix }: any) => ({
+          keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+        }),
       } as unknown as KVNamespace,
       GEMINI_API_KEY: "k",
     });
@@ -136,12 +167,20 @@ describe("ai-router cache + embed store", () => {
     const e = env({
       METER: {
         get: async (k: string) => kv.get(k) ?? null,
-        put: async (k: string, v: string) => { kv.set(k, v); },
-        list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+        put: async (k: string, v: string) => {
+          kv.set(k, v);
+        },
+        list: async ({ prefix }: any) => ({
+          keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+        }),
       } as unknown as KVNamespace,
       ...over,
     });
-    const ctx = { waitUntil: (p: Promise<unknown>) => { waits.push(p); } } as unknown as ExecutionContext;
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => {
+        waits.push(p);
+      },
+    } as unknown as ExecutionContext;
     return { e, kv, ctx, waits };
   };
 
@@ -176,7 +215,9 @@ describe("ai-router cache + embed store", () => {
 
   it("embed stores to Atlas queue + auto-categorizes without blocking", async () => {
     const { e, kv, ctx, waits } = kvEnv();
-    const r = (await (await worker.fetch(post("/embed", { text: "cloudflare worker dns deploy", space: "bge-m3" }), e, ctx)).json()) as any;
+    const r = (await (
+      await worker.fetch(post("/embed", { text: "cloudflare worker dns deploy", space: "bge-m3" }), e, ctx)
+    ).json()) as any;
     expect(r.atlas_store).toBe("queued");
     await Promise.all(waits);
     const stored = [...kv.entries()].filter(([k]) => k.startsWith("embed-store:"));
@@ -227,8 +268,7 @@ describe("trimWithRedaction", () => {
 
     const deep = trimWithRedaction({ a: { b: { c: { d: { e: { f: { g: "x" } } } } } } });
     expect((deep.value as any).a.b.c.d.e.f).toBe("[deep]");
-    expect((deep.redaction as any).a.b.c.d.e.f).toEqual(
-      { trimmed: [[0, 1]], originalLength: 1, kind: "depth" });
+    expect((deep.redaction as any).a.b.c.d.e.f).toEqual({ trimmed: [[0, 1]], originalLength: 1, kind: "depth" });
     // A scalar at depth 6 is kept; only containers are cut.
     const shallow = trimWithRedaction({ a: { b: { c: { d: { e: { f: "x" } } } } } });
     expect((shallow.value as any).a.b.c.d.e.f).toBe("x");
@@ -248,9 +288,18 @@ describe("trimWithRedaction", () => {
 describe("query log meta", () => {
   it("records requestId, capability client scopes, and params redaction", async () => {
     const { e, kv, queryEntries } = kvEnv();
-    const r = await worker.fetch(post("/rerank", {
-      query: "q".repeat(600), documents: ["a", "b"], api_key: "shh-secret",
-    }, "narrow"), e);
+    const r = await worker.fetch(
+      post(
+        "/rerank",
+        {
+          query: "q".repeat(600),
+          documents: ["a", "b"],
+          api_key: "shh-secret",
+        },
+        "narrow",
+      ),
+      e,
+    );
     expect(r.status).toBe(200);
     const { query_id } = (await r.json()) as any;
     const [entry] = queryEntries();
@@ -259,8 +308,7 @@ describe("query log meta", () => {
     expect(entry.meta.client).toEqual({ authMethod: "capability_bearer", scopes: ["ai:rerank"] });
     expect(entry.params.query).toHaveLength(512);
     expect(entry.params.api_key).toBe("[redacted]");
-    expect(entry.meta.redaction.params.query).toEqual(
-      { trimmed: [[512, 600]], originalLength: 600, kind: "string" });
+    expect(entry.meta.redaction.params.query).toEqual({ trimmed: [[512, 600]], originalLength: 600, kind: "string" });
     expect(entry.meta.redaction.params.api_key).toEqual({ kind: "secret", secret: true });
     const stored = [...kv.values()].join("\n");
     expect(stored).not.toContain("shh-secret");
@@ -283,8 +331,15 @@ describe("gcp gpu spend/pool policy", () => {
   // Oracle: Drew 2027-01-02 04:24 — off when no longer free, off
   // aggressively when other pool can handle or low activity, more
   // hours slightly over higher quality.
-  const base = { freeRemainingUsd: 50, hourlyUsd: 0.5, nowMs: 1000,
-    otherPoolCanHandle: false, idleMinutes: 0, idleOffMinutes: 10, queued: 1 };
+  const base = {
+    freeRemainingUsd: 50,
+    hourlyUsd: 0.5,
+    nowMs: 1000,
+    otherPoolCanHandle: false,
+    idleMinutes: 0,
+    idleOffMinutes: 10,
+    queued: 1,
+  };
   it("off when free credit exhausted, expired, or next hour exceeds it", async () => {
     const { gpuPolicy } = await import("../src/index");
     expect(gpuPolicy({ ...base, freeRemainingUsd: 0 }).action).toBe("off");
@@ -310,22 +365,35 @@ describe("gcp gpu spend/pool policy", () => {
   it("gpu leg runs only as overflow and emits gpu.on", async () => {
     const kv = new Map<string, string>();
     const orig = globalThis.fetch;
-    globalThis.fetch = async (url: any) => String(url).includes("/rerank")
-      ? new Response(JSON.stringify({ results: [{ index: 0, score: 1 }] }), { status: 200 })
-      : new Response("{}", { status: 200 });
+    globalThis.fetch = async (url: any) =>
+      String(url).includes("/rerank")
+        ? new Response(JSON.stringify({ results: [{ index: 0, score: 1 }] }), { status: 200 })
+        : new Response("{}", { status: 200 });
     try {
       const e = env({
-        AI: { run: async () => { throw new Error("workers-ai down"); } } as unknown as Ai,
-        METER: { get: async (k: string) => kv.get(k) ?? null,
-          put: async (k: string, v: string) => { kv.set(k, v); },
-          list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+        AI: {
+          run: async () => {
+            throw new Error("workers-ai down");
+          },
+        } as unknown as Ai,
+        METER: {
+          get: async (k: string) => kv.get(k) ?? null,
+          put: async (k: string, v: string) => {
+            kv.set(k, v);
+          },
+          list: async ({ prefix }: any) => ({
+            keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+          }),
         } as unknown as KVNamespace,
-        GCP_GPU_ENDPOINT: "https://gpu.test", GCP_GPU_TOKEN: "t",
+        GCP_GPU_ENDPOINT: "https://gpu.test",
+        GCP_GPU_TOKEN: "t",
       });
       const r = await worker.fetch(post("/rerank", { query: "q", documents: ["a"] }), e);
       expect(((await r.json()) as any).provider).toBe("gcp-gpu");
       expect([...kv.values()].join(" ")).toContain("gpu.on");
-    } finally { globalThis.fetch = orig; }
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
 });
 

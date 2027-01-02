@@ -27,6 +27,8 @@ CENSUS_JSON = REPO_ROOT / "doc" / "roc-arcade-program" / "CENSUS.json"
 OUT_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
 STORE_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "store"
 SCREENSHOTS_DIR = STORE_DIR / "screenshots"
+DEMOS_DIR = STORE_DIR / "demos"
+CABINET_ICONS_DIR = STORE_DIR / "cabinet-icons"
 
 FEATURED_IDS = {
     "echo-spire", "abyss-ledger", "guildhall-frontier", "core-arena",
@@ -39,7 +41,7 @@ FEATURED_IDS = {
     "heirloom-bazaar", "vaultbreak", "bloodline-ascent", "ghost-armada", "diplomacy-at-dawn",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
     "pacifism", "twinstick-arena", "vector-tank", "chess", "shogi",
-    "go", "sokoban", "basalt-borough", "loomdeep", "obsidian", "checklist",
+    "go", "sokoban", "basalt-borough", "loomdeep", "vault", "checklist",
     "notebook", "bookmarks",
 }
 
@@ -73,8 +75,8 @@ DICE_KW = ("dice", "craps", "farkle", "yacht", "pig", "casino", "vault-dice", "s
 PUZZLE_KW = ("puzzle", "sudoku", "kakuro", "nonogram", "picross", "slitherlink", "fillomino", "futoshiki", "binairo", "masyu", "shikaku", "tents", "sokoban", "mine", "minesweeper", "mastermind", "bulls", "word-search", "crossword", "knight-tour", "queens", "pentomino", "peg", "pipe", "river", "fifteen", "maze", "lantern-logic", "pair-paths", "set-daily", "faultline", "traffic-jam", "prism", "compass", "shutter", "pyramid", "moon-wheel", "cube", "switchback")
 SIM_KW = ("sim", "sand", "colony", "tank-sim", "particle", "epidemic", "wildfire", "traffic-flow", "chip8", "atc", "elevator", "factory", "bridge-builder", "core-arena")
 ROGUELIKE_KW = ("roguelike", "caverns", "abyss", "loomdeep", "emberhold", "deck-delver", "horde-vanguard", "basalt-borough", "drift-salvage", "bellhop", "burrow")
-SOCIAL_KW = ("irc", "phpbb", "twitter", "instagram", "lounge", "jira", "guildhall", "contacts", "poll", "qotd", "file-drop")
-VIEWER_KW = ("viewer", "explorer", "pastebin", "qr", "regex", "jwt", "hash", "base-encoding", "epoch", "chmod", "cron", "http-status", "semver", "serial", "uuid", "markdown", "sprite-studio", "whiteboard", "sketch", "obsidian", "notebook", "bookmarks", "checklist", "sheets", "mind-map", "decks", "cal-", "timers", "study", "launchpad", "default-view", "core-graph", "graph-explorer", "atlas-notes", "meeting-planner")
+SOCIAL_KW = ("irc", "forums", "microblog", "photo-feed", "lounge", "issue-board", "guildhall", "contacts", "poll", "qotd", "file-drop")
+VIEWER_KW = ("viewer", "explorer", "paste-vault", "snippet-share", "qr", "regex", "jwt", "hash", "base-encoding", "epoch", "chmod", "cron", "http-status", "semver", "serial", "uuid", "markdown", "sprite-studio", "whiteboard", "sketch", "vault", "notebook", "bookmarks", "checklist", "sheets", "mind-map", "decks", "cal-", "timers", "study", "launchpad", "default-view", "core-graph", "graph-explorer", "atlas-notes", "meeting-planner")
 CALC_KW = ("calc", "convert", "ratio", "split", "plan", "planner", "cost", "price", "goal", "pace", "hours", "size", "pitch", "drop", "code", "codec", "divider", "frequency", "compare", "hydration", "grout", "rolls", "stringer", "mitre", "amortizer", "refinance", "affordability", "growth", "metronome", "laundry", "symbols", "ups-runtime", "battery", "window-tax", "floor-pack", "print-fit", "text-counter", "focus-blocks", "compost", "dipole", "feed", "germination", "btu", "lumber", "concrete", "fence", "paint", "solar", "rain-harvest", "ev-charging")
 
 
@@ -200,8 +202,8 @@ EXPLICIT_TOPICS: dict[str, list[str]] = {
     "log-trace-slicer": ["dev"],
     "markdown-table-pivot": ["dev", "text", "productivity"],
     "password-entropy": ["security", "dev"],
-    "pastebin": ["dev", "text"],
-    "pastebin-snippet": ["dev", "text"],
+    "paste-vault": ["dev", "text"],
+    "snippet-share": ["dev", "text"],
     "qr": ["dev", "media"],
     "regex-glob-test": ["dev", "text"],
     "screen-dpi-aspect": ["dev", "media"],
@@ -246,8 +248,8 @@ EXPLICIT_TOPICS: dict[str, list[str]] = {
     "mind-map": ["productivity"],
     "notebook": ["productivity", "text", "science"],
     "notes-wall": ["productivity", "text"],
-    "notion": ["productivity", "text"],
-    "obsidian": ["productivity", "text"],
+    "workspace-pages": ["productivity", "text"],
+    "vault": ["productivity", "text"],
     "recommendations": ["productivity"],
     "sticky-didit": ["productivity"],
     "text-counter": ["text", "productivity"],
@@ -268,14 +270,14 @@ EXPLICIT_TOPICS: dict[str, list[str]] = {
     # Social & Communication
     "contacts": ["communication", "productivity"],
     "file-drop-share": ["communication", "productivity"],
-    "instagram": ["communication", "media"],
+    "photo-feed": ["communication", "media"],
     "irc": ["communication"],
-    "jira": ["productivity", "dev"],
+    "issue-board": ["productivity", "dev"],
     "lounge": ["communication"],
-    "phpbb": ["communication"],
+    "forums": ["communication"],
     "poll": ["communication"],
     "qotd": ["communication"],
-    "twitter": ["communication"],
+    "microblog": ["communication"],
     # Simulations
     "ant-colony-sim": ["science", "simulations"],
     "atc-sequencing": ["travel", "simulations"],
@@ -304,13 +306,13 @@ TOPIC_KEYWORD_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("dev", ("regex", "glob", "cron", "semver", "uuid", "ulid", "base-encoding", "json", "toml", "kdl", "schema", "diff", "patch", "log", "trace", "code", "programming", "dev-tool")),
     ("time", ("time", "date", "epoch", "calendar", "schedule", "timer", "shift", "meeting", "focus", "metronome")),
     ("media", ("image", "media", "photo", "color", "palette", "contrast", "dpi", "aspect", "print", "sprite", "sketch", "whiteboard", "chord", "music", "audio")),
-    ("text", ("text", "markdown", "slug", "case", "notes", "note", "pastebin", "snippet", "word", "lexicon")),
+    ("text", ("text", "markdown", "slug", "case", "notes", "note", "paste-vault", "snippet", "word", "lexicon")),
     ("education", ("grade", "gpa", "study", "reading", "flashcard", "deck")),
     ("science", ("calc", "math", "graph", "scientific", "rpn", "probability", "physics", "gear", "pulley", "chemistry", "epidemic", "particle")),
     ("crafts", ("stitch", "yarn", "knit", "crochet", "craft")),
     ("reference", ("ref", "reference", "symbol", "size", "viewer", "docs")),
-    ("communication", ("chat", "irc", "forum", "phpbb", "poll", "contact", "social", "microblog", "feed")),
-    ("productivity", ("checklist", "bookmark", "sheet", "mind-map", "notion", "obsidian", "workspace", "kanban", "productivity")),
+    ("communication", ("chat", "irc", "forum", "forums", "poll", "contact", "social", "microblog", "feed")),
+    ("productivity", ("checklist", "bookmark", "sheet", "mind-map", "workspace", "vault", "kanban", "productivity")),
 )
 
 
@@ -329,7 +331,7 @@ EXPLICIT_CLASSIFICATIONS: dict[str, tuple[str, list[str], str, str, str, list[st
     "dice-notation-lab": ("utility", ["dice", "calculator"], "tool", "utility", "1", ["dice-notation", "exact-probability", "seeded-rolls"]),
     "koi-koi": ("game", ["card", "tabletop"], "pvp", "classic-tabletop", "1-2", ["seeded-deal", "set-collection", "deck-management"]),
     "mexican-train": ("game", ["board", "tabletop"], "pvp", "classic-tabletop", "2-4", ["turn-based", "seeded-deal", "dominoes"]),
-    "notion": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
+    "workspace-pages": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
     "notes-wall": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
     "recommendations": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
     "sticky-didit": ("tool", ["productivity", "utility"], "tool", "utility", "1", ["offline-first", "export"]),
@@ -1109,26 +1111,90 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     }
     if (SCREENSHOTS_DIR / f"{app_id}.png").is_file():
         entry["screenshot"] = f"/try/store/screenshots/{app_id}.png"
+    entry.update(resolve_app_media_fields(app_id, primary_genre, store_dir=STORE_DIR))
     validate_entry_taxonomy(app_id, entry)
     return entry
+
+
+def resolve_app_media_fields(
+    app_id: str,
+    primary_genre: str,
+    store_dir: Path = STORE_DIR,
+) -> dict[str, Any]:
+    """Resolve optional moving-demo and progressive media tier paths gated on file existence."""
+    media: dict[str, Any] = {}
+    demos_dir = store_dir / "demos"
+    icons_dir = store_dir / "cabinet-icons"
+
+    demo_gif = demos_dir / f"{app_id}.gif"
+    if demo_gif.is_file() and demo_gif.stat().st_size > 0:
+        media["demoGif"] = f"/try/store/demos/{app_id}.gif"
+
+    demo_mp4 = demos_dir / f"{app_id}.mp4"
+    if demo_mp4.is_file() and demo_mp4.stat().st_size > 0:
+        media["demoMp4"] = f"/try/store/demos/{app_id}.mp4"
+
+    frames_dir = demos_dir / app_id
+    if frames_dir.is_dir():
+        frames = sorted(
+            f for f in frames_dir.iterdir()
+            if f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in {".png", ".webp", ".svg", ".gif"}
+        )
+        if frames:
+            media["demoFrames"] = [f"/try/store/demos/{app_id}/{f.name}" for f in frames]
+
+    tiers: dict[str, str] = {}
+    for tier_key, suffix in (("thumb32", "32.png"), ("mid64", "64.png"), ("hi128", "128.png")):
+        candidate = icons_dir / f"{app_id}-{suffix}"
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            tiers[tier_key] = f"/try/store/cabinet-icons/{candidate.name}"
+    cabinet_svg = icons_dir / f"{app_id}.svg"
+    if cabinet_svg.is_file() and cabinet_svg.stat().st_size > 0:
+        tiers["cabinet"] = f"/try/store/cabinet-icons/{cabinet_svg.name}"
+    genre_svg = icons_dir / "genres" / f"{primary_genre}.svg"
+    default_svg = icons_dir / "genres" / "default.svg"
+    if genre_svg.is_file() and genre_svg.stat().st_size > 0:
+        tiers["genreFallback"] = f"/try/store/cabinet-icons/genres/{primary_genre}.svg"
+    elif default_svg.is_file() and default_svg.stat().st_size > 0:
+        tiers["genreFallback"] = "/try/store/cabinet-icons/genres/default.svg"
+    if tiers:
+        media["mediaTiers"] = tiers
+    return media
+
+
+def _validate_store_asset_path(app_id: str, field: str, raw: Any, store_dir: Path) -> None:
+    if raw is None or raw == "":
+        return
+    if not isinstance(raw, str) or not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
+        raise ValueError(f"{app_id}: unsafe {field} path {raw!r}")
+    parts = raw.split("/")[1:]
+    if any(not seg or seg in (".", "..") for seg in parts):
+        raise ValueError(f"{app_id}: invalid {field} path segment {raw!r}")
+    rel = raw[len("/try/store/") :]
+    target = store_dir / rel
+    if not target.is_file() or target.stat().st_size == 0:
+        raise ValueError(f"{app_id}: missing or empty {field} asset {target}")
 
 
 def validate_entry_assets(app_id: str, entry: dict[str, Any], store_dir: Path = STORE_DIR) -> None:
     if not store_dir.is_dir():
         return
-    for field in ("cabinetIcon", "screenshot"):
-        raw = entry.get(field)
-        if raw is None or raw == "":
-            continue
-        if not isinstance(raw, str) or not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):
-            raise ValueError(f"{app_id}: unsafe {field} path {raw!r}")
-        parts = raw.split("/")[1:]
-        if any(not seg or seg in (".", "..") for seg in parts):
-            raise ValueError(f"{app_id}: invalid {field} path segment {raw!r}")
-        rel = raw[len("/try/store/") :]
-        target = store_dir / rel
-        if not target.is_file() or target.stat().st_size == 0:
-            raise ValueError(f"{app_id}: missing or empty {field} asset {target}")
+    for field in ("cabinetIcon", "screenshot", "demoGif", "demoMp4"):
+        _validate_store_asset_path(app_id, field, entry.get(field), store_dir)
+    demo_frames = entry.get("demoFrames")
+    if isinstance(demo_frames, list):
+        for idx, frame in enumerate(demo_frames):
+            _validate_store_asset_path(app_id, f"demoFrames[{idx}]", frame, store_dir)
+    elif demo_frames is not None:
+        raise ValueError(f"{app_id}: demoFrames must be a list of /try/store/ paths")
+    media_tiers = entry.get("mediaTiers")
+    if isinstance(media_tiers, dict):
+        for tier_key, tier_path in media_tiers.items():
+            if tier_key not in ("thumb32", "mid64", "hi128", "cabinet", "genreFallback"):
+                raise ValueError(f"{app_id}: unknown mediaTiers key {tier_key!r}")
+            _validate_store_asset_path(app_id, f"mediaTiers.{tier_key}", tier_path, store_dir)
+    elif media_tiers is not None:
+        raise ValueError(f"{app_id}: mediaTiers must be a dict")
 
 
 UTILITY_KIT_IDS = {

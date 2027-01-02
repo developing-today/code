@@ -1007,7 +1007,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         ...pmSchemas,
         ...aiSchemas,
       ];
-      const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm || hasAi;
+      const hasAnyAdapter =
+        hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm || hasAi;
 
       const buildFleetProviderStatus = (): ProviderStatus | null => {
         if (!hasFleet || !fleetRes) return null;

@@ -15,10 +15,13 @@ import tempfile
 import unittest
 from unittest import mock
 
+import jsonschema
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import import_chip8_archive as imp  # noqa: E402
+import host_overlay as overlay  # noqa: E402
 
 SCRIPT_PATH = SCRIPT_DIR / "import_chip8_archive.py"
 
@@ -168,7 +171,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         """Oracle (M1 cartridge-manifest/v1 + live chip8Archive tree): all 76 ROMs (40 chip8 + 17 superchip + 19 xochip) verify byte-for-byte."""
         self.assertEqual(self.manifest["totalCartridges"], 76)
         inv_by_id = {e["id"]: e for e in self.inventory["entries"]}
-        expected_keys = imp.M1_MANIFEST_REQUIRED_KEYS | {"vendorUrl", "vendorRevision", "licenseState"}
+        expected_keys = imp.M1_MANIFEST_REQUIRED_KEYS | {"vendorUrl", "vendorRevision", "licenseState", "boardId"}
         by_profile = {"chip8": 0, "superchip": 0, "xochip": 0}
         total = 0
         for entry in self.manifest["cartridges"]:
@@ -176,6 +179,8 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertEqual(entry["vendorRevision"], imp.VENDOR_REVISION)
             self.assertEqual(entry["licenseState"], "declared")
             self.assertIn(f"/blob/{imp.VENDOR_REVISION}/roms/", entry["vendorUrl"])
+            slug = entry["cartridgeId"].split("/", 1)[1]
+            self.assertEqual(entry["boardId"], f"system:{entry['profileId']}:cart:{slug}")
             by_profile[entry["profileId"]] += 1
             eid = imp.extract_upstream_id(entry["upstreamUrl"])
             assert eid is not None
@@ -560,6 +565,312 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         nl_up_url = copy.deepcopy(self.sample_entry)
         nl_up_url["upstreamUrl"] = f"{self.sample_entry['upstreamUrl']}\nInjected"
         self.assertTrue(imp.validate_manifest_entry(nl_up_url, self.sample_rom))
+
+    def test_board_id_validation_accepts_canonical_and_rejects_invalid(self) -> None:
+        """Oracle (cartridge-manifest/v1 boardId): canonical boardId passes; mismatched/malformed values fail closed."""
+        valid = copy.deepcopy(self.sample_entry)
+        self.assertEqual(imp.validate_manifest_entry(valid, self.sample_rom), [])
+
+        without_board = copy.deepcopy(self.sample_entry)
+        without_board.pop("boardId", None)
+        self.assertEqual(imp.validate_manifest_entry(without_board, self.sample_rom), [])
+
+        bad_cases = (
+            ("non-string", 123),
+            ("empty", ""),
+            ("bad-prefix", "cart:chip8:1dcell"),
+            ("wrong-system", f"system:xochip:cart:{self.sample_entry['cartridgeId'].split('/', 1)[1]}"),
+            ("wrong-slug", f"system:{self.sample_entry['profileId']}:cart:other-game"),
+            ("uppercase", f"system:{self.sample_entry['profileId']}:cart:UPPER"),
+            ("overlong", "system:chip8:cart:" + ("a" * 60)),
+            ("newline", f"{self.sample_entry['boardId']}\n"),
+        )
+        for label, bad_val in bad_cases:
+            with self.subTest(board_id_case=label):
+                bad_entry = copy.deepcopy(self.sample_entry)
+                bad_entry["boardId"] = bad_val
+                errs = imp.validate_manifest_entry(bad_entry, self.sample_rom)
+                self.assertTrue(
+                    any("boardId" in e for e in errs),
+                    msg=f"expected boardId error for {label}={bad_val!r}, got {errs}",
+                )
+
+
+class TestChip8HostOverlay(unittest.TestCase):
+    """Oracle: overlay identity and both ROM digests must match the shipped archive bytes."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.manifest = imp.read_regular_json(imp.DEFAULT_MANIFEST)
+        cls.cartridge = cls.manifest["cartridges"][0]
+        rom_id = imp.extract_upstream_id(cls.cartridge["upstreamUrl"])
+        assert rom_id is not None
+        cls.rom = imp.read_regular_bytes(imp.DEFAULT_ROMS_DIR / f"{rom_id}.ch8")
+        cls.binding = {
+            "sha256": imp.sha256_hex(cls.rom),
+            "gitBlobSha1": imp.git_blob_sha1(cls.rom),
+        }
+        schema_path = SCRIPT_DIR.parent / "overlays" / "host-overlay.schema.json"
+        cls.schema = imp.read_regular_json(schema_path)
+        jsonschema.Draft202012Validator.check_schema(cls.schema)
+        cls.schema_validator = jsonschema.Draft202012Validator(cls.schema)
+
+    def envelope(self, entry: dict | None = None) -> dict:
+        return {
+            "schema": overlay.SCHEMA_ID,
+            "entries": [
+                entry
+                or {
+                    "cartridgeId": self.cartridge["cartridgeId"],
+                    "profileId": self.cartridge["profileId"],
+                    "romBinding": copy.deepcopy(self.binding),
+                }
+            ],
+        }
+
+    def full_entry(self) -> dict:
+        return {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+            "controls": {
+                "mappings": [
+                    {
+                        "source": "keypad",
+                        "action": "move-left",
+                        "key": "4",
+                        "label": "Move left",
+                        "holdRepeatMs": 120,
+                    },
+                    {"source": "touch", "action": "aim", "pullDistancePx": 18},
+                    {"source": "joystick", "action": "fire", "holdRepeatMs": 80},
+                ],
+                "keyLabels": {"4": "Move left", "5": "Fire"},
+            },
+            "autoHints": [
+                {
+                    "id": "first-frame",
+                    "text": "Use the touch ring to steer.",
+                    "when": {"kind": "frame-count-at-least", "value": 1},
+                }
+            ],
+            "graphLinks": [
+                {"target": "documentation", "id": "chip8/input", "label": "Input guide"}
+            ],
+            "achievements": [
+                {
+                    "id": "first-tone",
+                    "title": "First tone",
+                    "when": {"kind": "sound-active", "value": True},
+                }
+            ],
+            "saveAnnotations": [
+                {
+                    "id": "practice",
+                    "label": "Practice run",
+                    "profileId": self.cartridge["profileId"],
+                    "tags": ["practice", "first-run"],
+                }
+            ],
+        }
+
+    def test_overlay_schema_is_versioned_separately_from_the_cartridge_manifest(self) -> None:
+        schema_path = SCRIPT_DIR.parent / "overlays" / "host-overlay.schema.json"
+        schema = imp.read_regular_json(schema_path)
+        self.assertEqual(overlay.SCHEMA_ID, schema["$id"])
+        self.assertEqual(overlay.SCHEMA_ID, schema["properties"]["schema"]["const"])
+        self.assertNotEqual("id.cartridge-manifest/v1", schema["$id"])
+
+    def test_minimal_envelope_binds_exact_cartridge_and_rom_bytes(self) -> None:
+        """Oracle: the JSON Schema and ROM-binding validator accept a minimal exact binding."""
+        envelope = self.envelope()
+        errors = overlay.validate_overlay(
+            envelope, self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.schema_validator.validate(envelope)
+        self.assertEqual([], errors, msg=errors)
+
+    def test_full_envelope_accepts_host_only_metadata(self) -> None:
+        """Oracle: every declared host metadata family accepts its documented strict shape."""
+        entry = self.full_entry()
+        envelope = self.envelope(entry)
+        errors = overlay.validate_overlay(
+            envelope, self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.schema_validator.validate(envelope)
+        self.assertEqual([], errors, msg=errors)
+
+    def test_generated_unknown_properties_fail_closed_at_each_object_depth(self) -> None:
+        """Oracle: strict envelope objects reject generated undeclared fields at every nesting level."""
+        rng = random.Random(35853)
+        base = self.envelope(self.full_entry())
+        locations = (
+            ("envelope", ()),
+            ("entry", ("entries", 0)),
+            ("romBinding", ("entries", 0, "romBinding")),
+            ("controls", ("entries", 0, "controls")),
+            ("control mapping", ("entries", 0, "controls", "mappings", 0)),
+            ("keyLabels", ("entries", 0, "controls", "keyLabels")),
+            ("AutoHints", ("entries", 0, "autoHints", 0)),
+            ("AutoHints predicate", ("entries", 0, "autoHints", 0, "when")),
+            ("graph link", ("entries", 0, "graphLinks", 0)),
+            ("achievement", ("entries", 0, "achievements", 0)),
+            ("achievement predicate", ("entries", 0, "achievements", 0, "when")),
+            ("save annotation", ("entries", 0, "saveAnnotations", 0)),
+        )
+        for sample_index in range(2048):
+            label, path = locations[sample_index % len(locations)]
+            with self.subTest(location=label, sample=sample_index):
+                candidate = copy.deepcopy(base)
+                target = candidate
+                for part in path:
+                    target = target[part]
+                target[f"unexpected_{rng.getrandbits(32):08x}"] = rng.choice(
+                    [None, 0, "extra", [], {"nested": True}]
+                )
+                errors = overlay.validate_overlay(
+                    candidate, self.manifest, imp.DEFAULT_ROMS_DIR
+                )
+                with self.assertRaises(jsonschema.ValidationError):
+                    self.schema_validator.validate(candidate)
+                self.assertTrue(errors, msg=f"accepted unknown field at {label}")
+
+    def test_keypad_mapping_requires_a_key(self) -> None:
+        """Oracle: a keypad control cannot bind an action without a CHIP-8 key."""
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+            "controls": {"mappings": [{"source": "keypad", "action": "fire"}]},
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(self.envelope(entry))
+        self.assertTrue(any("key is required" in error for error in errors), errors)
+
+    def test_whitespace_only_action_is_rejected_by_the_schema_validator(self) -> None:
+        """Oracle: host control actions must contain a non-whitespace label."""
+        entry = self.full_entry()
+        entry["controls"]["mappings"][0]["action"] = "   "
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(self.envelope(entry))
+        self.assertTrue(any("action must be a non-empty string" in error for error in errors), errors)
+
+    def test_pull_distance_only_applies_to_touch_mappings(self) -> None:
+        """Oracle: pull-distance geometry is defined only for touch input."""
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+            "controls": {
+                "mappings": [
+                    {"source": "joystick", "action": "aim", "pullDistancePx": 12}
+                ]
+            },
+        }
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(self.envelope(entry))
+        self.assertTrue(any("only valid for touch" in error for error in errors), errors)
+
+    def test_schema_and_python_validator_share_the_frame_count_upper_bound(self) -> None:
+        """Oracle: the model and validator reject frame counts outside the same integer domain."""
+        entry = self.full_entry()
+        entry["autoHints"][0]["when"]["value"] = 2**31
+        envelope = self.envelope(entry)
+        with self.assertRaises(jsonschema.ValidationError):
+            self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
+        self.assertTrue(any("integer from 0 through 2147483647" in error for error in errors), errors)
+
+    def test_unknown_cartridge_id_is_rejected(self) -> None:
+        entry = {
+            "cartridgeId": "chip8/not-in-the-archive",
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+        }
+        envelope = self.envelope(entry)
+        self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
+        self.assertTrue(any("unknown cartridgeId" in error for error in errors), errors)
+
+    def test_sha256_mismatch_is_rejected_against_archive_bytes(self) -> None:
+        binding = copy.deepcopy(self.binding)
+        binding["sha256"] = "0" * 64
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": binding,
+        }
+        envelope = self.envelope(entry)
+        self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
+        self.assertTrue(any("sha256 mismatch" in error for error in errors), errors)
+
+    def test_git_blob_sha1_mismatch_is_rejected_against_archive_bytes(self) -> None:
+        binding = copy.deepcopy(self.binding)
+        binding["gitBlobSha1"] = "0" * 40
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": binding,
+        }
+        envelope = self.envelope(entry)
+        self.schema_validator.validate(envelope)
+        errors = overlay.validate_overlay(envelope, self.manifest, imp.DEFAULT_ROMS_DIR)
+        self.assertTrue(any("gitBlobSha1 mismatch" in error for error in errors), errors)
+
+    def test_archive_identity_binding_holds_for_all_76_roms(self) -> None:
+        """Oracle: each checked-in manifest identity accepts only the two digests of its exact ROM bytes."""
+        cartridges = self.manifest["cartridges"]
+        self.assertEqual(76, len(cartridges), msg="the binding corpus must cover all 76 shipped ROMs")
+        for cartridge in cartridges:
+            with self.subTest(cartridge_id=cartridge["cartridgeId"]):
+                rom_id = imp.extract_upstream_id(cartridge["upstreamUrl"])
+                self.assertIsNotNone(rom_id)
+                rom = imp.read_regular_bytes(imp.DEFAULT_ROMS_DIR / f"{rom_id}.ch8")
+                binding = {
+                    "sha256": imp.sha256_hex(rom),
+                    "gitBlobSha1": imp.git_blob_sha1(rom),
+                }
+                entry = {
+                    "cartridgeId": cartridge["cartridgeId"],
+                    "profileId": cartridge["profileId"],
+                    "romBinding": binding,
+                }
+                errors = overlay.validate_overlay(
+                    self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+                )
+                self.assertEqual([], errors, msg=errors)
+
+                bad_binding = copy.deepcopy(binding)
+                first = "0" if bad_binding["sha256"][0] != "0" else "1"
+                bad_binding["sha256"] = first + bad_binding["sha256"][1:]
+                entry["romBinding"] = bad_binding
+                mismatch = overlay.validate_overlay(
+                    self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+                )
+                self.assertTrue(any("sha256 mismatch" in error for error in mismatch), mismatch)
+
+    def test_duplicate_cartridge_overlay_is_rejected(self) -> None:
+        entry = {
+            "cartridgeId": self.cartridge["cartridgeId"],
+            "profileId": self.cartridge["profileId"],
+            "romBinding": copy.deepcopy(self.binding),
+        }
+        envelope = self.envelope(entry)
+        envelope["entries"].append(copy.deepcopy(entry))
+        errors = overlay.validate_overlay(
+            envelope, self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("duplicate cartridgeId" in error for error in errors), errors)
 
 
 if __name__ == "__main__":

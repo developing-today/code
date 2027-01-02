@@ -23,7 +23,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 
 ### Manifest (`app.toml`) Audit
 
-Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (446 lines, 53 col-0 `expect` checks at `L361–446`, `program` at `L36`, `wants` at `L318`, `records` at `L257`, `app_id` at `L259`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` via `Inspect.stdio(Game.program)`), and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) (re-audited `2027-01-02T08:05:24Z` / `2027-01-02T02:05:24-06:00` at `b2491a940d63` by `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T08:05:24Z|2027-01-02T02:05:24-0600`; 0 manifest/source drift):
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (446 lines, 53 col-0 `expect` checks at `L361–446`, `program` at `L36`, `wants` at `L318`, `records` at `L257`, `app_id` at `L259`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` via `Inspect.stdio(Game.program)`), and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) (re-audited `2027-01-02T11:17:17Z` / `2027-01-02T05:17:17-06:00` at `92c9a36f9d4a` by `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T11:17:17Z|2027-01-02T05:17:17-0600`; 0 manifest/source drift):
 
 | Field                                       | Declared value                                                   | Verified source                                                                                                                                               |
 | ------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,12 +71,3 @@ Arcade pass 3 (lane WZ tranche FV): state-aware Buttons rows (no dead Next while
 - Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`)
 - Roc game app workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
-
-### Manifest (`app.toml`) Audit
-
-- **Run:** `20270102-100602z` (`2027-01-02T10:06:02Z` / `2027-01-02T04:06:02-06:00`)
-- **Model:** `Gemini (executing runtime exposes only the generic name Gemini)`
-- **Selection seed:** `Gemini|2027-01-02T10:06:02Z`
-- **Base SHA:** `6ffc808eacb825a1e936f532df330da6fca9db7d`
-- **Parity:** `id = "pinwheel-pier"`, `name = "Pinwheel Pier"`, `version = "0.1.0"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `purity = "impure"`, `permissions = ["time.tick"]`, `game/Game.roc` (446 lines, `53` col-0 `expect` checks at `L361-446`, `program` `L26-36`, `records` `L256-259`, `wants` `L317-320`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:12` (`Inspect.stdio(Game.program)`), and `build-midway.sh` wrappers at `L9`; zero code drift.
-- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

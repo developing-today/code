@@ -22,39 +22,43 @@ For `developing-today/code`, Interoptopus has **two standout architectural stren
 
 ## Release & Maintainer Snapshot (`v0.16.8`)
 
-| Attribute | Verified State (`v0.16.8`, Dec 2026) |
-| :--- | :--- |
-| Repository | [ralfbiedert/interoptopus](https://github.com/ralfbiedert/interoptopus) (`@ralfbiedert`) |
-| License | MIT |
-| Latest Release | `v0.16.8` (`62e3685`, ~Dec 30, 2026; managed via `release-plz`) |
-| MSRV | Rust `1.93` (downgraded from `1.94`) |
-| Community Footprint | 507 stars, 52 forks |
-| Template Engine | `tera 2.0.0-alpha.6` |
-| Tier-1 Backend | **C# (`interoptopus_csharp`)** — active maintenance, production use, `.NET [LibraryImport]`, mandatory interop test coverage |
-| Tier-2 Backends | **C (`interoptopus_c`)**, **Python (`interoptopus_cpython`)** — **currently suspended, contributors wanted** |
-| Community Backends | **Delphi (`interoptopus_delphi`)** + out-of-tree custom backends against `Inventory` IR |
+| Attribute           | Verified State (`v0.16.8`, Dec 2026)                                                                                         |
+| :------------------ | :--------------------------------------------------------------------------------------------------------------------------- |
+| Repository          | [ralfbiedert/interoptopus](https://github.com/ralfbiedert/interoptopus) (`@ralfbiedert`)                                     |
+| License             | MIT                                                                                                                          |
+| Latest Release      | `v0.16.8` (`62e3685`, ~Dec 30, 2026; managed via `release-plz`)                                                              |
+| MSRV                | Rust `1.93` (downgraded from `1.94`)                                                                                         |
+| Community Footprint | 507 stars, 52 forks                                                                                                          |
+| Template Engine     | `tera 2.0.0-alpha.6`                                                                                                         |
+| Tier-1 Backend      | **C# (`interoptopus_csharp`)** — active maintenance, production use, `.NET [LibraryImport]`, mandatory interop test coverage |
+| Tier-2 Backends     | **C (`interoptopus_c`)**, **Python (`interoptopus_cpython`)** — **currently suspended, contributors wanted**                 |
+| Community Backends  | **Delphi (`interoptopus_delphi`)** + out-of-tree custom backends against `Inventory` IR                                      |
 
 ## Architecture: Compile-Time Checks, `Inventory` IR, and Two-Stage Backends
 
 Per the [Interoptopus Architecture](https://interoptopus.rs/architecture) specification, the toolchain splits FFI generation into three decoupled stages:
 
 ### 1. Proc Macros & IDE-Visible `const {}` Safety Checks
+
 - **`#[ffi]`**: Attaches layout and calling-convention metadata to Rust functions, structs, enums, and callbacks at compile time while injecting `const {}` FFI-safety assertions so invalid FFI layouts fail directly in the IDE before codegen runs.
 - **`#[ffi(service)]` (`#[ffi] impl` on opaque structs)**: Emits constructor, method, and destructor trampolines that map cleanly to object-oriented handles in target languages.
 - **Async Lowering**: `async` methods on services lower to callback-based trampolines that integrate with the target language's native async runtime rather than forcing a single blocking thread model.
 - **Reverse Interop (`plugin!` macro)**: Generates Rust-side structs containing function-pointer tables, a generic runtime loader stub, and method dispatchers so a Rust binary can dynamically load foreign native plugins (for example, `.NET` AOT DLLs). On the foreign side, the backend emits stub files (such as `Plugin.cs`) and glue trampolines matching the Rust host ABI.
 
 ### 2. Deterministic `Inventory` IR
+
 - All exported items aggregate into an `Inventory` IR keyed by deterministic `Id` values covering primitive and composite types, functions, and higher-level patterns (structs, data-enums, callbacks, services, async methods, and `Result`-based error handling).
 - Because the IR is an explicit data structure, **codegen plugins** can inspect or transform the `Inventory` before any target backend renders files. This also makes out-of-tree backends viable without forking the core macro crate.
 
 ### 3. Two-Stage Backend Compiler
+
 - **Model Passes (Iterative Convergence)**: Run repeatedly until convergence to assign target type IDs and classify structs, classes, enums, delegates, and higher-level patterns.
 - **Output Passes & Final Assembly**: Render target-language code fragments from the converged model, followed by a final assembly pass that emits the finished binding files.
 
 ## Safety Model & Performance Trade-Offs
 
 Interoptopus explicitly frames its design philosophy as **"robust" rather than "safe"**:
+
 - It deliberately avoids the heavy marshalling and copy overhead required to mirror Rust's full borrow-checker, ownership, and aliasing invariants across every foreign boundary.
 - **Vendor-Reported Call Overhead** ([ralfbiedert/interoptopus](https://github.com/ralfbiedert/interoptopus)):
   - Plain calls, most structs, enums, and services: **1–10 ns** (near-zero FFI overhead).
@@ -63,14 +67,14 @@ Interoptopus explicitly frames its design philosophy as **"robust" rather than "
 
 ## Comparison Against Sibling Rust FFI & Plugin Boundary Tools
 
-| Tool | Primary Strength | Bidirectional / Reverse Plugin Load | C / Kotlin / Python Readiness | Safety vs. Overhead Posture |
-| :--- | :--- | :--- | :--- | :--- |
+| Tool                       | Primary Strength                                                                        | Bidirectional / Reverse Plugin Load                                 | C / Kotlin / Python Readiness                               | Safety vs. Overhead Posture                                                     |
+| :------------------------- | :-------------------------------------------------------------------------------------- | :------------------------------------------------------------------ | :---------------------------------------------------------- | :------------------------------------------------------------------------------ |
 | **Interoptopus `v0.16.8`** | Tier-1 **C# / `.NET [LibraryImport]`**, deterministic `Inventory` IR, `const {}` checks | **Yes (`plugin!` macro)** — Rust host loads foreign/`.NET` AOT DLLs | C & Python **Tier-2 suspended**; no official Kotlin backend | "Robust" over strict Rust safety; 1–10 ns plain/service calls (vendor-reported) |
-| **UniFFI** | Turnkey mobile & scripting FFI (Kotlin, Swift, Python, Ruby + async/coroutines) | Primarily Rust-as-library (callbacks/trait interfaces supported) | Strong (Kotlin/Android, Swift, Python, Ruby) | High safety via lifting/lowering serialization |
-| **Diplomat** | Zero-IDL proc macros, zero-alloc `DiplomatWrite` strings, ICU4X-proven | Rust-as-library | Strong (C, C++, JS/Wasm, Dart, Kotlin, Python) | Strict lifetime & ownership modeling over C ABI |
-| **safer-ffi** | `#[ffi_export]` + `ReprC` layout proofs, auto C headers, `dyn` trait vtables | Rust-as-library | Strong C header generation | Compile-time `ReprC` layout safety |
-| **cbindgen** | Lightweight C/C++ header extraction from existing `extern "C"` Rust code | Manual (`libloading`/`dlopen2` required) | Strong C/C++ headers | Minimal abstraction; caller owns ABI discipline |
-| **stabby** | Rust-to-Rust ABI-stable plugin boundaries, niche-optimized sum types, vtables | Rust-to-Rust dynamic loading (with `libloading`) | Rust-only ABI | Rust type-system ergonomics across `cdylib` |
+| **UniFFI**                 | Turnkey mobile & scripting FFI (Kotlin, Swift, Python, Ruby + async/coroutines)         | Primarily Rust-as-library (callbacks/trait interfaces supported)    | Strong (Kotlin/Android, Swift, Python, Ruby)                | High safety via lifting/lowering serialization                                  |
+| **Diplomat**               | Zero-IDL proc macros, zero-alloc `DiplomatWrite` strings, ICU4X-proven                  | Rust-as-library                                                     | Strong (C, C++, JS/Wasm, Dart, Kotlin, Python)              | Strict lifetime & ownership modeling over C ABI                                 |
+| **safer-ffi**              | `#[ffi_export]` + `ReprC` layout proofs, auto C headers, `dyn` trait vtables            | Rust-as-library                                                     | Strong C header generation                                  | Compile-time `ReprC` layout safety                                              |
+| **cbindgen**               | Lightweight C/C++ header extraction from existing `extern "C"` Rust code                | Manual (`libloading`/`dlopen2` required)                            | Strong C/C++ headers                                        | Minimal abstraction; caller owns ABI discipline                                 |
+| **stabby**                 | Rust-to-Rust ABI-stable plugin boundaries, niche-optimized sum types, vtables           | Rust-to-Rust dynamic loading (with `libloading`)                    | Rust-only ABI                                               | Rust type-system ergonomics across `cdylib`                                     |
 
 ## Practical Fit for `developing-today/code` (`id`, `fleet`, Zig & Roc Hosts)
 

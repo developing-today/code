@@ -31,13 +31,13 @@ Tracked in [nix-community/nix-ld issues](https://github.com/nix-community/nix-ld
 
 Synthesized from [conao3 (Dec 2026)](https://s.conao3.com/blog/2026/baa5a7), [jacopone/antigravity-nix](https://github.com/jacopone/antigravity-nix), and [l-lin](https://l-lin.github.io/nix/running-an-external-binary-on-NixOS):
 
-| Strategy | Binary Modified? | Hermeticity / Reproducibility | Best Fit | Key Limitation |
-| --- | --- | --- | --- | --- |
-| **`nix-ld` 2.x** | No (ELF shim at `/lib64/ld-linux-*`) | Impure runtime fallback; Nix packages stay isolated | Dev machines, VS Code Remote, `npm`/`pip`/`uv`, integrity-checked games, large vendor IDEs | Does not provide `/usr` FHS tree; `dlopen` from Nix-built Python needs wrapper |
-| **`autoPatchelfHook`** | Yes (rewrites `PT_INTERP` + `RPATH`) | High (explicit Nix store closure) | Packaged upstream binaries & flakes (set `dontStrip = true` for embedded Bun/Node) | Breaks self-verifying binaries and runtime auto-updaters |
-| **`buildFHSEnv` (`bubblewrap`)** | No (mount namespace FHS) | High (declared FHS closure) | Complex vendor installers/apps expecting `/usr` or FHS paths | Inherits `no_new_privileges`; can break inner sandboxes expecting host paths |
-| **`nix-alien` / `nix-alien-ld`** | No (auto-discovers libs via `nix-index`) | Low–Medium (ad-hoc wrapper) | One-off CLI binaries without writing a derivation | Slow `nix-index` database build; fragile on updates |
-| **Static `musl` / `cargo-zigbuild`** | N/A (compiled static) | Highest (zero dynamic linker) | `developing-today/code` CLI/daemon releases (`id`, `fleet`, `launchpad`) | No `dlopen` for system GPU/NSS plugins; `musl` allocator perf trade-offs |
+| Strategy                             | Binary Modified?                         | Hermeticity / Reproducibility                       | Best Fit                                                                                   | Key Limitation                                                                 |
+| ------------------------------------ | ---------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| **`nix-ld` 2.x**                     | No (ELF shim at `/lib64/ld-linux-*`)     | Impure runtime fallback; Nix packages stay isolated | Dev machines, VS Code Remote, `npm`/`pip`/`uv`, integrity-checked games, large vendor IDEs | Does not provide `/usr` FHS tree; `dlopen` from Nix-built Python needs wrapper |
+| **`autoPatchelfHook`**               | Yes (rewrites `PT_INTERP` + `RPATH`)     | High (explicit Nix store closure)                   | Packaged upstream binaries & flakes (set `dontStrip = true` for embedded Bun/Node)         | Breaks self-verifying binaries and runtime auto-updaters                       |
+| **`buildFHSEnv` (`bubblewrap`)**     | No (mount namespace FHS)                 | High (declared FHS closure)                         | Complex vendor installers/apps expecting `/usr` or FHS paths                               | Inherits `no_new_privileges`; can break inner sandboxes expecting host paths   |
+| **`nix-alien` / `nix-alien-ld`**     | No (auto-discovers libs via `nix-index`) | Low–Medium (ad-hoc wrapper)                         | One-off CLI binaries without writing a derivation                                          | Slow `nix-index` database build; fragile on updates                            |
+| **Static `musl` / `cargo-zigbuild`** | N/A (compiled static)                    | Highest (zero dynamic linker)                       | `developing-today/code` CLI/daemon releases (`id`, `fleet`, `launchpad`)                   | No `dlopen` for system GPU/NSS plugins; `musl` allocator perf trade-offs       |
 
 ## 5. Concrete Relevance to `developing-today/code` (Nix, Rust, Zig, Roc, `fleet`)
 

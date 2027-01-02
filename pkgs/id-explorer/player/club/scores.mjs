@@ -2,7 +2,7 @@ import {accountSuffix} from "./identity.mjs";
 import { competitionKey } from "./competition.mjs";
 // The local scorebook caches personal-best records. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Hosted runs sync to Cloudflare automatically.
-import { bricksCombo, bricksPolicy, hasSoloBoard, mergeHistory, pacifismLevel, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
+import { bricksCombo, bricksPolicy, hasSoloBoard, mergeHistory, pacifismCohort, pacifismLevel, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
 import { isPoolExcludedId as isPoolApp } from "../replay-viewer.mjs";
 
 const avatars = ["fox","owl","cat","frog"];
@@ -17,7 +17,7 @@ const pacifismBoards = new Map([
   [25,"Shepard · Classic · Ramp"], [26,"Shepard · Safe walls · Ramp"],
   [27,"Shepard · Classic · Legacy"], [28,"Shepard · Safe walls · Legacy"],
 ]);
-export { pacifismLevel };
+export { pacifismCohort, pacifismLevel };
 const levelOf = (id,records) => hasSoloBoard(id) ? 2 : id==="pacifism" ? pacifismLevel(records) :
   [1,2,3].includes(records.difficulty) ? records.difficulty : 2;
 const validScore = score => Number.isSafeInteger(score) && score >= 0 && score <= 1e9;
@@ -38,7 +38,8 @@ export function readBook(raw) {
   const best = {};
   for (const [key,scores] of Object.entries(value?.best || {})) {
     if ((/^(?!pacifism\/)[a-z][a-z0-9-]{0,47}\/[123]$/.test(key) ||
-        /^pacifism\/2[1-8]$/.test(key)) && Array.isArray(scores)) {
+        /^pacifism\/2[1-8]$/.test(key) ||
+        /^pacifism\/aspect:(?:3x2|16x9|9x16|1x1):scale:(?:compact|standard|large)$/.test(key)) && Array.isArray(scores)) {
       best[key] = players.map((_,i)=>validScore(scores[i]) ? scores[i] : null);
     }
   }
@@ -117,16 +118,19 @@ export function cabinetHistoryRow(run, appId, owner) {
 export function recordBest(book,id,r) {
   const scores = finalScores(id,r);
   if (!scores.length) return false;
-  const key = boardKey(localGame(id,id==="bricks" ? bricksPolicy(r) : undefined),levelOf(id,r));
-  const best = book.best[key] ??= [null,null,null,null];
+  const keys = [boardKey(localGame(id,id==="bricks" ? bricksPolicy(r) : undefined),levelOf(id,r))];
+  if (id==="pacifism") keys.push(boardKey("pacifism", pacifismCohort(r)));
   let changed = false;
-  scores.forEach((score,seat)=>{
-    const index = book.order[seat];
-    if (best[index]===null || score>best[index]) {
-      best[index]=score;
-      changed=true;
-    }
-  });
+  for (const key of keys) {
+    const best = book.best[key] ??= [null,null,null,null];
+    scores.forEach((score,seat)=>{
+      const index = book.order[seat];
+      if (best[index]===null || score>best[index]) {
+        best[index]=score;
+        changed=true;
+      }
+    });
+  }
   return changed;
 }
 
@@ -382,7 +386,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   try { raw=storage().getItem(slot); } catch {}
   const book=readBook(raw);
   const pacifism=id==="pacifism", solo=hasSoloBoard(id);
-  let level=pacifism?21:2, liveLevel=null, finished=false, lastSeat, lastLevel, lastHumans, lastCPU;
+  let level=pacifism?21:2, liveLevel=null, liveCohort=pacifism?"aspect:3x2:scale:standard":null, finished=false, lastSeat, lastLevel, lastHumans, lastCPU;
   let scoringPolicy;
   const boardLabel=()=>pacifism ? " · "+pacifismBoards.get(level) : game.playhouse ? " · "+levels[level] : "";
   const summary=node("summary","Players & high scores");
@@ -653,7 +657,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       const data=await services.verifiedStandings(friends,{
         ...selectedFilters,
         ...(pacifism ? {ruleset:level} : {}),
-        ...(selectedBoardId ? {boardId:selectedBoardId} : {}),
+        ...(selectedBoardId ? {boardId:selectedBoardId} : pacifism && liveCohort ? {boardId:liveCohort} : {}),
         trust:activeTrust,
         ...(wantSelf ? {includeSelfReported:true} : {}),
         aroundViewer:true,
@@ -907,6 +911,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   let played=false;
   function sync(records) {
     if (id==="bricks") scoringPolicy=bricksPolicy(records);
+    if (pacifism) liveCohort=pacifismCohort(records);
     const nextLevel=levelOf(id,records);
     const result=records.app_result;
     const end=solo ? soloFinished(id,records) : pacifism ? nextLevel!==null && records.phase==="lost" && result?.outcome==="game_over" :

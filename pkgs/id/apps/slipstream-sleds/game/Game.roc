@@ -1,4 +1,5 @@
 import lib.RocText
+import primitives.Cohort
 # Simultaneous two-rider heat race, played as a three-heat campaign.
 # Track rounds 4, 8, 12, ... are turns; riders never occupy or block one
 # another, so a boost may pass cleanly. Win a heat to advance to a longer
@@ -11,7 +12,7 @@ import lib.RocText
 # ERROR and changes nothing but the note. The view's Buttons row lists
 # only lowercase command tokens that are live in the current state.
 Rider : { distance : U64, heat : U64, choice : U8 }
-Model : { a : Rider, b : Rider, round : U64, outcome : U8, tape : List(U8), level : U8, score_a : U64, score_b : U64, banked : U64, note : Str, note_code : U64, hints_used : U64, hint_debt : U64, attempt : U64, forfeited : Bool }
+Model : { a : Rider, b : Rider, round : U64, outcome : U8, tape : List(U8), level : U8, score_a : U64, score_b : U64, banked : U64, note : Str, note_code : U64, hints_used : U64, hint_debt : U64, attempt : U64, forfeited : Bool, difficulty : Str }
 
 Game := {}. {
     State : Model
@@ -38,6 +39,19 @@ draft = 2
 boost : U8
 boost = 3
 
+carve : U8
+carve = 4
+
+# Slope obstacles (ice patches / snowdrifts / rocks) appear on rounds 3, 7, 11, ...
+# Carving through an obstacle avoids drag and builds momentum; drafting inside the
+# 1-2m slipstream wake behind a rival builds extra speed/heat.
+slope_obstacle : U64 -> Bool
+slope_obstacle = |round| (round + 1) % 4 == 3
+
+in_slipstream_wake : Rider, Rider -> Bool
+in_slipstream_wake = |self, opponent|
+    self.distance < opponent.distance and opponent.distance - self.distance <= 2
+
 # Heat 1 is the original 12 m track; heats 2 and 3 stretch the race.
 finish_for : U8 -> U64
 finish_for = |level| if level == 2 { 16 } else if level == 3 { 20 } else { 12 }
@@ -46,7 +60,7 @@ start_rider : Rider
 start_rider = { distance: 0, heat: 0, choice: 0 }
 
 fresh_heat : U8, U64 -> Model
-fresh_heat = |level, banked| { a: start_rider, b: start_rider, round: 0, outcome: 0, tape: [], level: level, score_a: 0, score_b: 0, banked: banked, note: "", note_code: 0, hints_used: 0, hint_debt: 0, attempt: 0, forfeited: Bool.False }
+fresh_heat = |level, banked| { a: start_rider, b: start_rider, round: 0, outcome: 0, tape: [], level: level, score_a: 0, score_b: 0, banked: banked, note: "", note_code: 0, hints_used: 0, hint_debt: 0, attempt: 0, forfeited: Bool.False, difficulty: "normal" }
 
 init : U64 -> Model
 init = |_seed| fresh_heat(1, 0)
@@ -91,7 +105,8 @@ effective_score : Model -> U64
 effective_score = |m| {
     total = if m.forfeited { m.banked } else { m.banked + m.score_a }
     dock = m.hint_debt * 10 + m.attempt * 25
-    if total > dock { total - dock } else { 0 }
+    base = if total > dock { total - dock } else { 0 }
+    Cohort.difficulty_score_bonus(base, m.difficulty)
 }
 
 # Grade from outcome and priced penalty (debt + attempts): a clean win
@@ -127,7 +142,7 @@ turn_round = |round| (round + 1) % 4 == 0
 # of the button silently doing nothing three rounds out of four.
 valid_choice : Rider, U64, U8 -> Bool
 valid_choice = |rider, _round, action|
-    action == coast or action == draft or (action == boost and rider.heat >= 2)
+    action == coast or action == draft or action == carve or (action == boost and rider.heat >= 2)
 
 charge : U64 -> U64
 charge = |heat| if heat < 3 { heat + 1 } else { 3 }
@@ -135,11 +150,21 @@ charge = |heat| if heat < 3 { heat + 1 } else { 3 }
 # One rider's move against the pre-round positions. Draft is never a
 # dead copy of coast: trailing it earns heat, tied on a straight it
 # tucks in and stalls to fall behind, tied in a turn it corners for
-# heat, and leading it surges +2 by burning 1 heat.
+# heat, and leading it surges +2 by burning 1 heat. Carve dodges
+# on-slope obstacles (+2m + 1 heat on obstacle rounds) and cuts cleanly
+# out of turbulent wake.
 move : Rider, Rider, U64, U8 -> Rider
 move = |self, opponent, round, action|
     if action == boost {
         { distance: self.distance + (if turn_round(round) { 3 } else { 2 }), heat: self.heat - 2, choice: 0 }
+    } else if action == carve {
+        if slope_obstacle(round) {
+            { distance: self.distance + 2, heat: charge(self.heat), choice: 0 }
+        } else if in_slipstream_wake(self, opponent) {
+            { distance: self.distance + 2, heat: self.heat, choice: 0 }
+        } else {
+            { distance: self.distance + 1, heat: charge(self.heat), choice: 0 }
+        }
     } else if action == draft and self.distance < opponent.distance {
         { distance: self.distance + 1, heat: charge(self.heat), choice: 0 }
     } else if action == draft and self.distance == opponent.distance and turn_round(round) {
@@ -198,6 +223,7 @@ resolve = |m, action_a, action_b|
             hint_debt: m.hint_debt,
             attempt: m.attempt,
             forfeited: m.forfeited,
+            difficulty: m.difficulty,
         }
     }
 
@@ -405,9 +431,9 @@ update = |m, _player, event| {
     if cmd == "tick" {
         m
     } else if cmd == "reset" or cmd == "[reset]" {
-        reset_game(m)
+        { ..reset_game(m), difficulty: m.difficulty }
     } else if cmd == "next" or cmd == "[next]" or cmd == "rematch" or cmd == "[rematch]" or cmd == "retry" or cmd == "restart" {
-        if m.outcome == 0 { err(m, 7) } else { advance(m) }
+        if m.outcome == 0 { err(m, 7) } else { { ..advance(m), difficulty: m.difficulty } }
     } else if cmd == "hint" or cmd == "[hint]" {
         give_hint(m)
     } else if cmd == "quit" or cmd == "[quit]" or cmd == "forfeit" or cmd == "resign" {
@@ -418,18 +444,30 @@ update = |m, _player, event| {
         solo_move(m, draft)
     } else if cmd == "3" or cmd == "[3]" or cmd == "boost" or cmd == "[boost]" {
         solo_move(m, boost)
+    } else if cmd == "4" or cmd == "[4]" or cmd == "carve" or cmd == "[carve]" {
+        solo_move(m, carve)
+    } else if Str.starts_with(cmd, "difficulty ") {
+        raw_d = Str.drop_prefix(cmd, "difficulty ")
+        match Cohort.parse_difficulty(raw_d) {
+            Ok(d) => { ..m, difficulty: d, note: "Difficulty: ${d}", note_code: 0 }
+            Err(_) => err(m, 2)
+        }
     } else if cmd == "p1 coast" or cmd == "a" {
         choose_move(m, Bool.True, coast)
     } else if cmd == "p1 draft" or cmd == "s" {
         choose_move(m, Bool.True, draft)
     } else if cmd == "p1 boost" or cmd == "d" {
         choose_move(m, Bool.True, boost)
+    } else if cmd == "p1 carve" {
+        choose_move(m, Bool.True, carve)
     } else if cmd == "p2 coast" or cmd == "j" {
         choose_move(m, Bool.False, coast)
     } else if cmd == "p2 draft" or cmd == "k" {
         choose_move(m, Bool.False, draft)
     } else if cmd == "p2 boost" or cmd == "l" {
         choose_move(m, Bool.False, boost)
+    } else if cmd == "p2 carve" {
+        choose_move(m, Bool.False, carve)
     } else {
         err(m, 2)
     }
@@ -559,7 +597,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = winner(m)
     forfeited_json = if m.forfeited { "true" } else { "false" }
     "{\"level\":${m.level.to_str()},\"round\":${m.round.to_str()},\"finish\":${finish_for(m.level).to_str()},\"distance_p1\":${m.a.distance.to_str()},\"distance_p2\":${m.b.distance.to_str()},\"score_p1\":${m.score_a.to_str()},\"score_p2\":${m.score_b.to_str()},\"banked\":${m.banked.to_str()},\"effective_score\":${effective_score(m).to_str()},\"hints_used\":${m.hints_used.to_str()},\"hints_left\":${hints_left(m).to_str()},\"hint_debt\":${m.hint_debt.to_str()},\"attempt\":${m.attempt.to_str()},\"forfeited\":${forfeited_json},\"grade\":\"${grade_label(m)}\",\"app_result\":{\"app_id\":\"slipstream-sleds\",\"result_kind\":\"match\",\"players\":[\"P1\",\"P2\"],\"outcome\":\"${outcome}\",\"summary\":\"${outcome} in heat ${m.level.to_str()} at round ${m.round.to_str()}, score ${m.score_a.to_str()}-${m.score_b.to_str()}\"}}"
@@ -606,7 +647,89 @@ digit_value = |byte|
 # so a fresh or debt-free snapshot stays byte-identical to S2. Legacy
 # S1 snapshots (heat 1, no banked score) still restore below.
 snapshot : Model -> Str
-snapshot = |m| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| {
     banked_digits = [digit_byte(m.banked / 100000), digit_byte(m.banked / 10000), digit_byte(m.banked / 1000), digit_byte(m.banked / 100), digit_byte(m.banked / 10), digit_byte(m.banked)]
     encoded_tape = List.map(m.tape, encode_choice)
     if m.hint_debt == 0 and m.hints_used == 0 and m.attempt == 0 and !m.forfeited and m.note_code == 0 {
@@ -662,7 +785,14 @@ restore_from = |version, level, banked, pending_a, pending_b, debt, hints, attem
 }
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
     if n >= 4 and n <= 100 and n % 2 == 0 and RocText.byte_at(bytes, 0) == 83 and RocText.byte_at(bytes, 1) == 49 {
@@ -907,3 +1037,45 @@ expect restore("S2100000000") == init(0)
 expect restore("S310000000099001") == init(0)
 expect restore("S310000000000001") == init(0)
 expect restore("S390000000010000") == init(0)
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields and scales score faster on hard.
+expect {
+    m_norm = update(init(0), 0, "carve")
+    m_hard = update(update(init(0), 0, "difficulty hard"), 0, "carve")
+    m_easy = update(update(init(0), 0, "difficulty easy"), 0, "carve")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and effective_score(m_hard) > effective_score(m_norm)
+        and effective_score(m_norm) > effective_score(m_easy)
+}
+
+# Oracle (R4.18): Ski/sled carving clears slope obstacles (+2m + heat) and cuts slipstream wake cleanly.
+expect {
+    # Round 2 is an obstacle round (round+1 == 3); carve clears it faster than coast.
+    base_obs = { ..init(0), round: 2 }
+    carved = move(base_obs.a, base_obs.b, 2, carve)
+    coasted = move(base_obs.a, base_obs.b, 2, coast)
+    # Trailing within 2m is in_slipstream_wake; carving out of wake surges +2m.
+    trailer = { distance: 4, heat: 0, choice: 0 }
+    leader = { distance: 6, heat: 0, choice: 0 }
+    wake_carve = move(trailer, leader, 1, carve)
+    slope_obstacle(2)
+        and carved.distance == coasted.distance + 1
+        and carved.heat == 1
+        and in_slipstream_wake(trailer, leader)
+        and wake_carve.distance == 6
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}

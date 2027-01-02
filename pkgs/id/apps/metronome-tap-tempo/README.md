@@ -80,7 +80,7 @@ declares `primary_genre = "calculator"`,
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-02T09:03:21Z` / `2027-01-02T03:03:21-06:00` at `b8db97568e` by `Gemini` [executing runtime exposes only the generic name `Gemini`], seed `Gemini|2027-01-02T09:03:21Z` — 0 manifest/source drift; `compiled_by_producer: false`):
+From the repository root (remote CI is the supported verification path; `core/App.roc` has 1,188 lines and 91 col-0 `expect` checks at `L853–1188`, re-audited line-by-line against `app.toml` on `2027-01-02T12:22:34Z` / `2027-01-02T06:22:34-06:00` at `fd6ab9461d61` by `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T12:22:34Z|2027-01-02T06:22:34-0600` — 0 manifest/source drift; `compiled_by_producer: false`):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/metronome-tap-tempo/core/App.roc
@@ -113,12 +113,3 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 ## Scheduled CI coverage
 
 Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, invoking [`roc_app_census.py`](../../scripts/roc_app_census.py)), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
-
-### Manifest (`app.toml`) Audit
-
-- **Run:** `20270102-110232z` (`2027-01-02T11:02:32Z` / `2027-01-02T05:02:32-06:00`)
-- **Model:** `Gemini (executing runtime exposes only the generic name Gemini)`
-- **Selection seed:** `Gemini|2027-01-02T11:02:32Z`
-- **Base SHA:** `3dba1da61b7c75642b1f5b9a8ae0aa4eb465cbf9`
-- **Parity:** `id = "metronome-tap-tempo"`, `name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/metronome-tap-tempo-web.wasm"`, `purity = "pure"`, `permissions = []`; matches `core/App.roc` (`1,188` lines, `91` col-0 `expect` checks at `L853-1188`, `program` `L10-20`, `stdio_program` `L22-31`, `title`/`app_id` `L65-66`, `wants` `L127-128`, `records` `L142-143`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`, `program/build.sh:16`, `web/build.sh:16`, and `stdio/build.sh:14`; zero code drift.
-- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

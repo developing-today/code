@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.Screen
+import primitives.Cohort
 
 # Orbit Arcade: deterministic lockstep shooter on a 4x4 board.
 #
@@ -35,6 +36,7 @@ Piece : { id : Str, x : I64, y : I64 }
 Order : { id : Str, for_tick : U64, steer : I64, fire : Bool }
 
 Model : {
+    difficulty : Str,
     tick : U64,
     cannon : I64,
     enemies : List(Piece),
@@ -262,6 +264,7 @@ wave_enemies = |wave, seed| {
 
 initial_for : U64 -> Model
 initial_for = |seed| {
+    difficulty: "normal",
     tick: 0,
     cannon: 2,
     enemies: wave_enemies(1, seed),
@@ -289,8 +292,40 @@ initial = initial_for(1)
 init : U64 -> Model
 init = |seed| initial_for(seed)
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(id_diff_parts) =>
+            if id_diff_parts.before == "difficulty" or id_diff_parts.before == "DIFFICULTY" or id_diff_parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(id_diff_parts.after) {
+                    Ok(id_diff_d) => if id_diff_d == "easy" or id_diff_d == "normal" or id_diff_d == "hard" { Ok(id_diff_d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, pid, ev|
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(id_diff_d) => { ..m, difficulty: id_diff_d }
+        Err(_) => {
+            id_diff_next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and id_diff_next.difficulty == "normal" {
+                { ..id_diff_next, difficulty: m.difficulty }
+            } else {
+                id_diff_next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, pid, ev|
     if pid == 0 {
         {
             ..model,
@@ -830,13 +865,14 @@ step_simulation = |model, number| {
         }
 
     {
+        difficulty: model.difficulty,
         tick: number,
         cannon: applied.cannon,
         enemies: collided.enemies,
         heading: moved_form.heading,
         shots: collided.remaining_shots,
         pending: later,
-        score: next_score,
+        score: if next_score > model.score { model.score + Cohort.difficulty_score_bonus(next_score - model.score, model.difficulty) } else { next_score },
         phase: next_phase,
         outcome: outcome,
         folded: applied.folded,
@@ -1077,7 +1113,10 @@ result_summary = |model|
     "Orbit Arcade wave ${model.wave.to_str()} tick ${model.tick.to_str()} score ${model.score.to_str()} grade ${grade_of(model)} hull ${model.lives.to_str()} (${model.phase})"
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
         { key: "cannon", value: RocJson.Array([RocJson.Number(model.cannon.to_str()), RocJson.Number(cannon_row.to_str())]) },
@@ -1128,8 +1167,8 @@ wants = |_model| "{}"
 # state is actually reachable (see restore_doc); forged snapshots
 # fall back to a fresh run instead of being clamped into play.
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    base_fields = [
         { key: "v", value: RocJson.Number("1") },
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
         { key: "cannon", value: RocJson.Array([RocJson.Number(model.cannon.to_str()), RocJson.Number(cannon_row.to_str())]) },
@@ -1150,8 +1189,14 @@ snapshot = |model| encode_or_crash(
         { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         { key: "shots_fired", value: RocJson.Number(model.shots_fired.to_str()) },
         { key: "hits", value: RocJson.Number(model.hits.to_str()) },
-    ]),
-)
+    ]
+    fields = if model.difficulty != "normal" {
+        List.append(base_fields, { key: "difficulty", value: RocJson.String(model.difficulty) })
+    } else {
+        base_fields
+    }
+    encode_or_crash(RocJson.Object(fields))
+}
 
 restore : Str -> Model
 restore = |text|
@@ -1278,6 +1323,10 @@ restore_doc = |doc| {
     )
     if valid {
         {
+            difficulty: match Cohort.parse_difficulty(RocJson.get_string_or(doc, "difficulty", "normal")) {
+                Ok(d) => d
+                Err(_) => "normal"
+            },
             tick: tick_f.value,
             cannon: cannon_x,
             enemies: enemies,
@@ -1673,3 +1722,32 @@ expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",
 expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[{\"id\":\"q2\",\"for_tick\":99,\"steer\":0,\"fire\":false}],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}") == initial
 expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"z\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"],\"lives\":9}") == initial
 expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"],\"hints\":4}") == initial
+
+# Endless waves advance without wiping score or lives, spawning more/faster invaders and round-tripping via snapshot/restore.
+expect {
+    cleared = { ..initial, tick: 2, phase: "wave-clear", score: 10, shots_fired: 1, hits: 1, lives: 3, wave: 1, enemies: [] }
+    w2 = update(cleared, 1, "next")
+    w4 = update({ ..w2, tick: 20, phase: "wave-clear", wave: 3, score: 40, enemies: [] }, 1, "next")
+    w2.phase == "active"
+        and w2.wave == 2
+        and w2.score == 10
+        and w2.lives == 3
+        and w4.wave == 4
+        and w4.score == 40
+        and List.len(w4.enemies) > List.len(w2.enemies)
+        and formation_move_every(w4.wave) < formation_move_every(1)
+        and restore(snapshot(w2)).wave == 2
+        and restore(snapshot(w2)).score == 10
+}
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}

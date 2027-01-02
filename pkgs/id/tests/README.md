@@ -120,11 +120,14 @@ In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows
 [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 08:41 UTC
 (`41 8 * * *`) and on `workflow_dispatch` (5–60 minute per-job timeout;
 no `push` or `pull_request` triggers). It executes `guard`, `world-snapshot-arm64`
-(native arm64 snapshot determinism test on scheduled runs), `no-world`, `preflight`,
-and parallel Nix flake checks ([`pkgs/id/flake.nix`](../flake.nix)) covering all 47
-checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (18 fast lint,
-static, and web checks) and `check-matrix` (26 checks, with the 3 duplicate
-`crash-gate-{sweep,control,ingest}` aliases deduplicated into `crash-gate-sampled`),
+(native arm64 snapshot determinism test on scheduled runs and full dispatches),
+`no-world`, `preflight`, `warmup-cargo-deps` (pre-building shared Crane
+`cargoArtifacts`), and parallel Nix flake checks ([`pkgs/id/flake.nix`](../flake.nix))
+covering all 47 checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static`
+(18 fast lint, static, and web checks) and `check-matrix` (23 checks, with the 3
+duplicate `crash-gate-{sweep,control,ingest}` aliases deduplicated into
+`crash-gate-sampled` and `clippy-{native-shell,bevy-bridge,bevy-presenter}`
+deduplicated into their paired `test-*` checks),
 aggregated by `full-flake-check` (the 8 heavy checks `test-e2e`, `planted-bug-check`,
 `nixos-serve`, `nixos-world-host`, `nixos-e2e`, `nixos-playwright-e2e-chromium`,
 `nixos-playwright-e2e-firefox`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),

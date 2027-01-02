@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
-import { base64urlEncode, sha256Hex } from "../src/oauth";
+import { base64urlEncode, isValidAccessToken, sha256Hex } from "../src/oauth";
 import { MemoryKV } from "./memory-kv";
 
 const TEAM_DOMAIN = "team.example.com";
@@ -503,5 +503,31 @@ describe("full OAuth flow", () => {
       env,
     );
     expect(page.status).toBe(403);
+  });
+});
+
+describe("access token KV read reduction (#37270)", () => {
+  it("caches a validated token in-isolate; unknown tokens still read KV", async () => {
+    // Oracle: KV get count. Second validation of the same token is
+    // served from the 60s in-isolate cache; a different (unknown)
+    // token is not masked by it.
+    const localKv = new MemoryKV();
+    let gets = 0;
+    const counting = {
+      get: async (k: string, t?: string) => {
+        gets++;
+        return localKv.get(k, t);
+      },
+      put: (k: string, v: string, o?: { expirationTtl?: number }) => localKv.put(k, v, o),
+      delete: (k: string) => localKv.delete(k),
+    };
+    const localEnv = { ...env, OAUTH_KV: counting as unknown as KVNamespace };
+    const token = "cache-test-token-" + crypto.randomUUID();
+    await localKv.put(`at:${await sha256Hex(token)}`, JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+    expect(await isValidAccessToken(localEnv, token)).toBe(true);
+    expect(await isValidAccessToken(localEnv, token)).toBe(true);
+    expect(gets).toBe(1);
+    expect(await isValidAccessToken(localEnv, "unknown-" + crypto.randomUUID())).toBe(false);
+    expect(gets).toBe(2);
   });
 });

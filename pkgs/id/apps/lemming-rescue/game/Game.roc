@@ -2,6 +2,8 @@ import lib.RocCap
 import kit.Tape
 import lib.RocText
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Lemming Rescue: assign a few skills to a march of lemmings and save the
 # quota before time runs out.
@@ -39,9 +41,10 @@ import lib.RocList
 Lem : { at : U64, right : Bool, st : U8, fall : U64, float : Bool, bricks : U64 }
 
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, stage : U64, started : Bool, grid : List(U8),
     lems : List(Lem), sel : U64, skills : List(U64), beats : U64, saved : U64,
-    lost : U64, phase : Str, path : Str, msg : Str, msg_until : U64,
+    lost : U64, phase : Str, path : Str, msg : Str, msg_until : U64, paused : Bool,
 }
 
 Game := {}.{
@@ -155,10 +158,11 @@ start_at : U64, U64, U64 -> Model
 start_at = |seed, difficulty, stage| {
     s = seed % seed_count
     {
+        refused_caps: [],
         seed: s, difficulty, stage: if stage > max_stage { max_stage } else { stage },
         started: Bool.False, grid: Str.to_utf8(List.get(levels, s % 3) ?? ""), lems: [], sel: 0,
         skills: List.repeat(budget(difficulty), 4), beats: 0, saved: 0, lost: 0, phase: "in_progress", path: "",
-        msg: "", msg_until: 0,
+        msg: "", msg_until: 0, paused: Bool.False,
     }
 }
 
@@ -471,7 +475,7 @@ next_level = |m|
 
 ## One beat, if a run is actually under way.
 beat : Model -> Model
-beat = |m| if m.phase != "in_progress" or !(m.started) { m } else { capped(tick(m)) }
+beat = |m| if m.phase != "in_progress" or !(m.started) or m.paused { m } else { capped(tick(m)) }
 
 ## Button labels, words and single keys are one vocabulary: the row
 ## under the board sends its label verbatim, and every label lands here.
@@ -491,6 +495,8 @@ canonical = |word|
     else if word == "finish" or word == "[finish]" or word == "done" { "e" }
     else if word == "giveup" or word == "[giveup]" or word == "give-up" or word == "forfeit" { "q" }
     else if word == "restart" or word == "[reset]" { "reset" }
+    else if word == "p" or word == "pause" or word == "[pause]" { "pause" }
+    else if word == "resume" or word == "[resume]" { "resume" }
     else if word == "wait" or word == "[wait]" or word == "tick" or word == "." { "w" }
     else { word }
 
@@ -529,7 +535,26 @@ over_refusal = |key|
     else { "The run is over - [next] moves on, [rematch] retries it, [level] re-picks the difficulty, [reset] restarts the setup." }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw|
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw|
     if RocCap.is_beat(raw) {
         beat(m)
     } else if Str.contains(raw, "{") {
@@ -546,6 +571,14 @@ update = |m, _pid, raw|
         if key == "reset" {
             # Reset keeps the seed, the difficulty and the stage.
             start_at(m.seed, m.difficulty, m.stage)
+        } else if key == "pause" or key == "resume" {
+            if m.phase != "in_progress" {
+                { ..m, msg: "The run is over - [next], [rematch], or [reset].", msg_until: m.beats + 2 }
+            } else if key == "resume" or m.paused {
+                { ..m, paused: Bool.False, msg: "Resumed.", msg_until: m.beats + 2 }
+            } else {
+                { ..m, paused: Bool.True, msg: "PAUSED - press [p] or [resume] to continue.", msg_until: m.beats + 2 }
+            }
         } else if m.phase != "in_progress" {
             # The run is over: [next] escalates, [rematch] (or [start])
             # retries the same setup, [level] re-picks the difficulty.
@@ -554,6 +587,8 @@ update = |m, _pid, raw|
             else if key == "r" or key == "x" { start_at(m.seed, m.difficulty, m.stage) }
             else if key == "v" { start_at(m.seed, 1 + m.difficulty % 3, m.stage) }
             else { reject(m, marker_of(key), over_refusal(key)) }
+        } else if m.paused {
+            { ..m, msg: "PAUSED - press [p] or [resume] to continue.", msg_until: m.beats + 2 }
         } else if !(m.started) {
             # Before the hatch opens only [start] and [level] mean
             # anything; the rest is refused out loud and taped, so the
@@ -590,13 +625,16 @@ update = |m, _pid, raw|
         } else if key == ";" {
             reject(m, ";", "Empty command - type a button label like [right], [build] or [wait].")
         } else {
-            reject(m, "?", "Unknown command. Try [left], [right], [block], [build], [dig], [float], [wait], [giveup] or [reset].")
+            reject(m, "?", "Unknown command. Try [left], [right], [block], [build], [dig], [float], [wait], [pause], [giveup] or [reset].")
         }
     }
 
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.started and m.phase == "in_progress", 250)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.started and m.phase == "in_progress" and !m.paused, 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -738,6 +776,8 @@ view = |m| {
     skills = "Block ${skill_count(m, 0)}  Build ${skill_count(m, 1)}  Dig ${skill_count(m, 2)}  Float ${skill_count(m, 3)}"
     buttons = if m.phase != "in_progress" {
         "Buttons: [next] [rematch] [level] [reset]"
+    } else if m.paused {
+        "Buttons: [resume] [reset]"
     } else if !(m.started) {
         "Buttons: [start] [level] [reset]"
     } else if m.saved >= quota(m.difficulty) {
@@ -747,20 +787,26 @@ view = |m| {
     }
     keys = if m.phase != "in_progress" {
         "Keys: n next  r rematch  v level  reset keeps seed, difficulty and stage"
+    } else if m.paused {
+        "PAUSED - Keys: p/resume continue  reset restarts stage"
     } else if !(m.started) {
-        "Keys: x start  v level before play"
+        "Keys: x start  v level before play  p pause"
     } else {
-        "Keys: a/d pick  b block/release  u build  g dig  f float  w wait  q giveup"
+        "Keys: a/d pick  b block/release  u build  g dig  f float  w wait  p pause  q giveup"
     }
     grade_part = if m.phase == "in_progress" { "" } else { "  Grade ${grade(m)}" }
-    "LEMMING RESCUE  ${level_name(m)}  Level ${(level_of(m) + 1).to_str()}  Stage ${(m.stage + 1).to_str()}  ${score(m).to_str()} pts${grade_part}\n${board(m)}\n${status}\n${skills}\n${goal(m)}\n${danger(m)}\n${notice(m)}\n${keys}\n${buttons}"
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    "LEMMING RESCUE  ${level_name(m)}  Level ${(level_of(m) + 1).to_str()}  Stage ${(m.stage + 1).to_str()}  ${score(m).to_str()} pts${grade_part}${pause_tag}\n${board(m)}\n${status}\n${skills}\n${goal(m)}\n${danger(m)}\n${notice(m)}\n${keys}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     result = "{\"app_id\":\"lemming-rescue\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"grade\":\"${grade(m)}\",\"summary\":\"Lemming Rescue ${m.phase} on ${level_name(m)} stage ${(m.stage + 1).to_str()}, ${m.saved.to_str()} saved, grade ${grade(m)}\"}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"stage\":${(m.stage + 1).to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"saved\":${m.saved.to_str()},\"lost\":${m.lost.to_str()},\"beats\":${m.beats.to_str()},\"grade\":\"${grade(m)}\",\"app_result\":${result}}"
@@ -788,7 +834,10 @@ base_snapshot : Model -> Str
 base_snapshot = |m| Tape.write("LR1", m.seed, m.difficulty, m.path)
 
 snapshot : Model -> Str
-snapshot = |m| if m.stage == 0 { base_snapshot(m) } else { "${base_snapshot(m)}~${m.stage.to_str()}" }
+snapshot = |m| {
+    with_stage = if m.stage == 0 { base_snapshot(m) } else { "${base_snapshot(m)}~${m.stage.to_str()}" }
+    if m.paused { "${with_stage}|paused" } else { with_stage }
+}
 
 replay_at_stage : Str, U64 -> Model
 replay_at_stage = |text, stage|
@@ -796,9 +845,11 @@ replay_at_stage = |text, stage|
 
 restore : Str -> Model
 restore = |text| {
-    parts = Str.split_on(text, "~")
-    if List.len(parts) == 1 {
-        replay_at_stage(text, 0)
+    was_paused = Str.ends_with(text, "|paused")
+    raw_text = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    parts = Str.split_on(raw_text, "~")
+    rebuilt = if List.len(parts) == 1 {
+        replay_at_stage(raw_text, 0)
     } else if List.len(parts) == 2 {
         suffix = List.get(parts, 1) ?? ""
         match U64.from_str(suffix) {
@@ -808,6 +859,11 @@ restore = |text| {
             Err(_) => init(0)
         }
     } else { init(0) }
+    if was_paused and rebuilt.phase == "in_progress" and rebuilt.started {
+        { ..rebuilt, paused: Bool.True }
+    } else {
+        rebuilt
+    }
 }
 
 ## ---- tests -------------------------------------------------------------------
@@ -1033,4 +1089,39 @@ expect {
 expect {
     spammed = words(init(2), List.concat(["[start]", "[wait]"], List.repeat("[right]", 998)))
     spammed.phase == "lost" and spammed.saved == 0 and spammed.beats == 1 and grade(spammed) == "F" and restore(snapshot(spammed)) == spammed
+}
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started_m = update(init(0), 1, "start")
+    paused = update(started_m, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":250,\"now\":250}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":250,\"now\":500}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.beats == paused.beats
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).beats == paused.beats
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.beats == resumed.beats + 1
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:250 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:250\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

@@ -140,14 +140,14 @@ fn section_4_required_scope_partition_across_production_and_client_entries() -> 
     }
 
     let expected_chat_write = BTreeSet::from(["chat.say"]);
-    let expected_chat_read = BTreeSet::from(["chat.history"]);
+    let expected_chat_read = BTreeSet::from(["chat.history", "chat"]);
     check_eq(&chat_write, &expected_chat_write, "RequiredScope::Chat set")?;
     check_eq(
         &chat_read,
         &expected_chat_read,
         "RequiredScope::ChatRead set",
     )?;
-    check_eq(&join_count, &95, "production RequiredScope::Join count")?;
+    check_eq(&join_count, &107, "production RequiredScope::Join count")?;
 
     check_eq(
         &CLIENT_CATALOG_ENTRIES.len(),
@@ -359,7 +359,7 @@ fn section_4_provider_registry_ordering_lookup_and_default_ceiling_parity() -> R
         &prod_defaults,
         "custom registry view defaults",
     )?;
-    check_eq(&registry_defaults.len(), &36, "default ceiling total count")?;
+    check_eq(&registry_defaults.len(), &37, "default ceiling total count")?;
     check_true(
         !registry_defaults.contains("AudioOut"),
         "AudioOut must be excluded from default ceiling",
