@@ -1077,3 +1077,95 @@ describe("search streaming + personalization (#37553)", () => {
     expect(k1.personalKey).not.toBe(k2.personalKey);
   });
 });
+
+describe("GET /api/doc (Launchpad doc viewer, #37583)", () => {
+  // Oracle: launchpad/web/app.js maybeDocView contract — entries = dir,
+  // else {text, license expr tree, source}; public repos only.
+  const SHA = "a".repeat(40);
+  const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
+  function mockGh() {
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (input: any) => {
+      const u = String(input);
+      const jsonRes = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+      if (u.includes("/commits/main")) return jsonRes({ sha: SHA });
+      if (u.includes("/contents/docs/guide.md"))
+        return jsonRes({ type: "file", path: "docs/guide.md", size: 9, encoding: "base64", content: b64("# Guide\n") });
+      if (u.includes("/contents/docs"))
+        return jsonRes([
+          { name: "guide.md", path: "docs/guide.md", type: "file" },
+          { name: "README.md", path: "docs/README.md", type: "file" },
+          { name: "LICENSE-BlueOak-1.0.0", path: "docs/LICENSE-BlueOak-1.0.0", type: "file", download_url: "https://raw.test/docs/LICENSE" },
+        ]);
+      if (u.includes("/contents?") || u.endsWith("/contents"))
+        return jsonRes([
+          { name: "LICENSE-APACHE-2.0", path: "LICENSE-APACHE-2.0", type: "file", download_url: "https://raw.test/LICENSE-APACHE-2.0" },
+          { name: "LICENSE-MIT", path: "LICENSE-MIT", type: "file", download_url: "https://raw.test/LICENSE-MIT" },
+          { name: "README.md", path: "README.md", type: "file" },
+        ]);
+      if (u === "https://raw.test/LICENSE-APACHE-2.0")
+        return new Response("Apache License, Version 2.0");
+      if (u === "https://raw.test/LICENSE-MIT") return new Response("MIT License");
+      if (u === "https://raw.test/docs/LICENSE") return new Response("Blue Oak Model License 1.0.0");
+      return jsonRes({ message: "Not Found" }, 404);
+    }) as typeof fetch;
+    return () => {
+      globalThis.fetch = orig;
+    };
+  }
+  const get = (qs: string) => worker.fetch(new Request(`https://x/api/doc?${qs}`), env());
+
+  it("file: resolves main to sha, text + AND license expr + blob source", async () => {
+    const restore = mockGh();
+    try {
+      const r = await get("repo=developing-today/code&ref=main&path=docs/guide.md");
+      expect(r.status).toBe(200);
+      const j = (await r.json()) as any;
+      expect(j.sha).toBe(SHA);
+      expect(j.text).toContain("# Guide");
+      expect(j.language).toBe("markdown");
+      expect(j.source).toBe(`https://github.com/developing-today/code/blob/${SHA}/docs/guide.md`);
+      expect(j.permalink).toBe(`/doc/developing-today/code/main/${SHA}/docs/guide.md`);
+      expect(j.dynamic_main).toBe("/doc/developing-today/code/main/docs/guide.md");
+      // Root Apache+MIT AND ancestor BlueOak, sorted.
+      expect(j.license).toEqual([
+        "and",
+        [
+          ["lic", "Apache-2.0"],
+          ["lic", "BlueOak-1.0.0"],
+          ["lic", "MIT"],
+        ],
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("dir: entries are full paths, readme named, no auth needed", async () => {
+    const restore = mockGh();
+    try {
+      const r = await get("repo=developing-today/code&ref=main&path=docs");
+      expect(r.status).toBe(200);
+      const j = (await r.json()) as any;
+      expect(j.entries).toContain("docs/guide.md");
+      expect(j.readme).toBe("docs/README.md");
+      expect(j.license[0]).toBe("and");
+    } finally {
+      restore();
+    }
+  });
+
+  it("missing/private path is 404 JSON; traversal and bad repo are 400", async () => {
+    const restore = mockGh();
+    try {
+      expect((await get("repo=developing-today/code&ref=main&path=nope.md")).status).toBe(404);
+      expect((await get("repo=developing-today/code&ref=main&path=../secret")).status).toBe(400);
+      expect((await get("repo=developing-today/code&ref=main&path=docs/../../etc")).status).toBe(400);
+      expect((await get("repo=not-a-repo&ref=main&path=README.md")).status).toBe(400);
+      expect((await get("repo=developing-today/code&ref=..%2Fevil&path=README.md")).status).toBe(400);
+    } finally {
+      restore();
+    }
+  });
+});

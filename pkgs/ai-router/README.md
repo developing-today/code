@@ -261,3 +261,30 @@ history_ids[], global_weights{}}`. Pipeline: global preprocess + user
   `GET /search/leaderboard` (ai:decision) returns the top public items from
   global aggregates (bounded `limit`, max 100). Activity writes `503` with
   a named error when METER KV is absent; searches fail soft.
+
+## Launchpad doc viewer backend (2027-01-02, #37583 / #37553)
+
+- `GET /api/doc?repo=<owner/name>&ref=<sha-or-ref>&path=<path>` — the
+  one unauthenticated route: public data only (Atlas public filter),
+  served from the unauthenticated GitHub API, so private/missing
+  repos and paths are a plain 404 JSON. Optional `GITHUB_TOKEN`
+  secret raises the GitHub rate limit only; visibility is checked
+  first and a private repo still 404s.
+- File → `{repo, ref, sha, path, text, license, language, size,
+  source, permalink, dynamic_main}` (`ref=main` resolves to `sha`;
+  permalink `/doc/<repo>/main/<sha>/<path>`, dynamic
+  `/doc/<repo>/main/<path>`, source = GitHub blob URL at the sha).
+  Dir → `{entries: [full paths], readme, license, source, ...}`.
+  This is the contract `pkgs/id-search/launchpad/web/app.js`
+  `maybeDocView()` consumes.
+- `license` is a best-effort expr tree (`["lic",id]` |
+  `["and",[...]]` | `["or",[...]]`, mirroring `id_search.licenses`)
+  from `LICENSE*`/`COPYING`/`NOTICE` files at the repo root and each
+  ancestor dir of the path: filename + content SPDX-ish detection
+  (Apache-2.0, MIT, BlueOak-1.0.0, …), AND of the distinct ids found,
+  `null` when none.
+- Guards: repo/ref/path validated (no `..` traversal), 1 MB size cap
+  (413), binary/non-UTF-8 refused (415), GitHub rate limit surfaced
+  as 429. Responses edge-cached (`s-maxage` 300 for moving refs,
+  86400 for sha-pinned) and GitHub fetches CF-cached, to protect the
+  unauthenticated GitHub budget.
