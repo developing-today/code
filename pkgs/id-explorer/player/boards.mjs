@@ -358,7 +358,8 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     surface.focus({preventScroll:true});
   }
   function think(r,active) {
-    if (!opponent(id) || mode==="shared" || !isAiTurn(id,r) || ended(id,r)) {
+    // Mancala owns its native CPU. A host bot must never make a second move.
+    if ((id==="mancala" && r.mode==="cpu") || !opponent(id) || mode==="shared" || !isAiTurn(id,r) || ended(id,r)) {
       cancel();
       return;
     }
@@ -508,13 +509,30 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     if(!over && opponent(id)) {
       const menu=el("select","board-mode");
       menu.setAttribute("aria-label","Opponent");
-      for (const [value,label] of [["shared","Two players"],["easy","Computer · Easy"],["tactical","Computer · Tactical"],["club","Computer · Club"],["master","Computer · Master"]])
-        menu.add(new Option(label,value));
-      menu.value=mode;
+      const native=id==="mancala";
+      const choices=[["shared","Two players"],["easy","Computer · Easy"],["tactical","Computer · Tactical"],["club","Computer · Club"],["master","Computer · Master"]];
+      if(native) choices.unshift(["native","Computer · Native (progressive)"]);
+      for (const [value,label] of choices) {
+        const option=new Option(label,value);
+        // The native guest only accepts CPU/duo selection before a move.
+        if(native && value==="native" && r.plays>0 && r.mode!=="cpu") option.disabled=true;
+        menu.add(option);
+      }
+      menu.value=native && r.mode==="cpu" ? "native" : mode;
+      menu.disabled=native && r.mode==="cpu" && r.plays>0;
       menu.onchange=()=>{
         cancel();
-        mode=menu.value;
+        const selected=menu.value;
         message="";
+        if(native) {
+          const previous=current().records();
+          const nativeCpu=selected==="native";
+          // Native CPU is saved inside the guest; shell opponent remains
+          // shared (= no additional host bot), preserving old save schema.
+          if((previous.mode==="cpu")!==nativeCpu && previous.plays!==0) { repaint(); return; }
+          mode=nativeCpu?"shared":selected;
+          if((previous.mode==="cpu")!==nativeCpu) play(nativeCpu?"cpu":"duo");
+        } else mode=selected;
         ensureAiSeat(current(),mode);
         repaint();
       };
@@ -531,5 +549,5 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     previous=undefined;
     message="";
   }
-  return {draw,busy,cancel,restoreMode,sync:()=>think(current().records(),current()),mode:()=>opponent(id)?mode:undefined};
+  return {draw,busy,cancel,restoreMode,sync:()=>think(current().records(),current()),mode:()=>opponent(id)?(id==="mancala" && current().records().mode==="cpu"?"shared":mode):undefined};
 }

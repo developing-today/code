@@ -25,7 +25,10 @@ async function makeWorker(t, fixtures = new Map(), { passThroughStarter = false 
             b.onResolve({ filter: /^\.\/starter$/ }, () => ({ path: "starter-stub", namespace: "stub" }));
             b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
               contents:
-                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); }",
+                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); } " +
+                // The shell-only fixture must never retrieve cartridge bytes.
+                // Production resolver tests use the real starter module.
+                "export async function fetchPinnedVendoredRomBytes() { throw new Error('Unexpected vendored ROM fetch in shell fixture'); }",
               loader: "js",
             }));
           },
