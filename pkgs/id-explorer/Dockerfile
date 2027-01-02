@@ -30,6 +30,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake pkg-config perl \
  && rm -rf /var/lib/apt/lists/*
 COPY pkgs/id/ ./
+# id-platform-html embeds this canonical repo module at compile time.
+# From /src/crates/id-platform-html the include_str path reaches /id-explorer.
+COPY pkgs/id-explorer/tables/table-enhance.mjs /id-explorer/tables/table-enhance.mjs
 COPY --from=web /src/web/dist ./web/dist
 # rustup reads pkgs/id/rust-toolchain.toml (channel 1.99.1) automatically.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

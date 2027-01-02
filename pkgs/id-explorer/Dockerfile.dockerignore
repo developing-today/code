@@ -1,4 +1,4 @@
-# Build context is the repo root; the image needs only pkgs/id.
+# Build context is the repo root: pkgs/id plus the shared table module.
 *
 !pkgs
 pkgs/*
@@ -7,3 +7,9 @@ pkgs/id/target
 pkgs/id/web/node_modules
 pkgs/id/web/dist
 pkgs/id/.git
+
+!pkgs/id-explorer
+pkgs/id-explorer/*
+!pkgs/id-explorer/tables
+pkgs/id-explorer/tables/*
+!pkgs/id-explorer/tables/table-enhance.mjs
