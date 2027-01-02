@@ -210,6 +210,26 @@ def audit_shard(db: Turso, name: str, stale_days: int, now: datetime) -> dict:
                 "GROUP BY decision"
             )
         }
+    if "atlas_session_summaries" in tables:
+        det["session_summaries"] = _one(
+            db, "SELECT COUNT(*) AS n FROM atlas_session_summaries")
+        # Violation = summary stamp, session stamp, or label stamp
+        # outside the eligible set (or a missing join partner).
+        sess_violations = _one(
+            db,
+            "SELECT COUNT(*) AS n FROM atlas_session_summaries a "
+            "LEFT JOIN sessions s ON s.id = a.session_id "
+            "LEFT JOIN session_labels l ON l.session_id = a.session_id "
+            f"WHERE a.sensitivity NOT IN {ELIGIBLE_SQL} "
+            f"OR a.label_sensitivity NOT IN {ELIGIBLE_SQL} "
+            "OR s.id IS NULL OR l.session_id IS NULL "
+            f"OR s.sensitivity NOT IN {ELIGIBLE_SQL} "
+            "OR s.sensitivity IS NULL "
+            f"OR l.sensitivity NOT IN {ELIGIBLE_SQL} "
+            "OR l.sensitivity IS NULL",
+        )
+        det["session_summary_violations"] = sess_violations
+        out["violations"] += sess_violations
     if "session_labels" in tables:
         rows = db.execute(
             "SELECT COUNT(*) AS n, "

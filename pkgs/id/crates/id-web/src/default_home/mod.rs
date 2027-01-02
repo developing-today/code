@@ -26,6 +26,7 @@ mod compute;
 mod graph;
 mod protocols;
 mod stream_ui;
+mod stream_ui_graph;
 mod surface;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -107,10 +107,20 @@ export default {
       const repo = payload?.repository && payload.repository.full_name;
       if (!repo) return new Response("no repository in payload", { status: 202 });
       const id = `${Date.now()}-${crypto.randomUUID()}`;
-      await env.GHB_EVENTS.put("ev:" + id, JSON.stringify({
+      const record = {
         id, repo, event, action: payload.action || null,
         ts: new Date().toISOString(),
-      }), { expirationTtl: 7 * 24 * 3600 });
+      };
+      // The event rides in KV metadata too (#37270): list() returns
+      // metadata with the key, so /queue needs no per-key read —
+      // KV bulk reads are billed per key, and GHB_EVENTS reads were
+      // ~103k/7d. Metadata is capped at 1024 bytes; an oversized
+      // record (a very long repo name) simply omits it and /queue
+      // falls back to reading that key's value.
+      const encoded = JSON.stringify(record);
+      const options = { expirationTtl: 7 * 24 * 3600 };
+      if (enc.encode(encoded).byteLength <= 1024) options.metadata = record;
+      await env.GHB_EVENTS.put("ev:" + id, encoded, options);
       return new Response("queued", { status: 202 });
     }
     if (url.pathname === "/queue" && req.method === "GET") {
@@ -119,21 +129,27 @@ export default {
       const options = { prefix: "ev:", limit: 500 };
       if (cursor) options.cursor = cursor;
       const list = await env.GHB_EVENTS.list(options);
-      // Bulk reads (#5496): get() with an array of keys counts as ONE
-      // KV operation and returns as a unit. The per-key loop it
-      // replaces made a 500-event page take ~50s — at the drainer's
-      // 60s per-request timeout — so polls timed out or were reset
-      // mid-page and no drain run could complete.
-      const names = list.keys.map((k) => k.name);
-      const events = [];
-      for (let i = 0; i < names.length; i += KV_BULK_CHUNK) {
-        const chunk = names.slice(i, i + KV_BULK_CHUNK);
-        const values = await env.GHB_EVENTS.get(chunk);
-        for (const name of chunk) {
+      // Events written with metadata (#37270) come back with the
+      // list itself — zero KV reads. Keys without metadata (written
+      // before that change, or oversized) fall back to bulk reads
+      // (#5496): get() with an array of keys returns as a unit; the
+      // per-key loop it replaced made a 500-event page take ~50s —
+      // at the drainer's 60s per-request timeout. Bulk reads are
+      // still billed per key, which is why metadata is the default.
+      const events = new Array(list.keys.length).fill(null);
+      const missing = [];
+      list.keys.forEach((k, i) => {
+        if (k.metadata && typeof k.metadata === "object") events[i] = k.metadata;
+        else missing.push([i, k.name]);
+      });
+      for (let i = 0; i < missing.length; i += KV_BULK_CHUNK) {
+        const chunk = missing.slice(i, i + KV_BULK_CHUNK);
+        const values = await env.GHB_EVENTS.get(chunk.map(([, name]) => name));
+        for (const [index, name] of chunk) {
           const v = values.get(name);
           if (v !== null && v !== undefined) {
             try {
-              events.push(JSON.parse(v));
+              events[index] = JSON.parse(v);
             } catch {
               return new Response(`invalid JSON stored for queue key ${name}`, { status: 500 });
             }
@@ -141,7 +157,7 @@ export default {
         }
       }
       return Response.json({
-        events,
+        events: events.filter((e) => e !== null),
         cursor: list.cursor || null,
         list_complete: list.list_complete,
       });
