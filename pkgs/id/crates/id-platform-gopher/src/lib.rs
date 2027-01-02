@@ -18,7 +18,7 @@ use tokio::net::TcpListener;
 
 const BUILTIN_DOC_1: &str = concat!(
     "id Gopher Platform (RFC 1436)\n",
-    "Standalone roc-gopher server with RFC 1436 section 3.6 dot-stuffing:\n",
+    "Standalone Gopher server with RFC 1436 section 3.6 dot-stuffing:\n",
     ".leading-dot\n",
     ".escaped leading dot\n",
     ".dot-stuffed line preserved\n",
@@ -289,36 +289,142 @@ impl GopherRegistry {
         };
 
         let raw_view = driver.handle_selector(&sub_selector, query);
-        render_view_as_gopher(app_id, &raw_view, &clean_host, port)
+        let base_selector = extract_session_base_selector(app_id, &sub_selector);
+        render_view_as_gopher_with_base(app_id, &base_selector, &raw_view, &clean_host, port)
     }
+}
+
+const MAX_QUICK_BUTTONS: usize = 8;
+
+fn is_valid_session_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid.len() <= 64
+        && sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn extract_session_base_selector(app_id: &str, sub_selector: &str) -> String {
+    let clean_app = sanitize_gopher_field(app_id);
+    if let Some(rest) = sub_selector.strip_prefix("/s/") {
+        let sid = rest.split('/').next().unwrap_or("");
+        if is_valid_session_id(sid) {
+            return format!("/apps/{clean_app}/s/{sid}");
+        }
+    }
+    format!("/apps/{clean_app}")
 }
 
 /// Render a guest view string (`semantic/1` or plain text) into RFC 1436 Gopher
 /// menu bytes ending in `.\r\n`.
 #[must_use]
 pub fn render_view_as_gopher(app_id: &str, raw_view: &str, host: &str, port: u16) -> String {
+    let base_selector = format!("/apps/{}", sanitize_gopher_field(app_id));
+    render_view_as_gopher_with_base(app_id, &base_selector, raw_view, host, port)
+}
+
+fn render_view_as_gopher_with_base(
+    app_id: &str,
+    base_selector: &str,
+    raw_view: &str,
+    host: &str,
+    port: u16,
+) -> String {
+    let clean_host = sanitize_gopher_field(host);
     let opts = GopherLowerOptions {
-        host: host.to_owned(),
+        host: clean_host.clone(),
         port,
-        base_selector: format!("/apps/{app_id}"),
+        base_selector: base_selector.to_owned(),
     };
     match parse_surface(raw_view) {
         Ok(Some(WorldSurface::Semantic(surface))) => {
             let doc = to_render_doc(&surface);
             lower_semantic_gopher(&doc, &opts)
         }
-        Ok(Some(other)) => text_to_gopher_menu(app_id, &other.text_projection()),
-        _ => text_to_gopher_menu(app_id, raw_view),
+        Ok(Some(other)) => text_to_gopher_menu(
+            app_id,
+            &other.text_projection(),
+            base_selector,
+            &clean_host,
+            port,
+        ),
+        _ => text_to_gopher_menu(app_id, raw_view, base_selector, &clean_host, port),
     }
 }
 
-fn text_to_gopher_menu(title: &str, text: &str) -> String {
+fn parse_quick_buttons(text: &str) -> Vec<String> {
+    let mut buttons = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed
+            .strip_prefix("Buttons:")
+            .or_else(|| trimmed.strip_prefix("buttons:"))
+        else {
+            continue;
+        };
+        let rest = rest.trim();
+        // Support either `Buttons: [a, b, c]` or `Buttons: [a] [b] [c]`.
+        let mut cursor = rest;
+        while let Some(open) = cursor.find('[') {
+            let after_open = &cursor[open + 1..];
+            let Some(close) = after_open.find(']') else {
+                break;
+            };
+            let inside = &after_open[..close];
+            for token in inside.split([',', '|']) {
+                let clean = sanitize_gopher_field(token.trim());
+                if clean.is_empty() {
+                    continue;
+                }
+                if !buttons.contains(&clean) {
+                    buttons.push(clean);
+                    if buttons.len() >= MAX_QUICK_BUTTONS {
+                        return buttons;
+                    }
+                }
+            }
+            cursor = &after_open[close + 1..];
+        }
+    }
+    buttons
+}
+
+fn text_to_gopher_menu(
+    title: &str,
+    text: &str,
+    base_selector: &str,
+    host: &str,
+    port: u16,
+) -> String {
     let mut out = String::new();
     let clean_title = sanitize_gopher_field(title);
+    let clean_base = sanitize_gopher_field(base_selector)
+        .trim_end_matches('/')
+        .to_owned();
+    let clean_host = sanitize_gopher_field(host);
     let _ = write!(out, "i{clean_title}\tfake\t(NULL)\t0\r\n");
     for line in text.lines() {
         let clean = sanitize_gopher_field(line);
         let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
+    }
+    let _ = write!(
+        out,
+        "7Send Command / Input\t{clean_base}/input\t{clean_host}\t{port}\r\n"
+    );
+    let _ = write!(
+        out,
+        "1Help\t{clean_base}/action/help\t{clean_host}\t{port}\r\n"
+    );
+    let _ = write!(
+        out,
+        "1Reset\t{clean_base}/action/reset\t{clean_host}\t{port}\r\n"
+    );
+    let _ = write!(out, "1Refresh\t{clean_base}\t{clean_host}\t{port}\r\n");
+    for button in parse_quick_buttons(text) {
+        let _ = write!(
+            out,
+            "1{button}\t{clean_base}/action/{button}\t{clean_host}\t{port}\r\n"
+        );
     }
     out.push_str(".\r\n");
     out
@@ -700,5 +806,57 @@ mod tests {
 
         assert_eq!(unstuff_gopher_text("unterminated\r\n"), None);
         assert_eq!(unstuff_gopher_text("inline.\r\n"), None);
+    }
+
+    #[test]
+    fn text_to_gopher_menu_emits_bounded_interactive_selectors_and_quick_buttons() {
+        let raw = "Board: ---------\nButtons: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]";
+        let menu = render_view_as_gopher("tic-tac-toe", raw, "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&menu);
+        assert!(menu.contains("7Send Command / Input\t/apps/tic-tac-toe/input\t127.0.0.1\t7070\r\n"));
+        assert!(menu.contains("1Help\t/apps/tic-tac-toe/action/help\t127.0.0.1\t7070\r\n"));
+        assert!(menu.contains("1Reset\t/apps/tic-tac-toe/action/reset\t127.0.0.1\t7070\r\n"));
+        assert!(menu.contains("1Refresh\t/apps/tic-tac-toe\t127.0.0.1\t7070\r\n"));
+        // Bounded at MAX_QUICK_BUTTONS (8): 0..=7 present, 8/9/10 omitted.
+        for idx in 0..8 {
+            let needle = format!("1{idx}\t/apps/tic-tac-toe/action/{idx}\t127.0.0.1\t7070\r\n");
+            assert!(menu.contains(&needle), "missing button {idx} in:\n{menu}");
+        }
+        assert!(!menu.contains("/action/8\t"));
+        assert!(!menu.contains("/action/9\t"));
+    }
+
+    #[test]
+    fn doc_1_uses_standalone_gopher_server_label() {
+        let doc = GopherRegistry::new().dispatch_selector("/doc/1", "127.0.0.1", 7070);
+        assert!(doc.contains("Standalone Gopher server"));
+        assert!(!doc.contains("roc-gopher"));
+    }
+
+    #[test]
+    fn extract_session_base_selector_enforces_sid_bounds_and_charset() {
+        assert_eq!(
+            extract_session_base_selector("tic-tac-toe", "/s/sess-a/action/0"),
+            "/apps/tic-tac-toe/s/sess-a"
+        );
+        let max_sid = "a".repeat(64);
+        assert_eq!(
+            extract_session_base_selector("tic-tac-toe", &format!("/s/{max_sid}/action/0")),
+            format!("/apps/tic-tac-toe/s/{max_sid}")
+        );
+        // Empty, >64 bytes, or invalid chars must not be echoed as a session prefix.
+        let overlong_sid = "a".repeat(65);
+        assert_eq!(
+            extract_session_base_selector("tic-tac-toe", "/s/"),
+            "/apps/tic-tac-toe"
+        );
+        assert_eq!(
+            extract_session_base_selector("tic-tac-toe", &format!("/s/{overlong_sid}/action/0")),
+            "/apps/tic-tac-toe"
+        );
+        assert_eq!(
+            extract_session_base_selector("tic-tac-toe", "/s/bad!sid/action/0"),
+            "/apps/tic-tac-toe"
+        );
     }
 }

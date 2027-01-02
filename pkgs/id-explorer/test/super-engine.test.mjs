@@ -536,7 +536,7 @@ test("oracle: floorplan PNG 01-05 geometry matches dynamic Arcade 2x6+3x4 aisles
   // 5. BigRoom: skylights inside BigRoom, SouthBar + BigRoom S & SE windows, fireplaces abutting walls, non-overlapping colliders
   assert.equal(SKYLIGHTS.length, 3);
   assert.ok(SKYLIGHTS.every((s) => s.room === "BigRoom" && aabbContains(HOTEL_ROOMS.BigRoom, s.x, s.y)));
-  assert.equal(topo.getNets().length, 4);
+  assert.equal(topo.getNets().length, 6);
   assert.equal(topo.getSoccerGates().length, 3);
   const indoorSides = new Set(topo.getSoccerWalls({ indoorOnly: true }).map((w) => w.wallSide));
   assert.deepEqual([...indoorSides].sort(), ["S", "W"]);

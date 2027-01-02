@@ -1318,7 +1318,9 @@ def render_report(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
+    )
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--observe", action="store_true", help="report only (default)")
     mode.add_argument(

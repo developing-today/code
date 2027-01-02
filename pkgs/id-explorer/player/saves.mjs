@@ -1,8 +1,13 @@
 // Explicitly opt in guests with a self-contained JSON model. A game or
 // document with an empty snapshot or external services needs its own adapter.
+const LEGACY_APP_IDS = new Map([
+  ["obsidian", "vault"],
+  ["jira", "issue-board"],
+  ["phpbb", "forums"],
+]);
 export const portable = new Set([
-  "checklist", "obsidian", "sheets", "jira", "mind-map", "sticky-didit",
-  "phpbb", "irc", "calc-basic", "sketch", "cloud-cobbler", "basalt-borough",
+  "checklist", "vault", "sheets", "issue-board", "mind-map", "sticky-didit",
+  "forums", "irc", "calc-basic", "sketch", "cloud-cobbler", "basalt-borough",
 ]);
 const format = "id.player-save/v1";
 const utf8 = new TextEncoder();
@@ -73,10 +78,11 @@ export async function decodeSave(meta, text) {
   bounded(text);
   let data;
   try { data = JSON.parse(text); } catch {}
-  if (data?.format !== format || !portable.has(data.app))
+  const canonicalApp = LEGACY_APP_IDS.get(data?.app) ?? data?.app;
+  if (data?.format !== format || !portable.has(canonicalApp))
     throw new SaveError("Choose a Launchpad save file.");
-  if (data.app !== meta.id)
-    throw new SaveError("This save belongs to " + data.app + ". Open that app to use it.");
+  if (canonicalApp !== meta.id)
+    throw new SaveError("This save belongs to " + canonicalApp + ". Open that app to use it.");
   if (data.version !== meta.version)
     throw new SaveError("This save needs a different version of the app.");
   bounded(data.snapshot);

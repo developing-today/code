@@ -19,11 +19,18 @@ const pending = Object.freeze({ status: "pending" });
 const warning = "This request exceeds the permissions the app declared at admission.";
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 
+export const TERMINAL_SCOPE_LABELS = Object.freeze({
+  "terminal.sandboxed": "Sandboxed terminal (local app commands and view only)",
+  "terminal.direct": "Direct Terminal access (chat, forums, notifications, settings, graph)",
+});
+
 function scopeKey(scope) {
   if (exact(scope, ["op", "currency"]) && paymentOp(scope.op) &&
       typeof scope.currency === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(scope.currency))
     return paymentKey(scope);
   if (exact(scope, ["op"]) && scope.op === "time.tick") return "time.tick";
+  if (exact(scope, ["op"]) && scope.op === "terminal.sandboxed") return "terminal.sandboxed";
+  if (exact(scope, ["op"]) && scope.op === "terminal.direct") return "terminal.direct";
   if (exact(scope, ["op", "ref"]) && scope.op === "graph.get" && typeof scope.ref === "string" &&
       /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(scope.ref)) return scope.ref;
   throw Error("unsupported capability");

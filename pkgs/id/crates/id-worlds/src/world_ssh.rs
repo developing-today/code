@@ -128,6 +128,231 @@ fn display_exit_bytes(mode: DisplayMode, last_frame_rows: usize) -> String {
         DisplayMode::Text => String::new(),
     }
 }
+
+/// Environment variable opting an SSH session into terminal BEL (`\x07`) audio
+/// cues (`ssh -o SetEnv=ID_AUDIO=bell`).
+const SSH_AUDIO_ENV_NAME: &str = "ID_AUDIO";
+/// SGR 1006 mouse tracking enable sequence (button + scroll reporting).
+const SGR_MOUSE_ENABLE: &str = "\x1b[?1000h\x1b[?1006h";
+/// SGR 1006 mouse tracking disable sequence emitted on `leave_display`.
+const SGR_MOUSE_DISABLE: &str = "\x1b[?1006l\x1b[?1000l";
+
+/// Parsed SGR 1006 mouse packet (`\x1b[<b;x;yM` press or `\x1b[<b;x;ym` release).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SgrMouseEvent {
+    button: u16,
+    col: u16,
+    row: u16,
+    pressed: bool,
+}
+
+/// Parse one SGR 1006 mouse escape sequence (`\x1b[<b;x;yM` / `\x1b[<b;x;ym`).
+fn parse_sgr_mouse_packet(bytes: &[u8]) -> Option<SgrMouseEvent> {
+    let body = bytes.strip_prefix(b"\x1b[<")?;
+    let (&last, rest) = body.split_last()?;
+    let pressed = match last {
+        b'M' => true,
+        b'm' => false,
+        _ => return None,
+    };
+    let text = std::str::from_utf8(rest).ok()?;
+    let mut parts = text.split(';');
+    let button = parts.next()?.parse::<u16>().ok()?;
+    let col = parts.next()?.parse::<u16>().ok()?;
+    let row = parts.next()?.parse::<u16>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(SgrMouseEvent {
+        button,
+        col,
+        row,
+        pressed,
+    })
+}
+
+/// Translate SGR 1006 scroll wheel packets into arrow-key fallback (`\x1b[A`/`\x1b[B`)
+/// for keyboard-first apps while preserving other mouse packets and raw bytes.
+fn translate_sgr_mouse_input(bytes: &[u8]) -> Vec<u8> {
+    if let Some(ev) = parse_sgr_mouse_packet(bytes) {
+        if ev.pressed && ev.button == 64 {
+            return b"\x1b[A".to_vec();
+        }
+        if ev.pressed && ev.button == 65 {
+            return b"\x1b[B".to_vec();
+        }
+    }
+    bytes.to_vec()
+}
+
+/// Negotiate Unicode output for SSH semantic lowering: `DisplayMode::Text`
+/// always forces `(ansi: false, unicode: false)`, while interactive sessions
+/// inspect `LC_ALL`/`LANG` UTF-8 locale hints and `pty_request` `TERM`.
+fn ssh_unicode_enabled(
+    display_mode: DisplayMode,
+    pty_term: Option<&str>,
+    lang: Option<&str>,
+    lc_all: Option<&str>,
+) -> bool {
+    if display_mode == DisplayMode::Text {
+        return false;
+    }
+    let locale = lc_all
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| lang.filter(|v| !v.trim().is_empty()));
+    if let Some(loc) = locale {
+        let lower = loc.to_ascii_lowercase();
+        return lower.contains("utf-8") || lower.contains("utf8");
+    }
+    let term_lower = pty_term.unwrap_or("").trim().to_ascii_lowercase();
+    !matches!(term_lower.as_str(), "dumb" | "vt100" | "ascii")
+}
+
+/// Return `"\x07"` when `ID_AUDIO=bell` was opted in and the session is not in
+/// escape-free `DisplayMode::Text`.
+const fn ssh_bell_prefix(audio_bell: bool, display_mode: DisplayMode) -> &'static str {
+    if audio_bell && !matches!(display_mode, DisplayMode::Text) {
+        "\x07"
+    } else {
+        ""
+    }
+}
+
+fn parse_media_blake3(artifact: &str) -> Option<blake3::Hash> {
+    let trimmed = artifact.trim();
+    let hex = trimmed.strip_prefix("blake3:").unwrap_or(trimmed);
+    blake3::Hash::from_hex(hex).ok()
+}
+
+struct SingleStillSource<'a> {
+    content: blake3::Hash,
+    bytes: &'a [u8],
+}
+
+impl crate::kitty_still::StillSource for SingleStillSource<'_> {
+    fn still_asset(&self, content: &blake3::Hash) -> Option<std::borrow::Cow<'_, [u8]>> {
+        (*content == self.content).then_some(std::borrow::Cow::Borrowed(self.bytes))
+    }
+}
+
+/// Render a [`MediaSurface`] over SSH using Kitty (`present_content_still`) or
+/// Sixel (`present_image`) when probed, degrading cleanly to
+/// `media.text_projection()` otherwise.
+///
+/// Video items (`MediaSort::Video`) degrade to a still-frame preview when a
+/// decoded image blob is available under their artifact hash, or fall back to
+/// their text projection line when streaming video cannot be rendered inline.
+fn render_media_surface_with_bytes(
+    media: &crate::world_presentation::MediaSurface,
+    mut presenter: Option<&mut TierPresenter>,
+    fetched: &[(blake3::Hash, Vec<u8>)],
+    next_image_id: &mut u32,
+    viewport_cells: (u16, u16),
+) -> String {
+    let mut out = String::new();
+    let mut emitted_inline = false;
+
+    if let Some(pres) = presenter.as_deref_mut()
+        && (pres.profile().kitty_graphics || pres.profile().sixel_graphics)
+    {
+        let budget = crate::kitty_still::CellBudget {
+            columns: viewport_cells.0.clamp(1, 160),
+            rows: viewport_cells.1.saturating_sub(2).clamp(1, 60),
+            cell_px: None,
+        };
+        for item in &media.items {
+            if !matches!(
+                item.sort,
+                crate::world_presentation::MediaSort::Image
+                    | crate::world_presentation::MediaSort::Video
+            ) {
+                continue;
+            }
+            let Some(hash) = parse_media_blake3(&item.artifact) else {
+                continue;
+            };
+            let Some((_, bytes)) = fetched.iter().find(|(h, _)| *h == hash) else {
+                continue;
+            };
+            let id = std::num::NonZeroU32::new(*next_image_id).unwrap_or(std::num::NonZeroU32::MIN);
+            *next_image_id = next_image_id.saturating_add(1).max(1);
+            let source = SingleStillSource {
+                content: hash,
+                bytes,
+            };
+            if let Ok(Some(seq)) = pres.present_content_still(id, &source, &hash, budget) {
+                out.push_str(&seq);
+                out.push_str("\r\n");
+                emitted_inline = true;
+                continue;
+            }
+            if let Ok(decoded) = image::load_from_memory(bytes) {
+                let rgb = decoded.to_rgb8();
+                if let Some(seq) = pres.present_image(
+                    rgb.as_raw(),
+                    rgb.width() as usize,
+                    rgb.height() as usize,
+                ) {
+                    out.push_str(&seq);
+                    out.push_str("\r\n");
+                    emitted_inline = true;
+                }
+            }
+        }
+    }
+
+    let projection = terminal_text(&media.text_projection());
+    if emitted_inline {
+        out.push_str(&projection);
+        out
+    } else {
+        projection
+    }
+}
+
+/// Sanitize a single-line SSH label by stripping all C0/C1 control characters
+/// and Unicode format/bidi-override characters (`crate::is_format_char`).
+fn sanitize_ssh_single_line(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() && !crate::is_format_char(*ch))
+        .collect()
+}
+
+/// Lower a [`SemanticSurface`] to SSH terminal text honoring negotiated `ansi`
+/// and `unicode` capabilities (`DisplayMode::Text` passes `ansi = false, unicode = false`).
+fn lower_semantic_terminal_ssh(
+    surface: &crate::world_presentation::SemanticSurface,
+    ansi: bool,
+    unicode: bool,
+) -> String {
+    let mut lines = Vec::new();
+    let rule_char = if unicode { "─" } else { "-" };
+    let bullet = if unicode { "•" } else { "*" };
+    let clean_title = sanitize_ssh_single_line(&surface.title);
+    let title = clean_title.trim();
+    if !title.is_empty() {
+        let width = title.chars().count().clamp(4, 60);
+        if ansi {
+            lines.push(format!("\x1b[1m{title}\x1b[0m"));
+        } else {
+            lines.push(title.to_owned());
+        }
+        lines.push(rule_char.repeat(width));
+    }
+    let projected = terminal_text(&surface.text_projection());
+    for raw_line in projected.lines() {
+        let trimmed = raw_line.trim_end();
+        if !title.is_empty() && trimmed == title {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- ") {
+            lines.push(format!("{bullet} {rest}"));
+        } else {
+            lines.push(trimmed.to_owned());
+        }
+    }
+    lines.join("\r\n")
+}
 /// Input bytes dropped before the session tells the viewer about it.
 const INPUT_DROP_NOTICE_BYTES: usize = 1024;
 const INPUT_DROP_WARNING_INTERVAL: Duration = Duration::from_secs(1);
@@ -362,6 +587,10 @@ impl Server for SshServer {
             viewport: None,
             pending_resize: Arc::new(Mutex::new(None)),
             display: None,
+            pty_term: None,
+            lang: None,
+            lc_all: None,
+            audio_bell: false,
             dropped_input: Arc::new(AtomicUsize::new(0)),
             dropped_input_warnings: DroppedInputWarnings::default(),
             exec: None,
@@ -404,6 +633,13 @@ struct SshClient {
     /// The raw `ID_DISPLAY` value the client negotiated before the shell
     /// opened (#14861 D3); validated when the shell is built.
     display: Option<String>,
+    /// Terminal type advertised in `pty_request` (e.g. `xterm-256color`, `dumb`).
+    pty_term: Option<String>,
+    /// Locale values from `env_request` (`LANG` / `LC_ALL`) used to negotiate UTF-8.
+    lang: Option<String>,
+    lc_all: Option<String>,
+    /// Whether the client opted into terminal BEL (`\x07`) via `ID_AUDIO=bell`.
+    audio_bell: bool,
     /// Bytes the input queue refused, shared with the shell so the drop is
     /// visible. The handler counts drops for the life of the connection,
     /// including after the shell opens, so the counter must be shared, not
@@ -652,7 +888,7 @@ impl Handler for SshClient {
     async fn pty_request(
         &mut self,
         channel: ChannelId,
-        _term: &str,
+        term: &str,
         col_width: u32,
         row_height: u32,
         _pix_width: u32,
@@ -660,6 +896,7 @@ impl Handler for SshClient {
         _modes: &[(Pty, u32)],
         session: &mut Session,
     ) -> Result<(), russh::Error> {
+        self.pty_term = Some(term.to_owned());
         self.viewport = Some((col_width, row_height));
         session.channel_success(channel)
     }
@@ -671,15 +908,30 @@ impl Handler for SshClient {
         variable_value: &str,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
-        // The display-mode negotiation (#14861 D3): the client sends
-        // ID_DISPLAY before the shell opens (`ssh -o SetEnv=ID_DISPLAY=…`);
-        // the value is validated when the shell is built. No other
-        // variable is accepted.
-        if variable_name == DisplayMode::ENV_NAME {
-            self.display = Some(variable_value.to_owned());
-            return session.channel_success(channel);
+        // Negotiated SSH environment variables:
+        // - `ID_DISPLAY` (#14861 D3): display mode (`auto`/`alternate`/`primary`/`text`)
+        // - `ID_AUDIO`: `bell` opts into terminal BEL (`\x07`) on AudioSurface/notifications
+        // - `LANG` / `LC_ALL`: UTF-8 locale hint for semantic terminal lowering
+        // All other variables are rejected.
+        match variable_name {
+            DisplayMode::ENV_NAME => {
+                self.display = Some(variable_value.to_owned());
+                session.channel_success(channel)
+            }
+            SSH_AUDIO_ENV_NAME => {
+                self.audio_bell = variable_value.trim().eq_ignore_ascii_case("bell");
+                session.channel_success(channel)
+            }
+            "LANG" => {
+                self.lang = Some(variable_value.to_owned());
+                session.channel_success(channel)
+            }
+            "LC_ALL" => {
+                self.lc_all = Some(variable_value.to_owned());
+                session.channel_success(channel)
+            }
+            _ => session.channel_failure(channel),
         }
-        session.channel_failure(channel)
     }
 
     async fn window_change_request(
@@ -773,6 +1025,18 @@ impl Handler for SshClient {
         } else {
             ShellMode::Raw
         };
+        let unicode = ssh_unicode_enabled(
+            display_mode,
+            self.pty_term.as_deref(),
+            self.lang.as_deref(),
+            self.lc_all.as_deref(),
+        );
+        let viewport_cells = first_resize.map_or((80, 24), |(w, h)| {
+            (
+                u16::try_from(w.clamp(1, 500)).unwrap_or(80),
+                u16::try_from(h.clamp(1, 200)).unwrap_or(24),
+            )
+        });
         let mut io = SshIo {
             handle: session.handle(),
             channel,
@@ -819,6 +1083,11 @@ impl Handler for SshClient {
             } else {
                 None
             },
+            unicode,
+            audio_bell: self.audio_bell,
+            mouse_sgr_enabled: false,
+            next_media_image_id: 1,
+            viewport_cells,
             active_form: None,
             form_line: Vec::new(),
             form_backlog: VecDeque::new(),
@@ -1150,6 +1419,16 @@ struct SshIo {
     /// Absent until then, and for callers that never probed: those keep
     /// the pre-F13.4 rendering path exactly.
     presenter: Option<TierPresenter>,
+    /// Negotiated UTF-8 / Unicode output capability (`false` in `DisplayMode::Text`).
+    unicode: bool,
+    /// Client opted into terminal BEL (`\x07`) via `ID_AUDIO=bell`.
+    audio_bell: bool,
+    /// Whether SGR 1006 mouse tracking (`\x1b[?1000h\x1b[?1006h`) is active.
+    mouse_sgr_enabled: bool,
+    /// Monotonic image id allocator for Kitty graphics stills.
+    next_media_image_id: u32,
+    /// Current terminal viewport in cells `(columns, rows)`.
+    viewport_cells: (u16, u16),
     /// Form view the terminal is currently collecting a response for.
     active_form: Option<crate::world_presentation::FormSurface>,
     /// Bounded line being entered for the active form.
@@ -1473,12 +1752,16 @@ impl SshIo {
     /// hid), primary shows the cursor and moves it below the final
     /// frame, which stays on show, and text has nothing to restore.
     async fn leave_display(&mut self) {
-        // Restore presenter modes (synchronized output) on every exit
-        // path, before the display framing itself is undone (F13.4).
-        let restore = self
-            .presenter
-            .as_mut()
-            .map_or_else(String::new, TierPresenter::finish);
+        // Restore presenter modes (synchronized output + SGR 1006 mouse) on
+        // every exit path, before the display framing itself is undone (F13.4).
+        let mut restore = String::new();
+        if self.mouse_sgr_enabled {
+            restore.push_str(SGR_MOUSE_DISABLE);
+            self.mouse_sgr_enabled = false;
+        }
+        if let Some(presenter) = self.presenter.as_mut() {
+            restore.push_str(&presenter.finish());
+        }
         if !self.display_entered {
             if !restore.is_empty() {
                 let _ = self.handle.data(self.channel, restore).await;
@@ -1544,6 +1827,24 @@ impl SshIo {
         // pre-activation bytes below have drained as legacy input.
         self.probe_outcome = Some(outcome);
         probe.demux.expire()
+    }
+
+    /// Enable SGR 1006 mouse tracking when the startup probe confirmed
+    /// `mouse_sgr` and the session is an interactive non-Text raw shell.
+    async fn maybe_enable_sgr_mouse(&mut self) {
+        if self.mouse_sgr_enabled
+            || self.display_mode == DisplayMode::Text
+            || !matches!(self.mode, ShellMode::Raw)
+        {
+            return;
+        }
+        let mouse_sgr = self
+            .probe_outcome
+            .as_ref()
+            .is_some_and(|outcome| outcome.profile.mouse_sgr && !outcome.conflicted);
+        if mouse_sgr && self.handle.data(self.channel, SGR_MOUSE_ENABLE).await.is_ok() {
+            self.mouse_sgr_enabled = true;
+        }
     }
 
     /// Whether kitty activation may begin on this connection: the server
@@ -1785,11 +2086,25 @@ impl SessionIo for SshIo {
                 }
                 loop {
                     let Some(deadline) = self.probe.as_ref().map(|probe| probe.deadline) else {
-                        return self
-                            .frames
-                            .recv()
-                            .await
-                            .map_or(Inbound::Closed, |input| Inbound::Text(raw_frame(&input)));
+                        return match self.frames.recv().await {
+                            None => Inbound::Closed,
+                            Some(SshInputFrame::Bytes(bytes)) => {
+                                let translated = if self.mouse_sgr_enabled {
+                                    translate_sgr_mouse_input(&bytes)
+                                } else {
+                                    bytes
+                                };
+                                Inbound::Text(raw_frame(&SshInputFrame::Bytes(translated)))
+                            }
+                            Some(SshInputFrame::Resize(w, h)) => {
+                                self.viewport_cells = (
+                                    u16::try_from(w.clamp(1, 500)).unwrap_or(80),
+                                    u16::try_from(h.clamp(1, 200)).unwrap_or(24),
+                                );
+                                self.previous_screen = None;
+                                Inbound::Text(raw_frame(&SshInputFrame::Resize(w, h)))
+                            }
+                        };
                     };
                     // Cancel-safe: the probe stays in place across the await, and
                     // bytes received in an earlier call are held in its demux.
@@ -1808,12 +2123,19 @@ impl SessionIo for SshIo {
                             }
                         }
                         Some(Some(resize @ SshInputFrame::Resize(..))) => {
+                            if let SshInputFrame::Resize(w, h) = resize {
+                                self.viewport_cells = (
+                                    u16::try_from(w.clamp(1, 500)).unwrap_or(80),
+                                    u16::try_from(h.clamp(1, 200)).unwrap_or(24),
+                                );
+                            }
                             self.previous_screen = None;
                             return Inbound::Text(raw_frame(&resize));
                         }
                         Some(None) => return Inbound::Closed,
                         None => {
                             let held = self.close_terminal_probe();
+                            self.maybe_enable_sgr_mouse().await;
                             if !held.is_empty() {
                                 return Inbound::Text(raw_frame(&SshInputFrame::Bytes(held)));
                             }
@@ -2083,54 +2405,98 @@ impl SessionIo for SshIo {
             }
             Some("view") => {
                 let rendered = if let Some(surface) = value.get("surface") {
-                    if let Ok(crate::world_presentation::WorldSurface::Screen(screen)) =
-                        serde_json::from_value(surface.clone())
-                    {
-                        // Raw and text sessions paint through the
-                        // presenter path (text's presenter is the eager
-                        // Tier 3 one its mode selected); command sessions
-                        // take the plain full render below.
-                        let raw_mode = matches!(self.mode, ShellMode::Raw | ShellMode::Text);
-                        let rendered = if raw_mode {
-                            if let Some(presenter) = self.presenter.as_mut() {
-                                Some(presenter.render_screen(&screen))
-                            } else if self.display_mode == DisplayMode::Primary {
-                                // No presenter yet (the probe has not
-                                // closed, or never ran): paint with the
-                                // primary contract directly, so a primary
-                                // session never receives an alternate-style
-                                // row diff before its presenter exists.
-                                let previous = self.previous_screen.as_ref().filter(|previous| {
-                                    previous.width == screen.width
-                                        && previous.height == screen.height
-                                        && previous.version == screen.version
-                                });
-                                previous
-                                    .and_then(|previous| screen.paint_primary(previous))
-                                    .or_else(|| screen.paint_primary_full())
+                    match serde_json::from_value::<crate::world_presentation::WorldSurface>(
+                        surface.clone(),
+                    ) {
+                        Ok(crate::world_presentation::WorldSurface::Screen(screen)) => {
+                            // Raw and text sessions paint through the
+                            // presenter path (text's presenter is the eager
+                            // Tier 3 one its mode selected); command sessions
+                            // take the plain full render below.
+                            let raw_mode = matches!(self.mode, ShellMode::Raw | ShellMode::Text);
+                            let rendered = if raw_mode {
+                                if let Some(presenter) = self.presenter.as_mut() {
+                                    Some(presenter.render_screen(&screen))
+                                } else if self.display_mode == DisplayMode::Primary {
+                                    let previous = self.previous_screen.as_ref().filter(|previous| {
+                                        previous.width == screen.width
+                                            && previous.height == screen.height
+                                            && previous.version == screen.version
+                                    });
+                                    previous
+                                        .and_then(|previous| screen.paint_primary(previous))
+                                        .or_else(|| screen.paint_primary_full())
+                                } else {
+                                    self.previous_screen
+                                        .as_ref()
+                                        .and_then(|previous| screen.render_ansi_diff(previous))
+                                        .or_else(|| screen.render_ansi())
+                                }
                             } else {
-                                self.previous_screen
-                                    .as_ref()
-                                    .and_then(|previous| screen.render_ansi_diff(previous))
-                                    .or_else(|| screen.render_ansi())
+                                screen.render_ansi()
+                            };
+                            if let Some(rendered) = rendered {
+                                if raw_mode {
+                                    next_screen = Some(screen);
+                                }
+                                rendered
+                            } else if let Some(data) = value["data"].as_str() {
+                                format!("{}{}", self.repaint_prefix(), terminal_text(data))
+                            } else {
+                                return true;
                             }
-                        } else {
-                            screen.render_ansi()
-                        };
-                        if let Some(rendered) = rendered {
-                            if raw_mode {
-                                next_screen = Some(screen);
-                            }
-                            rendered
-                        } else if let Some(data) = value["data"].as_str() {
-                            format!("{}{}", self.repaint_prefix(), terminal_text(data))
-                        } else {
-                            return true;
                         }
-                    } else if let Some(data) = value["data"].as_str() {
-                        format!("{}{}", self.repaint_prefix(), terminal_text(data))
-                    } else {
-                        return true;
+                        Ok(crate::world_presentation::WorldSurface::Media(media)) => {
+                            let mut fetched: Vec<(blake3::Hash, Vec<u8>)> = Vec::new();
+                            if self.presenter.as_ref().is_some_and(|p| {
+                                p.profile().kitty_graphics || p.profile().sixel_graphics
+                            }) {
+                                for item in &media.items {
+                                    if matches!(
+                                        item.sort,
+                                        crate::world_presentation::MediaSort::Image
+                                            | crate::world_presentation::MediaSort::Video
+                                    ) && let Some(hash) = parse_media_blake3(&item.artifact)
+                                    {
+                                        let blob_hash =
+                                            iroh_blobs::Hash::from_bytes(*hash.as_bytes());
+                                        if let Ok(bytes) =
+                                            self.blobs.blobs().get_bytes(blob_hash).await
+                                        {
+                                            fetched.push((hash, bytes.to_vec()));
+                                        }
+                                    }
+                                }
+                            }
+                            let rendered_media = render_media_surface_with_bytes(
+                                &media,
+                                self.presenter.as_mut(),
+                                &fetched,
+                                &mut self.next_media_image_id,
+                                self.viewport_cells,
+                            );
+                            format!("{}{}", self.repaint_prefix(), rendered_media)
+                        }
+                        Ok(crate::world_presentation::WorldSurface::Semantic(sem)) => {
+                            let ansi = self.display_mode != DisplayMode::Text;
+                            let lowered = lower_semantic_terminal_ssh(&sem, ansi, self.unicode);
+                            format!("{}{}", self.repaint_prefix(), lowered)
+                        }
+                        Ok(crate::world_presentation::WorldSurface::Audio(audio)) => {
+                            let bell = ssh_bell_prefix(self.audio_bell, self.display_mode);
+                            format!(
+                                "{bell}{}{}",
+                                self.repaint_prefix(),
+                                terminal_text(&audio.text_projection())
+                            )
+                        }
+                        _ => {
+                            if let Some(data) = value["data"].as_str() {
+                                format!("{}{}", self.repaint_prefix(), terminal_text(data))
+                            } else {
+                                return true;
+                            }
+                        }
                     }
                 } else if let Some(data) = value["data"].as_str() {
                     format!("{}{}", self.repaint_prefix(), terminal_text(data))
@@ -2145,6 +2511,17 @@ impl SessionIo for SshIo {
                     )
                 } else {
                     rendered
+                }
+            }
+            Some("event") => {
+                if value["event"]["kind"]["kind"].as_str() == Some("notification") {
+                    let bell = ssh_bell_prefix(self.audio_bell, self.display_mode);
+                    if bell.is_empty() {
+                        return true;
+                    }
+                    bell.to_owned()
+                } else {
+                    return true;
                 }
             }
             Some("error") => {
@@ -5344,5 +5721,213 @@ mod tests {
             terminal.screen().contents()
         );
         server.abort();
+    }
+
+    #[test]
+    fn ssh_media_surface_renders_kitty_sixel_and_degrades_to_text_projection() {
+        use crate::world_presentation::{MediaItem, MediaSort, MediaSurface};
+        use crate::world_terminal::TerminalProfile;
+
+        // Synthesize a valid 2x2 RGB PNG image blob.
+        let img = image::RgbImage::from_fn(2, 2, |x, y| {
+            image::Rgb([u8::try_from(x * 100).unwrap(), u8::try_from(y * 100).unwrap(), 180])
+        });
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .unwrap();
+        let hash = blake3::hash(&png_bytes);
+
+        let media = MediaSurface {
+            version: 1,
+            title: Some("Gallery".to_owned()),
+            items: vec![
+                MediaItem {
+                    id: "still-1".to_owned(),
+                    label: "Hero".to_owned(),
+                    sort: MediaSort::Image,
+                    artifact: hash.to_hex().to_string(),
+                    width: Some(2),
+                    height: Some(2),
+                    duration_ms: None,
+                },
+                MediaItem {
+                    id: "clip-1".to_owned(),
+                    label: "Intro Video".to_owned(),
+                    sort: MediaSort::Video,
+                    artifact: "video-no-blob".to_owned(),
+                    width: Some(640),
+                    height: Some(360),
+                    duration_ms: Some(1500),
+                },
+            ],
+        };
+        let fetched = vec![(hash, png_bytes)];
+
+        // 1. Kitty graphics presenter uses present_content_still (APC \x1b_G...).
+        let mut kitty_presenter = TierPresenter::for_mode(
+            TerminalProfile {
+                kitty_graphics: true,
+                kitty_png: true,
+                synchronized_output: true,
+                ..TerminalProfile::default()
+            },
+            DisplayMode::Auto,
+        );
+        let mut next_id = 1;
+        let kitty_out = render_media_surface_with_bytes(
+            &media,
+            Some(&mut kitty_presenter),
+            &fetched,
+            &mut next_id,
+            (80, 24),
+        );
+        assert!(kitty_out.contains("\x1b_G"), "expected Kitty APC sequence: {kitty_out:?}");
+        assert!(kitty_out.contains("Intro Video"));
+
+        // 2. Sixel presenter uses present_image (DCS \x1bPq...).
+        let mut sixel_presenter = TierPresenter::for_mode(
+            TerminalProfile {
+                sixel_graphics: true,
+                synchronized_output: true,
+                ..TerminalProfile::default()
+            },
+            DisplayMode::Auto,
+        );
+        let sixel_out = render_media_surface_with_bytes(
+            &media,
+            Some(&mut sixel_presenter),
+            &fetched,
+            &mut next_id,
+            (80, 24),
+        );
+        assert!(sixel_out.contains("\x1bPq"), "expected Sixel DCS sequence: {sixel_out:?}");
+
+        // 3. No graphics capability degrades cleanly to text_projection with zero escapes.
+        let fallback_out =
+            render_media_surface_with_bytes(&media, None, &fetched, &mut next_id, (80, 24));
+        assert!(!fallback_out.contains('\x1b'));
+        assert!(fallback_out.contains("Gallery"));
+        assert!(fallback_out.contains("Hero"));
+        assert!(fallback_out.contains("Intro Video"));
+    }
+
+    #[test]
+    fn ssh_semantic_lowering_honors_unicode_and_text_display_mode() {
+        use crate::world_presentation::SemanticSurface;
+
+        assert!(!ssh_unicode_enabled(
+            DisplayMode::Text,
+            Some("xterm-256color"),
+            Some("en_US.UTF-8"),
+            None
+        ));
+        assert!(ssh_unicode_enabled(
+            DisplayMode::Auto,
+            Some("xterm-256color"),
+            Some("en_US.UTF-8"),
+            None
+        ));
+        assert!(!ssh_unicode_enabled(
+            DisplayMode::Auto,
+            Some("xterm-256color"),
+            Some("en_US.UTF-8"),
+            Some("C")
+        ));
+
+        let sem: SemanticSurface = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "title": "Status",
+            "root": {
+                "kind": "page",
+                "children": [
+                    { "kind": "text", "text": "All systems nominal" },
+                    { "kind": "list", "children": [{ "kind": "item", "text": "Node A" }] }
+                ]
+            },
+            "actions": []
+        }))
+        .unwrap();
+
+        let rich = lower_semantic_terminal_ssh(&sem, true, true);
+        assert!(rich.contains('─'));
+        assert!(rich.contains("\x1b[1m"));
+
+        let text_mode = lower_semantic_terminal_ssh(&sem, false, false);
+        assert!(!text_mode.contains('\x1b'));
+        assert!(!text_mode.contains('─'));
+        assert!(text_mode.contains("------"));
+    }
+
+    #[test]
+    fn ssh_semantic_lowering_strips_ansi_osc_and_bidi_from_title_and_body() {
+        use crate::world_presentation::SemanticSurface;
+
+        let sem: SemanticSurface = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "title": "Alert\x1b]2;pwn\x07\x1b[31m\u{202E}Title",
+            "root": {
+                "kind": "page",
+                "children": [
+                    { "kind": "text", "text": "Body\x1b]2;pwn\x07\x1b[31m\u{202E}Safe" },
+                    { "kind": "list", "children": [{ "kind": "item", "text": "Item\u{202E}\x1b]52;c;QUFB\x07" }] }
+                ]
+            },
+            "actions": []
+        }))
+        .unwrap();
+
+        // DisplayMode::Text (ansi = false, unicode = false): zero ESC, BEL, or format/bidi chars.
+        let text_mode = lower_semantic_terminal_ssh(&sem, false, false);
+        assert!(!text_mode.contains('\x1b'), "raw ESC leaked in text mode: {text_mode:?}");
+        assert!(!text_mode.contains('\x07'), "raw BEL leaked in text mode: {text_mode:?}");
+        assert!(
+            !text_mode.chars().any(crate::is_format_char),
+            "Unicode format/bidi char leaked in text mode: {text_mode:?}"
+        );
+        assert!(text_mode.contains("Alert"));
+        assert!(text_mode.contains("Body"));
+
+        // ANSI mode (ansi = true, unicode = true): only host bold wrapper escapes, zero BEL or format chars.
+        let rich = lower_semantic_terminal_ssh(&sem, true, true);
+        let without_host_bold = rich.replace("\x1b[1m", "").replace("\x1b[0m", "");
+        assert!(
+            !without_host_bold.contains('\x1b'),
+            "guest ESC leaked in ANSI mode: {rich:?}"
+        );
+        assert!(!rich.contains('\x07'), "raw BEL leaked in ANSI mode: {rich:?}");
+        assert!(
+            !rich.chars().any(crate::is_format_char),
+            "Unicode format/bidi char leaked in ANSI mode: {rich:?}"
+        );
+    }
+
+    #[test]
+    fn ssh_sgr_1006_mouse_parser_and_arrow_fallback() {
+        let press = parse_sgr_mouse_packet(b"\x1b[<0;12;5M").unwrap();
+        assert_eq!(
+            press,
+            SgrMouseEvent {
+                button: 0,
+                col: 12,
+                row: 5,
+                pressed: true
+            }
+        );
+        let release = parse_sgr_mouse_packet(b"\x1b[<0;12;5m").unwrap();
+        assert!(!release.pressed);
+
+        // Scroll wheel up/down map to arrow keys for arrow-only apps.
+        assert_eq!(translate_sgr_mouse_input(b"\x1b[<64;10;8M"), b"\x1b[A");
+        assert_eq!(translate_sgr_mouse_input(b"\x1b[<65;10;8M"), b"\x1b[B");
+        // Non-mouse input passes through unchanged.
+        assert_eq!(translate_sgr_mouse_input(b"hello"), b"hello");
+    }
+
+    #[test]
+    fn ssh_audio_bell_emits_bel_only_when_opted_in_and_not_text_mode() {
+        assert_eq!(ssh_bell_prefix(false, DisplayMode::Auto), "");
+        assert_eq!(ssh_bell_prefix(true, DisplayMode::Auto), "\x07");
+        assert_eq!(ssh_bell_prefix(true, DisplayMode::Alternate), "\x07");
+        assert_eq!(ssh_bell_prefix(true, DisplayMode::Text), "");
     }
 }

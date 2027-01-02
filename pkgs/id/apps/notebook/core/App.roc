@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -2093,6 +2095,7 @@ records = |model| {
         RocJson.Object([
             { key: "app_id", value: RocJson.String("notebook") },
             { key: "nbformat", value: RocJson.Number("4") },
+            { key: "transclude_refs", value: RocJson.Array(List.map(notebook_transclude_refs(model), |s| RocJson.String(s))) },
             { key: "nbformat_minor", value: RocJson.Number("5") },
             { key: "mode", value: RocJson.String(model.mode) },
             { key: "execution_order", value: RocJson.from_strings(model.execution_order) },
@@ -2594,3 +2597,26 @@ expect {
         and Str.starts_with(r0.last_reply, "RUN_OK")
         and bye.last_reply == "BYE"
 }
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("notebook", "cell", id)
+
+expect {
+    u = canonical_item_uri("c-1")
+    u == "id.notebook/v1:cell:c-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+notebook_transclude_refs : Model -> List(Str)
+notebook_transclude_refs = |model|
+    List.fold(model.cells, [], |acc, c| {
+        match Transclude.parse_directives(c.source) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

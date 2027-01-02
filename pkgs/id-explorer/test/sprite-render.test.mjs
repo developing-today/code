@@ -59,3 +59,28 @@ test("Pacifism keeps the old marker without a visible pilot",()=>{
     assert.equal(frame.actor.y,156);
   }
 });
+
+test("Paddle Ball paints both edge paddles and the actual ball, not status text",()=>{
+  const rows=Array.from({length:20},(_,y)=>{
+    const row=Array(40).fill(" ");
+    if (y<4) row[1]="#";
+    if (y>=16) row[38]="#";
+    if (y%2===0) row[20]=":";
+    if (y===19) row[22]="O";
+    return row.join("");
+  });
+  const figures=[];
+  const ctx={canvas:{midwayFigures:figures},save(){},restore(){},beginPath(){},arc(){},stroke(){},fill(){},
+    moveTo(){},lineTo(){},closePath(){},createLinearGradient(){return {addColorStop(){}};},fillText(){},fillRect(){}};
+  const state={scores:{left:0,right:0},winner:""};
+  const rich=["left 0 right 0","Goal: first to 5 | CPU ON","Hint: top half sends up",...rows,"Controls: [Pause]"].join("\n");
+  assert.equal(drawRetro(ctx,"paddle-ball",rich,state),true);
+  assert.deepEqual(figures.filter(f=>f.kind==="actor").map(f=>[f.value,f.x,f.y]),
+    [["A",27.25,60],["B",452.75,252],["ball",268.75,270]]);
+  figures.length=0;
+  assert.equal(drawRetro(ctx,"paddle-ball",["left 0 right 0",...rows].join("\n"),state),true);
+  assert.deepEqual(figures.filter(f=>f.kind==="actor").map(f=>[f.value,f.y]),[["A",60],["B",252],["ball",270]]);
+  figures.length=0;
+  assert.equal(drawRetro(ctx,"paddle-ball",rows.slice(1).join("\n"),state),false);
+  assert.deepEqual(figures,[]);
+});

@@ -121,11 +121,223 @@ final class Catalog {
         }
     }
 
+    static String platformDisplayName(String raw) {
+        if (raw == null) return "";
+        switch (raw) {
+            case "web-wasm": return "Web Runtime";
+            case "roc-web-wasm": return "Web";
+            case "roc-world": return "Plaza World";
+            case "roc-world-pure": return "Pure World";
+            case "roc-stdio": return "Terminal";
+            case "roc-html": return "HTML";
+            case "roc-gopher": return "Gopher";
+            case "roc-gemini": return "Gemini";
+            case "roc-telnet": return "Telnet";
+            case "roc-ssh": return "SSH";
+            case "roc-egui": return "egui";
+            case "roc-iced": return "Iced";
+            case "roc-slint": return "Slint";
+            case "bevy":
+            case "roc-bevy":
+            case "id-bevy-presenter": return "Bevy";
+            case "desktop":
+            case "roc-desktop":
+            case "id-native-shell": return "Desktop";
+            case "android-launchpad": return "Android";
+            default: return raw;
+        }
+    }
+
+    static boolean isNonWebPlatform(String raw) {
+        if (raw == null) return false;
+        switch (raw) {
+            case "roc-stdio":
+            case "roc-ssh":
+            case "roc-telnet":
+            case "roc-gemini":
+            case "roc-gopher":
+            case "bevy":
+            case "roc-bevy":
+            case "id-bevy-presenter":
+            case "desktop":
+            case "roc-desktop":
+            case "id-native-shell":
+            case "roc-egui":
+            case "roc-iced":
+            case "roc-slint":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static String platformDocsUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return ORIGIN + "/try/platforms/";
+        switch (raw) {
+            case "roc-stdio":
+            case "roc-ssh":
+            case "roc-telnet":
+            case "roc-gemini":
+            case "roc-gopher":
+            case "roc-html":
+            case "roc-world":
+            case "roc-world-pure":
+            case "roc-web-wasm":
+            case "roc-slint":
+            case "id-native-shell":
+            case "id-bevy-presenter":
+            case "android-launchpad":
+                return ORIGIN + "/try/platforms/?id=" + raw;
+            case "bevy":
+            case "roc-bevy":
+            case "desktop":
+            case "roc-desktop":
+            case "roc-egui":
+            case "roc-iced":
+                return ORIGIN + "/try/platforms/?id=id-native-shell";
+            default:
+                return validId(raw) ? ORIGIN + "/try/platforms/?id=" + raw : ORIGIN + "/try/platforms/";
+        }
+    }
+
+    static final class PlatformAccess {
+        final String platformId;
+        final String label;
+        final String summary;
+        final String url;
+
+        PlatformAccess(String platformId, String label, String summary, String url) {
+            this.platformId = platformId == null ? "" : platformId;
+            this.label = label == null ? "" : label;
+            this.summary = summary == null ? "" : summary;
+            this.url = url == null ? "" : url;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof PlatformAccess)) return false;
+            PlatformAccess that = (PlatformAccess) other;
+            return platformId.equals(that.platformId)
+                    && label.equals(that.label)
+                    && summary.equals(that.summary)
+                    && url.equals(that.url);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(platformId, label, summary, url);
+        }
+
+        @Override public String toString() {
+            return "PlatformAccess{platformId=" + platformId + ", label=" + label + ", url=" + url + "}";
+        }
+    }
+
+    static String platformAccessInstructions(String raw) {
+        return platformAccessInstructions(raw, "");
+    }
+
+    static String platformAccessInstructions(String raw, String appId) {
+        if (raw == null) return "";
+        String id = validId(appId) ? appId : "this-app";
+        switch (raw) {
+            case "roc-stdio":
+                return "Terminal: build & run pkgs/id/apps/" + id + "/stdio/" + id
+                        + "-stdio (ASCII, Unicode, or Kitty graphics).";
+            case "roc-ssh":
+                return "SSH: connect to an ID world SSH host (id serve --world --world-ssh-port 2222) and launch "
+                        + id + ".";
+            case "roc-telnet":
+                return "Telnet: connect to an ID telnet host (id serve --telnet-port 2323) and select "
+                        + id + ".";
+            case "roc-gemini":
+                return "Gemini: open " + ORIGIN + "/try/platforms/?id=roc-gemini (or gemini://developing.today/apps/"
+                        + id + ").";
+            case "roc-gopher":
+                return "Gopher: open " + ORIGIN + "/try/platforms/?id=roc-gopher (or gopher://developing.today/1/apps/"
+                        + id + ").";
+            case "bevy":
+            case "roc-bevy":
+            case "id-bevy-presenter":
+                return "Bevy: run cargo run -p id-native-shell from a repo checkout for " + id
+                        + " (see " + ORIGIN + "/try/platforms/?id=id-native-shell).";
+            case "desktop":
+            case "roc-desktop":
+            case "id-native-shell":
+            case "roc-egui":
+            case "roc-iced":
+            case "roc-slint":
+                return "Desktop: run cargo run -p id-native-shell from a repo checkout for " + id
+                        + " (see " + ORIGIN + "/try/platforms/?id=id-native-shell).";
+            default:
+                return "";
+        }
+    }
+
+    static java.util.List<PlatformAccess> nonWebPlatformLinks(JSONObject row) {
+        if (row == null) return java.util.Collections.emptyList();
+        JSONArray a = row.optJSONArray("platforms");
+        if (a == null) return java.util.Collections.emptyList();
+        String appId = row.optString("id", "");
+        java.util.Map<String, PlatformAccess> byLabel = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < a.length(); i++) {
+            String raw = a.optString(i, "");
+            if (!isNonWebPlatform(raw)) continue;
+            String label = platformDisplayName(raw);
+            String summary = platformAccessInstructions(raw, appId);
+            String url = platformDocsUrl(raw);
+            if (label.isEmpty() || summary.isEmpty() || url.isEmpty()) continue;
+            if (!byLabel.containsKey(label)) {
+                byLabel.put(label, new PlatformAccess(raw, label, summary, url));
+            }
+        }
+        return java.util.Collections.unmodifiableList(new java.util.ArrayList<>(byLabel.values()));
+    }
+
+    static String nonWebPlatformSummary(JSONObject row) {
+        java.util.List<PlatformAccess> items = nonWebPlatformLinks(row);
+        if (items.isEmpty()) return "";
+        StringBuilder b = new StringBuilder();
+        for (PlatformAccess item : items) {
+            if (b.length() > 0) b.append("\n");
+            b.append(item.summary);
+        }
+        return b.toString();
+    }
+
+    static String platformLabels(JSONObject row) {
+        if (row == null) return "";
+        JSONArray a = row.optJSONArray("platforms");
+        if (a == null) return "";
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < a.length(); i++) {
+            String raw = a.optString(i, "");
+            if (raw.isEmpty()) continue;
+            seen.add(platformDisplayName(raw));
+        }
+        StringBuilder b = new StringBuilder();
+        for (String label : seen) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(label);
+        }
+        return b.toString();
+    }
+
     private static String productTitle(String id) {
         switch (id) {
             case "irc": return "Chat";
+            case "forums":
             case "phpbb": return "Forums";
+            case "vault":
             case "obsidian": return "Vault";
+            case "web-wasm": return "Web Runtime";
+            case "roc-world": return "Plaza World";
+            case "roc-world-pure": return "Pure World";
+            case "roc-stdio": return "Terminal";
+            case "roc-html": return "HTML";
+            case "roc-gopher": return "Gopher";
+            case "roc-gemini": return "Gemini";
+            case "roc-telnet": return "Telnet";
+            case "roc-ssh": return "SSH";
             default: return null;
         }
     }
@@ -165,7 +377,7 @@ final class Catalog {
         if (x == null) return null;
         String id = x.optString("id");
         if (x.optString("namespace").equals("id") && x.optString("launch").startsWith("/try/player/?app=")) {
-            if (id.equals("phpbb")) return "forum";
+            if (id.equals("forums") || id.equals("phpbb")) return "forum";
             if (id.equals("irc")) return "chat";
             return validRoom(id) ? id : null;
         }
@@ -374,7 +586,7 @@ final class Catalog {
             "super", "windward", "summit-circuit", "driftline", "asteroids", "cloud-cobbler",
             "sky-courier", "pacifism", "flight", "powder-gates", "skyline-roll", "dockyard-dash",
             "chess", "checkers", "comet-rally", "space-invaders", "aurora-reach", "sprite-studio",
-            "irc", "phpbb", "obsidian");
+            "irc", "forums", "vault", "phpbb", "obsidian");
 
     static int priority(JSONObject item) {
         if (!item.optBoolean("hidden") && "id".equals(item.optString("namespace"))
@@ -523,7 +735,7 @@ final class Catalog {
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
                 + " " + category(x) + " " + primaryGenre(x) + " " + qualityTier(x)
-                + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional")
+                + " " + values(x, "platforms") + " " + platformLabels(x) + " " + values(x, "required") + " " + values(x, "optional")
                 + " " + values(x, "tags") + " " + values(x, "genres") + " " + values(x, "mechanics"))
                 .toLowerCase(Locale.ROOT);
         for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
@@ -665,7 +877,7 @@ final class Catalog {
                 if (x.getString("id").equals(id) || (name != null && namespace.equals(x.optString("namespace"))
                         && name.equals(x.optString("name")))) {
                     id = x.getString("id");
-                    if (room != null && (!validRoom(room) || !(id.equals("irc") || id.equals("phpbb")))) return null;
+                    if (room != null && (!validRoom(room) || !CatalogRouting.supportsRoom(id))) return null;
                     return new Target(id, room);
                 }
             }

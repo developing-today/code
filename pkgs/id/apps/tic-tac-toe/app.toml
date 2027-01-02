@@ -2,7 +2,7 @@
 id = "tic-tac-toe"
 name = "Tic Tac Toe"
 version = "0.1.0"
-description = "A two-player Roc world game."
+description = "A two-player Tic-Tac-Toe game."
 primary_genre = "board"
 genres = ["board", "strategy"]
 

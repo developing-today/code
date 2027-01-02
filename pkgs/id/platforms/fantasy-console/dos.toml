@@ -71,3 +71,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 79545
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:dos:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

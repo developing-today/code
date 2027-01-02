@@ -22,4 +22,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/echo-spire-web.wasm"
 purity = "pure"
-permissions = ["graph", "graph.read"]
+permissions = ["graph.get", "graph.query"]

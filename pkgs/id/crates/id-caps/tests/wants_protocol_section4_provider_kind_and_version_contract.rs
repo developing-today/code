@@ -28,7 +28,7 @@ fn production_catalog_provider_kind_partition_and_version_invariants() {
         }
     }
 
-    assert_eq!(requests, 78);
+    assert_eq!(requests, 85);
     assert_eq!(
         subscriptions,
         vec![
@@ -36,13 +36,19 @@ fn production_catalog_provider_kind_partition_and_version_invariants() {
             "players",
             "loc.watch",
             "speech.capture",
-            "ipc.subscribe"
+            "ipc.subscribe",
+            "boards",
+            "chat",
+            "feed",
+            "issues",
+            "media",
+            "notes",
         ]
     );
     assert_eq!(events, vec!["form.result"]);
     assert_eq!(platform_modules, 13);
     assert_eq!(
         requests + subscriptions.len() + events.len() + platform_modules,
-        97
+        110
     );
 }

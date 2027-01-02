@@ -93,7 +93,7 @@ test("host sends only a chosen action, with no save, session or query leakage",a
   const calls=[];
   const svc=createAppServices({id:"asteroids",hosted:true,params:new URLSearchParams("seed=secret"),
     request:async(...args)=>{ calls.push(args); return Response.json({rows:[]}); }});
-  assert.deepEqual(svc.discussions().map(x=>x.href),["/try/player/?app=irc&room=asteroids","/try/player/?app=phpbb&room=asteroids"]);
+  assert.deepEqual(svc.discussions().map(x=>x.href),["/try/player/?app=irc&room=asteroids","/try/player/?app=forums&room=asteroids"]);
   assert.equal(calls.length,0);
   await svc.standings(2);
   assert.equal(calls[0][1].body,undefined);

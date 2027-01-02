@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -188,6 +189,8 @@ update = |model, _pid, raw_ev| {
                 apply_page(model, idx)
             }
             "next_page" => apply_page(model, model.active_page + 1)
+            "reset" => { ..init(0), last_msg: "OK reset" }
+            "clear" => { ..init(0), last_msg: "OK reset" }
             "prev_page" => {
                 prev = if model.active_page > 0 { model.active_page - 1 } else { 0 }
                 apply_page(model, prev)
@@ -1508,3 +1511,15 @@ expect {
     and Str.contains(update(init(0), 1, "answer 4").last_msg, "No challenge round is active")
 }
 
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("layout", "preset", id)
+
+expect {
+    u = canonical_item_uri("home")
+    u == "id.layout/v1:preset:home"
+        and Primitives.normalize_slug_or("layout item", "fallback") == "layout-item"
+        and update(init(0), 1, "reset").last_msg == "OK reset"
+        and update(init(0), 1, "clear").last_msg == "OK reset"
+}

@@ -192,15 +192,33 @@ export function floor(api) {
       dynamic(o,()=>api.read(gateKey,true)&&(!side||api.read(key,true)))
       Object.defineProperty(o,'paintY',{
         enumerable:true,
-        get:()=>!o.solid?-1e9:(o.h>o.w?o.y-o.h/2:o.y-26)
+        get:()=>!o.solid?-1e9:(o.h>o.w?o.y-o.h/2:o.y)
       })
     }
+    const fieldId = i === 0 ? 'FieldA' : i === 1 ? 'FieldB' : 'FieldC'
+    const fieldSlug = i === 0 ? 'a' : i === 1 ? 'b' : 'c'
     for(const edge of [l,r]) {
-      place('net',edge+(edge===l?-22:22),y,43,136,'',{solid:false})
+      const isWest = edge === l
+      const goalDir = isWest ? -1 : 1
+      const netW = 43, netH = 136, panelT = 4
+      const cx = edge + (isWest ? -22 : 22)
+      const side = isWest ? 'west' : 'east'
+      const netId = `net_${fieldSlug}_${side}`
+      place('net', cx, y, netW, netH, '', { solid: false, id: netId, fieldId, side, goalDir, paintY: y + netH / 2 + 1 })
+      const backX = cx + goalDir * (netW / 2 - panelT / 2)
+      place('net_panel', backX, y, panelT, netH, '', {
+        solid: true, id: `${netId}_back`, netId, fieldId, side, goalDir, panel: 'back', height: 58, paintY: y - netH / 2,
+      })
+      place('net_panel', cx, y - netH / 2 + panelT / 2, netW, panelT, '', {
+        solid: true, id: `${netId}_top`, netId, fieldId, side, goalDir, panel: 'top', height: 58, paintY: y - netH / 2 + panelT / 2,
+      })
+      place('net_panel', cx, y + netH / 2 - panelT / 2, netW, panelT, '', {
+        solid: true, id: `${netId}_bottom`, netId, fieldId, side, goalDir, panel: 'bottom', height: 58, paintY: y + netH / 2 - panelT / 2,
+      })
       if(!i) continue
       span(edge,t,edge,y-68)
       span(edge,y+68,edge,y+84)
-      span(edge,y+84,edge,y+156,edge===l?'w':'e')
+      span(edge,y+84,edge,y+156,isWest?'w':'e')
       span(edge,y+156,edge,b)
     }
     if(!i) return
@@ -385,13 +403,41 @@ export function floor(api) {
         if(kind==='gate')rect(-4,-16,8,9,hue)
         break
       }
-      case 'net':
-        rect(a,b,w,h,'#a4e9c73d')
-        for(let i=0;i<h;i+=12)rect(a,b+i-18,w,2,'#fbffd5a8')
-        for(let i=0;i<w;i+=10)rect(a+i,b-20,2,h,'#fbffd5a8')
-        for(const i of [a,a+w-5])rect(i,b-23,5,h,p.ivory)
-        for(const i of [b-23,b+h-23])rect(a,i,w,5,p.ivory)
+      case 'net': {
+        // Ground shadow footprint and translucent goal-interior floor pad.
+        rect(a + 4, b + 4, w, h, '#09081952')
+        rect(a, b, w, h, '#a4e9c72e')
+        // Elevated roof netting mesh and ivory perimeter frame.
+        const roofE = 26
+        for (let i = 0; i < h; i += 12) rect(a, b + i - roofE, w, 1, '#fbffd566')
+        for (let i = 0; i < w; i += 10) rect(a + i, b - roofE, 1, h, '#fbffd566')
+        // Goal mouth posts connecting ground footprint to crossbar.
+        const mouthX = (o.goalDir ?? 1) < 0 ? a + w - 4 : a
+        rect(mouthX, b - roofE, 4, roofE + 4, p.ivory)
+        rect(mouthX, b + h - roofE - 2, 4, roofE + 2, p.ivory)
+        rect(mouthX, b - roofE, 4, h, p.ivory)
         break
+      }
+      case 'net_panel': {
+        const e = 26
+        if (o.panel === 'back') {
+          rect(a, b - e, w, h + e, '#0c1f2448')
+          for (let iy = 0; iy <= h; iy += 12) rect(a, b + iy - e, w, 2, '#fbffd5a8')
+          for (let iz = 0; iz <= e; iz += 9) rect(a, b - iz, w, 1, '#fbffd580')
+          rect(a, b - e, w, 4, p.ivory)
+          rect(a, b - e, 4, e + 2, p.ivory)
+          rect(a, b + h - e - 2, 4, e + 2, p.ivory)
+        } else {
+          // Top / bottom side netting panel extruded vertically to height e.
+          rect(a, b - e, w, h + e, '#0c1f2444')
+          for (let ix = 0; ix <= w; ix += 10) rect(a + ix, b - e, 2, h + e, '#fbffd5a0')
+          for (let iz = 0; iz <= e; iz += 8) rect(a, b + h - iz, w, 1, '#fbffd588')
+          rect(a, b - e, w, 4, p.ivory)
+          rect(a, b - e, 4, h + e, p.ivory)
+          rect(a + w - 4, b - e, 4, h + e, p.ivory)
+        }
+        break
+      }
       case 'button':
         counter(30,p.stone,p.dark,p.metal)
         oval(0,-30,11,8,p.ink)

@@ -21,12 +21,12 @@ all stored, most efficient at scaled writes. Turso is Atlas's; not used.
 Assumptions: metadata row ~200 B; params avg 500 B capped 8 KB;
 one index (index maintenance counts as written rows in D1).
 
-| Design | Writes | Storage/mo retained | Marginal $/1M events |
-|---|---|---|---|
-| D1 row incl. params (now) | ~2M rows written (row+index) | ~0.7 GB | ~$2.00 + $0.53 |
-| D1 metadata + R2 one object/event | 2M D1 + 1M Class A | 0.2 GB D1 + 0.5 GB R2 | ~$2.00 + $4.50 + $0.16 — worst |
-| D1 metadata + R2 batched JSONL.gz (1 obj/1k events) | 2M D1 + 1k Class A | same | ~$2.00 + $0.005 + $0.16 |
-| R2 batched only, no D1 row | 1k Class A | 0.7 GB R2 | ~$0.02 — but no live query/detail index |
+| Design                                              | Writes                       | Storage/mo retained   | Marginal $/1M events                    |
+| --------------------------------------------------- | ---------------------------- | --------------------- | --------------------------------------- |
+| D1 row incl. params (now)                           | ~2M rows written (row+index) | ~0.7 GB               | ~$2.00 + $0.53                          |
+| D1 metadata + R2 one object/event                   | 2M D1 + 1M Class A           | 0.2 GB D1 + 0.5 GB R2 | ~$2.00 + $4.50 + $0.16 — worst          |
+| D1 metadata + R2 batched JSONL.gz (1 obj/1k events) | 2M D1 + 1k Class A           | same                  | ~$2.00 + $0.005 + $0.16                 |
+| R2 batched only, no D1 row                          | 1k Class A                   | 0.7 GB R2             | ~$0.02 — but no live query/detail index |
 
 Reads: Live list is an indexed newest-first read (~100 rows read per
 poll, $0.001/M — negligible); detail is a point read by seq. The

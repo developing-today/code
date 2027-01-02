@@ -26,12 +26,12 @@ In late 2026 (`v0.8.0` on Oct 16, 2026 through **`v0.8.3`** on Dec 8, 2026), Spe
 
 Spegel publishes standalone `amd64` (`13.4 MB`), `arm64` (`12.2 MB`), and `arm` (`12.7 MB`) Linux binaries, GHCR container images, and OCI Helm charts (`oci://ghcr.io/spegel-org/helm-charts/spegel`, [Artifact Hub](https://artifacthub.io/packages/helm/spegel/spegel)). Note that Spegel explicitly marks pre-`v1.0.0` releases as potentially breaking ([`spegel.dev/docs/releases/`](https://spegel.dev/docs/releases/)).
 
-| Release | Date | Notable Changes |
-| --- | --- | --- |
+| Release      | Date         | Notable Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`v0.8.0`** | Oct 16, 2026 | Removed `hostPort` in favor of `preferSameNode` service routing (`#1313`); added `containerd` connection option (`#1403`) & automatic `containerd` content-path discovery (`#1402`); added optional libp2p router `NetworkPolicy` (`#1449`); extended HTTP bootstrapper to accept external URLs (`#1250`); allowed `extraInitContainers` even when `containerdMirrorAdd=false` (`#1401`); reverted temporary K8s 1.33 compatibility workaround (`#1508`); removed bundled Grafana dashboard (`#1512`) |
-| **`v0.8.1`** | Oct 28, 2026 | Fixed HTTP response double-wrapping (`#1581`); removed conflicting existing host mirror entries when prepending (`#1586`) |
-| **`v0.8.2`** | Nov 25, 2026 | Maintenance & stability fixes on `release/v0.8.x` |
-| **`v0.8.3`** | Dec 8, 2026 | Latest `0.8.x` patch release with signed checksums & multi-arch Linux artifacts |
+| **`v0.8.1`** | Oct 28, 2026 | Fixed HTTP response double-wrapping (`#1581`); removed conflicting existing host mirror entries when prepending (`#1586`)                                                                                                                                                                                                                                                                                                                                                                             |
+| **`v0.8.2`** | Nov 25, 2026 | Maintenance & stability fixes on `release/v0.8.x`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **`v0.8.3`** | Dec 8, 2026  | Latest `0.8.x` patch release with signed checksums & multi-arch Linux artifacts                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ## Architecture & Talos Linux Integration
 
@@ -59,13 +59,13 @@ For Talos `< v1.14`, the equivalent patch writes `/etc/cri/conf.d/20-customizati
 
 ## Comparison Against OCI Caching & Distribution Alternatives
 
-| Dimension | Spegel (`v0.8.3`) | Harbor / Zot (Pull-Through Cache) | CNCF Dragonfly / Kraken | GKE Image Streaming |
-| --- | --- | --- | --- | --- |
-| **State & Storage** | Stateless (reuses node `containerd` store) | Stateful (needs PVC/LINSTOR or R2/S3 backend) | Stateful schedulers/seed peers + local cache | Managed GCP Artifact Registry service |
-| **Operational footprint** | Single DaemonSet (`~12–13 MB` binary; K3s default) | Heavy (Harbor) or lightweight single binary (Zot) | Heavy multi-component control plane | Zero ops on GKE; GCP-only |
-| **Cold-cluster behavior** | First pull hits upstream; subsequent nodes pull P2P | Persists across full cluster node wipes | Seed peers can pre-warm | Lazy-streams chunks directly from Artifact Registry |
-| **Private auth & scanning** | Mirrors `containerd` pulls (no CVE scanning/UI) | Full RBAC, Cosign/Notary, Trivy scanning | Enterprise P2P + auth plugins | IAM-integrated Artifact Registry |
-| **Governance / Maturity** | Pre-1.0; single primary maintainer (`k3s#13844`) | CNCF Graduated (Harbor) / CNCF Sandbox (Zot) | CNCF Graduated (Dragonfly) | Google-managed SLA |
+| Dimension                   | Spegel (`v0.8.3`)                                   | Harbor / Zot (Pull-Through Cache)                 | CNCF Dragonfly / Kraken                      | GKE Image Streaming                                 |
+| --------------------------- | --------------------------------------------------- | ------------------------------------------------- | -------------------------------------------- | --------------------------------------------------- |
+| **State & Storage**         | Stateless (reuses node `containerd` store)          | Stateful (needs PVC/LINSTOR or R2/S3 backend)     | Stateful schedulers/seed peers + local cache | Managed GCP Artifact Registry service               |
+| **Operational footprint**   | Single DaemonSet (`~12–13 MB` binary; K3s default)  | Heavy (Harbor) or lightweight single binary (Zot) | Heavy multi-component control plane          | Zero ops on GKE; GCP-only                           |
+| **Cold-cluster behavior**   | First pull hits upstream; subsequent nodes pull P2P | Persists across full cluster node wipes           | Seed peers can pre-warm                      | Lazy-streams chunks directly from Artifact Registry |
+| **Private auth & scanning** | Mirrors `containerd` pulls (no CVE scanning/UI)     | Full RBAC, Cosign/Notary, Trivy scanning          | Enterprise P2P + auth plugins                | IAM-integrated Artifact Registry                    |
+| **Governance / Maturity**   | Pre-1.0; single primary maintainer (`k3s#13844`)    | CNCF Graduated (Harbor) / CNCF Sandbox (Zot)      | CNCF Graduated (Dragonfly)                   | Google-managed SLA                                  |
 
 ## Failure Modes, Operational Risks & Verification Traps
 

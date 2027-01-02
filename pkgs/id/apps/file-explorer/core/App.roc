@@ -1,3 +1,4 @@
+import primitives.Primitives
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -1713,6 +1714,17 @@ expect {
         and Str.contains(buttons_row(m_granted), "[revoke]")
         and !Str.contains(buttons_row(m_granted), "[grant")
         and Str.contains(view(m_granted), "\"id\":\"revoke\"")
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("file-explorer", "file", id)
+
+expect {
+    u = canonical_item_uri("index")
+    u == "id.file-explorer/v1:file:index"
+        and Primitives.normalize_slug_or("file-explorer item", "fallback") == "file-explorer-item"
 }
 
 # Oracle: preview actions only select visible samples and never request a host effect.

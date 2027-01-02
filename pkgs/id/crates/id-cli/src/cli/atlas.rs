@@ -79,17 +79,15 @@ impl AtlasCommand {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use clap::Parser;
-
     use super::*;
-    use crate::cli::{Cli, Command};
+    use crate::cli::{Command, try_parse_on_big_stack};
 
     #[test]
     fn test_search_parses_with_defaults() {
         // Oracle: the verb's own clap definition — `id atlas search
         // hello world` joins the words, defaults the URL to the
         // production Worker, and asks for 10 results unscoped.
-        let cli = Cli::try_parse_from(["id", "atlas", "search", "hello", "world"]).unwrap();
+        let cli = try_parse_on_big_stack(["id", "atlas", "search", "hello", "world"]).unwrap();
         let command = cli.command;
         let expected_search = matches!(
             &command,
@@ -121,7 +119,7 @@ mod tests {
         // Oracle: parse_hosted_url's rule, shared with `id hosted`
         // — a bearer token never travels in the clear to a remote
         // host.
-        let parsed = Cli::try_parse_from([
+        let parsed = try_parse_on_big_stack([
             "id",
             "atlas",
             "search",

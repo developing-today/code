@@ -45,8 +45,26 @@ final class PermissionSheet {
     static String label(JSONObject row) throws JSONException {
         String key = text(row, "key", 128);
         if ("time.tick".equals(key)) return "Receive clock ticks";
+        if ("terminal.sandboxed".equals(key)) return "Use sandboxed terminal commands";
+        if ("terminal.direct".equals(key)) {
+            return "Direct terminal access (chat, forums, notifications, commands)";
+        }
         require(key.matches("content/raw-blake3-256\\.[a-f0-9]{64}"));
         return "Read graph object " + key;
+    }
+
+    static String terminalWarning(String key) {
+        if ("terminal.direct".equals(key)) {
+            return "Warning: Direct terminal access lets this app invoke Uber terminal commands, "
+                    + "including chat, forums, notifications, activity, and settings on your behalf. "
+                    + "It is optional and only enabled after you opt in under Settings and approve "
+                    + "this Launchpad prompt.";
+        }
+        if ("terminal.sandboxed".equals(key)) {
+            return "Sandboxed terminal access is limited to this app's local commands and output. "
+                    + "It cannot access your chat, forums, notifications, or account settings.";
+        }
+        return "";
     }
 
     private static long count(JSONObject row, String field, long max) throws JSONException {
@@ -178,14 +196,22 @@ final class PermissionSheet {
 
     boolean expired(long now) { return now >= expires; }
 
+    boolean requestsDirectTerminal() {
+        for (Ask ask : asks) {
+            if ("terminal.direct".equals(ask.key)) return true;
+        }
+        return false;
+    }
+
     final class Ask {
-        final String title, reason, context;
+        final String key, title, reason, context;
         final boolean warning;
         final Currency currency;
         final long maxUses, expires;
 
         Ask(JSONObject row) throws JSONException {
-            currency = currencies.get(text(row, "key", 160));
+            key = text(row, "key", 160);
+            currency = currencies.get(key);
             title = currency == null ? label(row) : currency.title;
             reason = text(row, "reason", 512);
             context = text(row, "context", 512);

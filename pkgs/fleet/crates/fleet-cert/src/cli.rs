@@ -309,6 +309,13 @@ fn run_inner(args: &[String]) -> Result<i32> {
         "renew-any" => crate::cli_sugar::renew_any_cmd(rest, json_out),
         "publish-now" => crate::cli_sugar::publish_now_cmd(rest, json_out),
         "completions" => crate::cli_sugar::completions_cmd(rest),
+        "new-root-bundle" => crate::cli_sugar::new_set_cmd(rest, json_out),
+        "cycle-intermediate" => crate::cli_bundle::cycle_intermediate_cmd(rest, json_out),
+        "revoke-any" => crate::cli_bundle::revoke_any_cmd(rest, json_out),
+        "intermediate-for" => crate::cli_bundle::intermediate_for_cmd(rest, json_out),
+        "ssh" => crate::cli_bundle::ssh_cmd(rest, json_out),
+        "make-bundle" => crate::cli_bundle::make_bundle_cmd(rest, json_out),
+        "package-leaf" => crate::cli_bundle::package_leaf_cmd(rest, json_out),
         other => Err(CertError::usage(format!(
             "unknown cert group '{other}' — run 'fleet cert --help' for the surface"
         ))),
@@ -1545,6 +1552,10 @@ fn chain_cmd(args: &[String], json_out: bool) -> Result<i32> {
 
 /// `fleet cert revoke leaf|issuer|root` (§6.1): append a revocation
 /// record to the target bundle's manifest `revocations/` tree.
+pub(crate) fn revoke_cmd_pub(args: &[String], json_out: bool) -> Result<i32> {
+    revoke_cmd(args, json_out)
+}
+
 fn revoke_cmd(args: &[String], json_out: bool) -> Result<i32> {
     let target = match args.first().map(|s| s.as_str()) {
         Some(t) if !t.starts_with('-') => crate::model::RevokeTarget::parse(t)?,

@@ -813,8 +813,8 @@ window.__idWasmHost = Object.freeze({
           <label for="stream-kind">Kind</label>
           <select id="stream-kind" name="kind">
             <option value="chat">chat</option>
-            <option value="phpbb">phpbb</option>
-            <option value="tweet">tweet</option>
+            <option value="forums">forums</option>
+            <option value="microblog">microblog</option>
             <option value="app_result">app_result</option>
           </select>
           <label for="stream-author">Author</label>
@@ -876,8 +876,8 @@ window.__idWasmHost = Object.freeze({
         <a href="/apps/docs-viewer">Docs</a>
         <a href="/apps/image-viewer">Images</a>
         <a href="/apps/decks">Decks</a>
-        <a href="/obsidian/editor">Notes</a>
-        <a href="/phpbb/board/general">Forum</a>
+        <a href="/vault/editor">Notes</a>
+        <a href="/forums/board/general">Forum</a>
         <a href="/hosting-console" id="link-hosting-console">LAN &amp; Persistence</a>
       </nav>
       <ul id="open-tabs-list">
@@ -1167,9 +1167,17 @@ async fn api_stream_post(
         "app_result".to_owned()
     } else {
         match parsed.kind.as_deref() {
-            Some("chat" | "phpbb" | "tweet" | "app_result") => {
-                parsed.kind.unwrap_or_else(|| "chat".to_owned())
-            }
+            Some(
+                "chat"
+                | "forums"
+                | "microblog"
+                | "vault"
+                | "photo-feed"
+                | "issue-board"
+                | "phpbb"
+                | "tweet"
+                | "app_result",
+            ) => parsed.kind.unwrap_or_else(|| "chat".to_owned()),
             _ => "chat".to_owned(),
         }
     };

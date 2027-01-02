@@ -81,6 +81,7 @@ fn validate_element(
     check_attributes(el, spec, parent, siblings, errors);
     check_assert_slot(el, errors);
     check_enums(el, spec, errors);
+    check_raw_element(el, errors);
     check_constraint_applicability(el, errors);
     check_child_rules(el, parent, errors);
 
@@ -339,6 +340,53 @@ fn check_enums(el: &Element, spec: &ElementSpec, errors: &mut Vec<BuildError>) {
             None => {}
         }
     }
+}
+
+/// Enforces `<raw>`-specific attribute rules: `src` and `integrity` are only
+/// permitted when `kind="js"`, must carry values when present, and `integrity`
+/// must follow the `blake3:<64-hex>` format.
+fn check_raw_element(el: &Element, errors: &mut Vec<BuildError>) {
+    if el.name != "raw" {
+        return;
+    }
+    let is_js = el.attr("kind") == Some("js");
+    for attr in ["src", "integrity"] {
+        if !el.has_attr(attr) {
+            continue;
+        }
+        if !is_js {
+            errors.push(BuildError::new(
+                format!("attribute `{attr}` on <raw> is only permitted when kind=\"js\""),
+                el.span.line,
+                el.span.col,
+            ));
+            continue;
+        }
+        let Some(value) = el.attr(attr) else {
+            errors.push(BuildError::new(
+                format!("attribute `{attr}` on <raw> requires a value"),
+                el.span.line,
+                el.span.col,
+            ));
+            continue;
+        };
+        if attr == "integrity" && !is_valid_blake3_integrity(value) {
+            errors.push(BuildError::new(
+                format!(
+                    "attribute `integrity` on <raw kind=\"js\"> must have format `blake3:<64-hex>`, found \"{value}\""
+                ),
+                el.span.line,
+                el.span.col,
+            ));
+        }
+    }
+}
+
+fn is_valid_blake3_integrity(value: &str) -> bool {
+    value
+        .trim()
+        .strip_prefix("blake3:")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// #5849 §4.3.1/§4.4.1: a constraint attribute applies only to the

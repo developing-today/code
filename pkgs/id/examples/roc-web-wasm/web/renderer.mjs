@@ -824,9 +824,51 @@ function buildSemanticNode(docRef, node, opts, depth) {
         : null;
   const textVal = rawTextVal !== null ? sanitizeControlChars(rawTextVal, true) : null;
 
+  const REF_TOKEN_RE = /(\[\[([^\]\r\n]{1,160})\]\]|@ref\(([^)\r\n]{1,160})\))/g;
+
+  const appendTextWithRefs = (target, text) => {
+    if (!text) return;
+    if (kind === "code" || kind === "raw") {
+      target.append(docRef.createTextNode(text));
+      return;
+    }
+    REF_TOKEN_RE.lastIndex = 0;
+    let last = 0;
+    let match;
+    let found = false;
+    while ((match = REF_TOKEN_RE.exec(text)) !== null) {
+      found = true;
+      if (match.index > last) {
+        target.append(docRef.createTextNode(text.slice(last, match.index)));
+      }
+      const refTarget = (match[2] ?? match[3] ?? "").trim();
+      const btn = docRef.createElement("button");
+      btn.type = "button";
+      btn.className = "id-ref-token";
+      btn.setAttribute("data-link-ref", refTarget);
+      if (btn.dataset) btn.dataset.linkRef = refTarget;
+      btn.textContent = match[0];
+      target.append(btn);
+      last = match.index + match[0].length;
+    }
+    if (!found) {
+      target.append(docRef.createTextNode(text));
+    } else if (last < text.length) {
+      target.append(docRef.createTextNode(text.slice(last)));
+    }
+  };
+
+  const applyOpacity = (el) => {
+    const rawOpacity = safeNumber(getAttr(node, "opacity"));
+    if (Number.isFinite(rawOpacity) && el?.style) {
+      el.style.opacity = String(Math.max(0.05, Math.min(1, rawOpacity)));
+    }
+  };
+
   const appendChildren = (target) => {
+    applyOpacity(target);
     if (textVal !== null && children.length === 0) {
-      target.append(docRef.createTextNode(textVal));
+      appendTextWithRefs(target, textVal);
     }
     for (let i = 0; i < children.length; i++) {
       if (!Object.hasOwn(children, i)) continue;
@@ -1028,6 +1070,32 @@ function buildSemanticNode(docRef, node, opts, depth) {
   if (kind === "table") {
     const el = docRef.createElement("table");
     el.className = "sem-table";
+    applyOpacity(el);
+    const rawCaps = getAttr(node, "table_caps") ?? getAttr(node, "caps");
+    if (Array.isArray(rawCaps)) {
+      const joined = rawCaps
+        .map((c) => sanitizeControlChars(safeString(c, "").trim(), false))
+        .filter(Boolean)
+        .join(",");
+      if (joined) {
+        el.setAttribute("data-table-caps", joined);
+        if (el.dataset) el.dataset.tableCaps = joined;
+      }
+    } else if (typeof rawCaps === "string") {
+      const cleanCaps = sanitizeControlChars(rawCaps.trim(), false);
+      if (cleanCaps) {
+        el.setAttribute("data-table-caps", cleanCaps);
+        if (el.dataset) el.dataset.tableCaps = cleanCaps;
+      }
+    }
+    const rawSort = getAttr(node, "default_sort") ?? getAttr(node, "defaultSort");
+    if (typeof rawSort === "string") {
+      const cleanSort = sanitizeControlChars(rawSort.trim(), false);
+      if (cleanSort) {
+        el.setAttribute("data-default-sort", cleanSort);
+        if (el.dataset) el.dataset.defaultSort = cleanSort;
+      }
+    }
     const caption = getAttr(node, "title") ?? getAttr(node, "caption");
     if (typeof caption === "string") {
       const cleanCaption = sanitizeControlChars(caption, true);
@@ -1037,7 +1105,64 @@ function buildSemanticNode(docRef, node, opts, depth) {
         el.append(cap);
       }
     }
-    appendChildren(el);
+    const isHeaderRowNode = (rowNode) => {
+      if (!rowNode || typeof rowNode !== "object") return false;
+      const rowKind = own(rowNode, "kind") ?? own(rowNode, "type");
+      if (rowKind !== "row") return false;
+      if (getAttr(rowNode, "header") === true || getAttr(rowNode, "row_kind") === "header") return true;
+      const rowChildren = own(rowNode, "children");
+      if (!Array.isArray(rowChildren) || rowChildren.length === 0) return false;
+      return rowChildren.every((cell) => {
+        if (!cell || typeof cell !== "object") return false;
+        const ck =
+          getAttr(cell, "cell_kind") ??
+          getOwnAttrOnly(cell, "kind") ??
+          getAttr(cell, "role") ??
+          (getAttr(cell, "header") === true ? "header" : "data");
+        return ck === "header";
+      });
+    };
+    const headRows = [];
+    const bodyRows = [];
+    const otherNodes = [];
+    let inHead = true;
+    for (let i = 0; i < children.length; i++) {
+      if (!Object.hasOwn(children, i)) continue;
+      const child = children[i];
+      const built = buildSemanticNode(docRef, child, opts, depth + 1);
+      if (!built) continue;
+      const childKind = child && typeof child === "object" ? (own(child, "kind") ?? own(child, "type")) : null;
+      if (childKind === "row") {
+        if (inHead && isHeaderRowNode(child)) {
+          headRows.push(built);
+        } else {
+          inHead = false;
+          bodyRows.push(built);
+        }
+      } else {
+        otherNodes.push(built);
+      }
+    }
+    if (headRows.length > 0) {
+      const thead = docRef.createElement("thead");
+      thead.append(...headRows);
+      el.append(thead);
+    }
+    if (bodyRows.length > 0) {
+      const tbody = docRef.createElement("tbody");
+      tbody.append(...bodyRows);
+      el.append(tbody);
+    }
+    if (otherNodes.length > 0) {
+      el.append(...otherNodes);
+    }
+    if (typeof opts?.onEnhanceTable === "function") {
+      try {
+        opts.onEnhanceTable(el, node);
+      } catch {
+        // Keep semantic rendering resilient if table enhancement fails.
+      }
+    }
     return el;
   }
 
@@ -1077,6 +1202,27 @@ function buildSemanticNode(docRef, node, opts, depth) {
   if (kind === "emphasis") {
     const el = docRef.createElement("em");
     el.className = "sem-emphasis";
+    appendChildren(el);
+    return el;
+  }
+
+  if (kind === "strike" || kind === "strikethrough") {
+    const el = docRef.createElement("s");
+    el.className = "sem-strike";
+    appendChildren(el);
+    return el;
+  }
+
+  if (kind === "mark" || kind === "highlight") {
+    const el = docRef.createElement("mark");
+    el.className = "sem-mark";
+    appendChildren(el);
+    return el;
+  }
+
+  if (kind === "dim" || kind === "muted") {
+    const el = docRef.createElement("span");
+    el.className = "sem-dim";
     appendChildren(el);
     return el;
   }
@@ -1379,6 +1525,18 @@ function buildSemanticNode(docRef, node, opts, depth) {
         input.setAttribute("value", sanitizeControlChars(String(val), true));
       }
       wrap.append(input);
+      if (
+        typeof opts?.onAttachHints === "function" &&
+        mappedType !== "checkbox" &&
+        mappedType !== "hidden" &&
+        mappedType !== "color"
+      ) {
+        try {
+          opts.onAttachHints(input, node);
+        } catch {
+          // Keep semantic form rendering resilient if hint attachment fails.
+        }
+      }
     }
     appendChildren(wrap);
     return wrap;

@@ -23,6 +23,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -137,7 +138,7 @@ public final class LaunchpadActivity extends Activity {
         audioBtn.setMarginEnd(dp(4));
         bar.addView(sound, audioBtn);
         Button appearance = button("⚙", this::showAppearanceDialog, false);
-        appearance.setContentDescription("Appearance");
+        appearance.setContentDescription("Settings and appearance");
         appearance.setTextSize(21);
         appearance.setPadding(0, 0, 0, 0);
         LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
@@ -282,7 +283,7 @@ public final class LaunchpadActivity extends Activity {
         ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
         ViewerControls.action(nav, "Atlas", 1f, () -> atlas());
         ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
-        ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Forums", 1.1f, () -> app("forums"));
         ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
         ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
         int navPad = dp(10);
@@ -394,7 +395,7 @@ public final class LaunchpadActivity extends Activity {
             clearQuery.setVisibility(term.isEmpty() ? View.GONE : View.VISIBLE);
         }
         if (heroCard != null) {
-            boolean showHero = term.trim().isEmpty() && ("All".equals(filter) || "Featured".equals(filter));
+            boolean showHero = term.trim().isEmpty();
             heroCard.setVisibility(showHero ? View.VISIBLE : View.GONE);
         }
         if (sortButton != null) {
@@ -600,12 +601,14 @@ public final class LaunchpadActivity extends Activity {
                 content.addView(badges, margin(5));
                 row.addView(content, flex());
 
-                Button info = button("•••", () -> {}, false);
+                Button info = button("ⓘ\nDetails", () -> {}, false);
+                info.setTextSize(10.5f);
+                info.setMaxLines(2);
                 info.setBackground(rippleCard(LIGHT, BORDER, 0));
-                info.setMinWidth(dp(48));
-                info.setMinimumWidth(dp(48));
-                info.setPadding(0, 0, 0, 0);
-                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+                info.setMinWidth(dp(56));
+                info.setMinimumWidth(dp(56));
+                info.setPadding(dp(4), dp(2), dp(4), dp(2));
+                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(WRAP_CONTENT, dp(48));
                 infoLp.setMarginStart(dp(4));
                 row.addView(info, infoLp);
 
@@ -773,8 +776,8 @@ public final class LaunchpadActivity extends Activity {
             String key = room == null ? discussion : room;
             LinearLayout talk = row();
             talk.addView(button("Chat", () -> hosted(Catalog.ORIGIN + "/try/player/?app=irc&room=" + key), false), flex());
-            talk.addView(button("Forums", () -> hosted(Catalog.ORIGIN + "/try/player/?app=phpbb&room=" + key), false), flex());
-            talk.addView(button("Share room", () -> share(new Catalog.Target("phpbb", key).url()), false), flex());
+            talk.addView(button("Forums", () -> hosted(Catalog.ORIGIN + "/try/player/?app=forums&room=" + key), false), flex());
+            talk.addView(button("Share room", () -> share(new Catalog.Target("forums", key).url()), false), flex());
             body.addView(talk, margin(6));
         }
         LinearLayout more = row();
@@ -782,7 +785,30 @@ public final class LaunchpadActivity extends Activity {
         more.addView(button("Publisher", () -> hosted(Catalog.STORE + "?publisher=" + Uri.encode(publisher)), false), flex());
         more.addView(button("Store", () -> hosted(target.url()), false), flex());
         body.addView(more, margin(8));
-        group(body, "Platforms", Catalog.values(x, "platforms"));
+        group(body, "Platforms", Catalog.platformLabels(x));
+        List<Catalog.PlatformAccess> nonWebLinks = Catalog.nonWebPlatformLinks(x);
+        if (!nonWebLinks.isEmpty()) {
+            body.addView(label("Non-web access", 14, BLUE), margin(18));
+            for (Catalog.PlatformAccess access : nonWebLinks) {
+                LinearLayout accessCard = stack();
+                accessCard.setPadding(dp(10), dp(8), dp(10), dp(8));
+                accessCard.setBackground(borderedCard(PANEL, BORDER, 1));
+                LinearLayout accessHeader = row();
+                TextView accessTitle = label(access.label, 14, MINT);
+                accessTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                accessHeader.addView(accessTitle, flex());
+                Button openGuide = button("Open guide ›", () -> hosted(access.url), false);
+                openGuide.setTextSize(12);
+                openGuide.setMinHeight(dp(36));
+                openGuide.setMinimumHeight(dp(36));
+                openGuide.setPadding(dp(10), dp(4), dp(10), dp(4));
+                accessHeader.addView(openGuide, new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT));
+                accessCard.addView(accessHeader);
+                accessCard.addView(label(access.summary, 13, INK), margin(4));
+                accessCard.setOnClickListener(v -> hosted(access.url));
+                body.addView(accessCard, margin(6));
+            }
+        }
         group(body, "Required", Catalog.values(x, "required"));
         group(body, "Optional", Catalog.values(x, "optional"));
         group(body, "Compatibility", x.optString("degraded"));
@@ -849,14 +875,14 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         iconLp.setMarginEnd(dp(12));
         card.addView(icon, iconLp);
-        CatalogIcons.bindPath(this, icon, "try/store/cabinet-icons/super.svg", "SA", 0xff0d9488, dp(44));
+        CatalogIcons.bindPath(this, icon, "try/store/cabinet-icons/super.svg", "S", 0xff0d9488, dp(44));
 
         LinearLayout text = stack();
         LinearLayout top = row();
-        TextView heading = label("Super Arcade", 16, INK);
+        TextView heading = label("Super", 16, INK);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(heading);
-        TextView badge = badgePill("LIVE HUB", NIGHT, MINT);
+        TextView badge = badgePill("PINNED · LIVE HUB", NIGHT, MINT);
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
         badgeLp.setMarginStart(dp(8));
         top.addView(badge, badgeLp);
@@ -1020,16 +1046,40 @@ public final class LaunchpadActivity extends Activity {
         }
         updateMarkSelection.run();
 
+        SharedPreferences viewerPrefs = getSharedPreferences(ViewerControls.PREFS_NAME, Context.MODE_PRIVATE);
+        body.addView(label("Direct Terminal (Advanced)", 14, MUTED), margin(14));
+        CheckBox directTerminalOptIn = new CheckBox(this);
+        directTerminalOptIn.setText("Allow apps to request Direct Terminal access");
+        directTerminalOptIn.setTextColor(INK);
+        directTerminalOptIn.setChecked(ViewerControls.isDirectTerminalOptIn(viewerPrefs));
+        directTerminalOptIn.setOnClickListener(v -> {
+            if (directTerminalOptIn.isChecked()) {
+                directTerminalOptIn.setChecked(false);
+                ViewerControls.showDirectTerminalConfirmDialog(
+                        LaunchpadActivity.this,
+                        viewerPrefs,
+                        () -> {
+                            ViewerControls.setDirectTerminalOptIn(viewerPrefs, true);
+                            directTerminalOptIn.setChecked(true);
+                        },
+                        () -> directTerminalOptIn.setChecked(false));
+            } else {
+                ViewerControls.setDirectTerminalOptIn(viewerPrefs, false);
+            }
+        });
+        body.addView(directTerminalOptIn, margin(4));
+
         AlertDialog picker = new AlertDialog.Builder(this)
-                .setTitle("Appearance")
+                .setTitle("Settings & appearance")
                 .setView(scroll)
                 .setPositiveButton("Done", null)
                 .setNeutralButton("Reset", (d, w) -> {
                     NativeAppearance.save(this, AppearanceChoice.DEFAULT);
                     MarkColor.save(this, MarkColor.DEFAULT);
+                    ViewerControls.setDirectTerminalOptIn(viewerPrefs, false);
                     applyTitleMark();
                     LauncherIcon.apply(this, MarkColor.DEFAULT);
-                    notice("Appearance reset to default.");
+                    notice("Appearance and settings reset to default.");
                 })
                 .setNegativeButton("Web editor…", (d, w) -> hosted(HostedLinks.APPEARANCE))
                 .create();

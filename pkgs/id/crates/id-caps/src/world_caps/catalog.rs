@@ -566,6 +566,99 @@ const FS_SANDBOX_WRITE_ARGUMENTS: &[ProviderArgument] = &[
         required: true,
     },
 ];
+/// Argument schema for `graph.get`: optional `id`, `cursor`, and `limit`.
+const GRAPH_GET_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "id",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+    ProviderArgument {
+        name: "cursor",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+    ProviderArgument {
+        name: "limit",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+];
+/// Argument schema for `graph.query`: required `ir` object, optional `after` and `limit`.
+const GRAPH_QUERY_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "ir",
+        value_type: ArgumentType::Object,
+        required: true,
+    },
+    ProviderArgument {
+        name: "after",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+    ProviderArgument {
+        name: "limit",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+];
+/// Argument schema for `hints.suggest`: required `prefix`, optional `kind` and `limit`.
+const HINTS_SUGGEST_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "prefix",
+        value_type: ArgumentType::String,
+        required: true,
+    },
+    ProviderArgument {
+        name: "kind",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+    ProviderArgument {
+        name: "limit",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+];
+/// Argument schema for `activity.recent`: optional `limit`, `since_ms`, and `app`.
+const ACTIVITY_RECENT_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "limit",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+    ProviderArgument {
+        name: "since_ms",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+    ProviderArgument {
+        name: "app",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+];
+/// Argument schema for `search.atlas`: required `query`, optional `limit` and `unit`.
+const SEARCH_ATLAS_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "query",
+        value_type: ArgumentType::String,
+        required: true,
+    },
+    ProviderArgument {
+        name: "limit",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+    ProviderArgument {
+        name: "unit",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+];
+/// Bounds shared by app record/stream subscription providers (`boards`, `chat`,
+/// `feed`, `issues`, `media`, `notes`): event-sized response bound.
+const RECORD_SUBSCRIBE_BOUNDS: &[ProviderBound] = &[ProviderBound::ResponseBytes(MAX_EVENT_BYTES)];
 
 define_provider_registry! {
     "time.now" => {
@@ -1484,6 +1577,123 @@ define_provider_registry! {
         class: cap_class::CLASS_NONE,
     },
     "program.z64" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
+        bounds: COMMON_REQUEST_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_NONE,
+    },
+    "graph.get" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(GRAPH_GET_ARGUMENTS),
+        bounds: COMMON_RESPONSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "graph.query" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(GRAPH_QUERY_ARGUMENTS),
+        bounds: COMMON_RESPONSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "hints.suggest" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(HINTS_SUGGEST_ARGUMENTS),
+        bounds: COMMON_RESPONSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "activity.recent" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(ACTIVITY_RECENT_ARGUMENTS),
+        bounds: COMMON_RESPONSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "search.atlas" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(SEARCH_ATLAS_ARGUMENTS),
+        bounds: COMMON_RESPONSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "boards" => {
+        version: 1,
+        kind: ProviderKind::Subscription,
+        argument_schema: ArgumentSchema::Subscription("boards"),
+        bounds: RECORD_SUBSCRIBE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "chat" => {
+        version: 1,
+        kind: ProviderKind::Subscription,
+        argument_schema: ArgumentSchema::Subscription("chat"),
+        bounds: RECORD_SUBSCRIBE_BOUNDS,
+        required_scope: RequiredScope::ChatRead,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_CHAT_READ,
+    },
+    "feed" => {
+        version: 1,
+        kind: ProviderKind::Subscription,
+        argument_schema: ArgumentSchema::Subscription("feed"),
+        bounds: RECORD_SUBSCRIBE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "issues" => {
+        version: 1,
+        kind: ProviderKind::Subscription,
+        argument_schema: ArgumentSchema::Subscription("issues"),
+        bounds: RECORD_SUBSCRIBE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "media" => {
+        version: 1,
+        kind: ProviderKind::Subscription,
+        argument_schema: ArgumentSchema::Subscription("media"),
+        bounds: RECORD_SUBSCRIBE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "notes" => {
+        version: 1,
+        kind: ProviderKind::Subscription,
+        argument_schema: ArgumentSchema::Subscription("notes"),
+        bounds: RECORD_SUBSCRIBE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_WORLD_RECORDS,
+    },
+    "terminal.sandboxed" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),
+        bounds: COMMON_REQUEST_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Included,
+        class: cap_class::CLASS_NONE,
+    },
+    "terminal.direct" => {
         version: 1,
         kind: ProviderKind::Request,
         argument_schema: ArgumentSchema::JsonObject(NO_ARGUMENTS),

@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T12:28:09Z, base 64f4ac2d7a05): pure-Rust proptest suite
+// for id_worlds::groups::worlds (#20785, cross-world CRDT/graph authority projection
+// invariants: Worlds::empty(), Isolation, Markers, Policy). Contains zero C/Roc FFI or
+// ABI symbols; no ABI.md drift detected. Refs #20792, Refs #20785
 //! Property-based tests for `id_worlds::groups::worlds` (`#20785`).
 //!
 //! Exercises cross-world CRDT/graph authority projection invariants:

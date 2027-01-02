@@ -13,7 +13,7 @@ test("oracle: both app views reopen the same explicit target with no ambient sta
       const page = new URL(discussionURL(name,forum),base);
       const params = page.searchParams;
       assert.equal(defaultRoom(page),"links");
-      assert.equal(params.get("app"),forum ? "phpbb" : "irc");
+      assert.equal(params.get("app"),forum ? "forums" : "irc");
       assert.deepEqual([...params.keys()],["app","room","target"]);
       const {target} = readContext(params,"links");
       assert.equal(target,new URL(name).href);

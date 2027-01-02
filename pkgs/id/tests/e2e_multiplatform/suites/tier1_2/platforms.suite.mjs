@@ -216,6 +216,10 @@ fn make_screen(line: &str) -> ScreenSurface {
             fg: 0,
             bg: 0,
             bold: false,
+            italic: false,
+            strike: false,
+            dim: false,
+            opacity: None,
             columns: 1,
             token: None,
         })
@@ -973,7 +977,7 @@ fn main() {
     // 2. ScreenSurface validates cells and emits escape-free text_projection
     let cells: Vec<ScreenCell> = "Row1"
         .chars()
-        .map(|c| ScreenCell { symbol: c.to_string(), fg: 196, bg: 0, bold: true, columns: 1, token: None })
+        .map(|c| ScreenCell { symbol: c.to_string(), fg: 196, bg: 0, bold: true, italic: false, strike: false, dim: false, opacity: None, columns: 1, token: None })
         .collect();
     let scr = ScreenSurface::from_cells(4, 1, cells).expect("valid ScreenSurface");
     let scr_proj = WorldSurface::Screen(scr).text_projection();
