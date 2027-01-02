@@ -138,12 +138,26 @@ class Turso:
         self.token = token
 
     def execute(self, sql: str, args: list | None = None) -> list[dict]:
-        stmt: dict = {"sql": sql}
-        if args:
-            stmt["args"] = [self._arg(a) for a in args]
-        body = json.dumps(
-            {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
-        ).encode()
+        return self.execute_many([(sql, args)])[0]
+
+    def execute_many(self, stmts: list) -> list[list[dict]]:
+        """Many statements, one pipeline HTTP round-trip.
+
+        Sequential per-statement execute() cost ~8 round-trips per
+        landed chunk and dominated land time (200 records >10 min);
+        the Hrana pipeline accepts a request list, so a whole batch
+        of inserts rides one call. Raises on the first error result;
+        statements before it in the batch may have applied — callers
+        stay idempotent (content_hash anti-join + OR IGNORE).
+        """
+        requests = []
+        for sql, args in stmts:
+            stmt: dict = {"sql": sql}
+            if args:
+                stmt["args"] = [self._arg(a) for a in args]
+            requests.append({"type": "execute", "stmt": stmt})
+        requests.append({"type": "close"})
+        body = json.dumps({"requests": requests}).encode()
         req = urllib.request.Request(
             self.url, data=body,
             headers={"Authorization": f"Bearer {self.token}",
@@ -154,13 +168,16 @@ class Turso:
                 payload = json.loads(resp.read())
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"turso HTTP {exc.code} for {self.url}") from exc
-        result = payload["results"][0]
-        if result["type"] == "error":
-            raise RuntimeError(f"turso error: {result['error'].get('message')}")
-        res = result["response"]["result"]
-        cols = [c["name"] for c in res["cols"]]
-        return [{cols[i]: self._val(c) for i, c in enumerate(row)}
-                for row in res["rows"]]
+        out = []
+        for result in payload["results"][:len(stmts)]:
+            if result["type"] == "error":
+                raise RuntimeError(
+                    f"turso error: {result['error'].get('message')}")
+            res = result["response"]["result"]
+            cols = [c["name"] for c in res["cols"]]
+            out.append([{cols[i]: self._val(c) for i, c in enumerate(row)}
+                        for row in res["rows"]])
+        return out
 
     @staticmethod
     def _arg(value):
@@ -201,6 +218,9 @@ class SqliteDB:
         self.conn.commit()
         return rows
 
+    def execute_many(self, stmts: list) -> list[list[dict]]:
+        return [self.execute(sql, args) for sql, args in stmts]
+
 
 def shard_host(name: str) -> str:
     return f"{name}-dezren39.aws-us-east-1.turso.io"
@@ -236,30 +256,66 @@ def table_columns(db, table: str) -> list[str]:
     return _COLUMN_CACHE[key]
 
 
-def insert_known(db, table: str, values: dict, required: tuple = (),
-                 or_ignore: bool = False) -> bool:
-    """Insert only columns the live table actually carries.
+def insert_known_stmt(db, table: str, values: dict, required: tuple = (),
+                      or_ignore: bool = False):
+    """(sql, args) inserting only columns the live table carries.
 
     The three stores were restored from the monolith and their exact
     column sets differ; introspection keeps the writer honest instead
-    of assuming a schema. Returns False when the table is absent.
+    of assuming a schema. Returns None when the table is absent.
     """
     cols = table_columns(db, table)
     if not cols:
         if required:
             raise RuntimeError(f"required table {table} absent")
-        return False
+        return None
     missing = [c for c in required if c not in cols]
     if missing:
         raise RuntimeError(f"{table} missing required columns {missing}")
     use = [c for c in values if c in cols]
     verb = "INSERT OR IGNORE" if or_ignore else "INSERT"
-    db.execute(
-        f"{verb} INTO {table} ({', '.join(use)}) "
-        f"VALUES ({', '.join('?' * len(use))})",
-        [values[c] for c in use],
-    )
+    return (f"{verb} INTO {table} ({', '.join(use)}) "
+            f"VALUES ({', '.join('?' * len(use))})",
+            [values[c] for c in use])
+
+
+def insert_known(db, table: str, values: dict, required: tuple = (),
+                 or_ignore: bool = False) -> bool:
+    stmt = insert_known_stmt(db, table, values, required, or_ignore)
+    if stmt is None:
+        return False
+    db.execute(*stmt)
     return True
+
+
+class StmtQueue:
+    """Per-store statement queues flushed as pipeline batches.
+
+    Order within a store is preserved (session before its messages
+    before its chunks); cross-store atomicity never existed — a died
+    run replays through the content_hash anti-join.
+    """
+
+    BATCH = 200
+
+    def __init__(self):
+        self.queues: dict = {}
+
+    def add(self, db, stmt) -> None:
+        if stmt is None:
+            return
+        q = self.queues.setdefault(id(db), (db, []))[1]
+        q.append(stmt)
+        if len(q) >= self.BATCH:
+            self.flush(db)
+
+    def flush(self, db=None) -> None:
+        targets = [(db, self.queues[id(db)][1])] if db is not None \
+            else list(self.queues.values())
+        for target, q in targets:
+            if q:
+                target.execute_many(q)
+                q.clear()
 
 
 # ------------------------------------------------------------- landing
@@ -330,6 +386,8 @@ def land(records: list[Record], shard, content, keyword,
         "SELECT name FROM sqlite_master WHERE type = 'trigger' "
         "AND tbl_name = 'chunks'")
     sessions_done: set[str] = set()
+    messages_done: set[str] = set()
+    queue = StmtQueue()
     for offset, (rec, idx, piece, h, vec) in enumerate(fresh):
         cid = first_id + offset
         chunk_row = {"id": cid, "message_id": rec.source_id,
@@ -338,44 +396,49 @@ def land(records: list[Record], shard, content, keyword,
         if rec.session_id not in sessions_done:
             sessions_done.add(rec.session_id)
             for db in (content, keyword):
-                insert_known(db, "sessions", {
+                queue.add(db, insert_known_stmt(db, "sessions", {
                     "id": rec.session_id, "title": rec.title,
                     "client": "github", "created_at": rec.created_at,
-                    "updated_at": rec.updated_at}, or_ignore=True)
-                insert_known(db, "session_labels", {
+                    "updated_at": rec.updated_at}, or_ignore=True))
+                queue.add(db, insert_known_stmt(db, "session_labels", {
                     "session_id": rec.session_id, "kind": "github",
                     "topics": json.dumps(["fleet-repos"]),
                     "projects": json.dumps([]),
-                    "sensitivity": SENSITIVITY}, or_ignore=True)
+                    "sensitivity": SENSITIVITY}, or_ignore=True))
         for db in (content, keyword):
-            insert_known(db, "messages", {
-                "id": rec.source_id, "session_id": rec.session_id,
-                "role": rec.role, "text": rec.text,
-                "created_at": rec.created_at}, or_ignore=True)
-            insert_known(db, "chunks", chunk_row,
-                         required=("id", "message_id", "text", "content_hash"))
-        insert_known(shard, "chunks", chunk_row,
-                     required=("id", "message_id", "text", "content_hash"))
+            if rec.source_id not in messages_done:
+                queue.add(db, insert_known_stmt(db, "messages", {
+                    "id": rec.source_id, "session_id": rec.session_id,
+                    "role": rec.role, "text": rec.text,
+                    "created_at": rec.created_at}, or_ignore=True))
+            queue.add(db, insert_known_stmt(
+                db, "chunks", chunk_row,
+                required=("id", "message_id", "text", "content_hash")))
+        messages_done.add(rec.source_id)
+        queue.add(shard, insert_known_stmt(
+            shard, "chunks", chunk_row,
+            required=("id", "message_id", "text", "content_hash")))
         if not fts_triggers:
-            keyword.execute(
+            queue.add(keyword, (
                 "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)",
-                [cid, piece])
-        insert_known(shard, "chunk_occurrences", {
+                [cid, piece]))
+        queue.add(shard, insert_known_stmt(shard, "chunk_occurrences", {
             "shard_chunk_id": cid, "canonical_hash": h,
             "source": rec.source_id, "span_start": 0,
-            "span_end": len(piece), "observed_at": now}, or_ignore=True)
+            "span_end": len(piece), "observed_at": now}, or_ignore=True))
         if vec is not None:
-            shard.execute(
+            queue.add(shard, (
                 f"INSERT OR IGNORE INTO {VEC_TABLE} (chunk_id, vec) "
-                f"VALUES (?, ?)", [cid, vec])
+                f"VALUES (?, ?)", [cid, vec]))
             stats["vec_done"] += 1
             vec_state = "vec_done"
         else:
             stats["vec_pending"] += 1
             vec_state = "vec_pending"
-        shard.execute(
+        queue.add(shard, (
             "INSERT OR IGNORE INTO ingest_ledger VALUES (?, ?, ?, ?, ?, ?)",
-            [h, cid, rec.source, rec.source_id, vec_state, now])
+            [h, cid, rec.source, rec.source_id, vec_state, now]))
+    queue.flush()
     total = shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"]
     if table_columns(shard, "atlas_manifest"):
         shard.execute(
