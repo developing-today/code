@@ -37,7 +37,7 @@ The first level runs one Loomdeep duel. Subsequent levels split rooms equally be
 
 - **Parent/child ABI parity:** Pairs a continuous 14-export [`roc-web-wasm` ABI v1](../ABI.md) parent guest (`web_abi_version() -> 1`, `web_snapshot`, `web_view`, `web_records`, `web_wants`) with a SQLite-backed 16-export [Plaza ABI v1](../../roc-world/ABI.md) child guest (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`, `plaza_snapshot`/`plaza_restore`).
 - **Capability & wants governance:** Subscription outputs verified across SIGKILL recovery cuts conform to [`WANTS_PROTOCOL.md`](../../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../roc-world/ABI.md#capability-protocol).
-- **Peer stdio contract:** Distinct from the 3-callback native `x64musl` stdio platform ([`../../roc-stdio/platform.roc`](../../roc-stdio/platform.roc)), which does not emit browser records or Wasm snapshots.
+- **Peer stdio contract:** Distinct from the 3-callback native `x64musl` and `arm64musl` stdio platform ([`../../roc-stdio/platform.roc`](../../roc-stdio/platform.roc)), which does not emit browser records or Wasm snapshots.
 
 ## Fleet Schedule & CI References
 
