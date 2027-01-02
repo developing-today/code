@@ -6,7 +6,7 @@
 - **Scope**: 9 un-issued `identity` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0009`, `IDEA-0122`, `IDEA-0123`, `IDEA-0124`, `IDEA-0143`, `IDEA-0144`, `IDEA-0146`, `IDEA-0152`, `IDEA-0561`).
 - **Dedupe evidence**: Checked GitHub issues (`id-directory OR keyset OR seitan OR petname`, open `#21508`, `#21481`, `#194`, closed `#16715`, `#18852`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
-- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers, Surface 4 GitHub Actions `98/98` parity verified at `959a2d7b8e50`).
+- **Schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 2 OpenCode schedules & systemd timers; Surface 4 GitHub Actions `105/106` live `on.schedule` workflows across `201` workflow files verified at `8c118819d8cc` — heading still reads `98 entries`, and [`tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml) `23 9 * * *` UTC is unregistered).
 
 > **Status update (`2026-12-30`, verified at `bb5a4ab491`)**: Packet I2-B (`IDEA-0009`), the signed directory replication log slice of Packet I2-A (`IDEA-0122`), and slice 1 of `#21508` (`IDEA-0146` / `IDEA-0561`) have landed in `pkgs/id/`:
 >
