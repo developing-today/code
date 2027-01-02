@@ -1,6 +1,6 @@
 # id-calendar-recurrence
 
-Pure civil-date calculation and local event data. No timezone conversion, alarms, persistence, or network access are provided by the package.
+Pure civil-date calculation, local event data, and a pinned current-rule timezone subset. No clocks, alarms, persistence, or network access are provided by the package.
 
 | Module                   | Contract                                                                                                                                                                                |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,6 +25,18 @@ Pure civil-date calculation and local event data. No timezone conversion, alarms
 | `ImportAccept`           | Return updated state with explicitly selected portable additions; perform no write.                                                                                                     |
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
+
+`PinnedZone` is the common implementation used by Calendar Personal and
+Calendar Shared. Its rules are derived from the existing 2025b current-rule
+subset, not the full IANA historical database. The exact-minute annotation
+parser returns local and UTC minute indexes measured from 0000-03-01, not
+Unix timestamps or `CivilDay` indexes. Use `parse_ixdtf_instant` for checked
+input; the low-level conversions preserve the personal calendar's existing
+RFC 5545 interpretation of spring gaps, first repeated-hour occurrences and
+its legacy UTC fallback. Unknown zones and pre-rule named inputs are refused
+by the checked parser. The shared calendar stores UTC instants, while personal
+stores wall-clock minutes and refuses an unrepresentable second fold.
+
 
 ## Consumer example
 
@@ -184,3 +196,6 @@ through]` window, and `AgendaText.render(page)` (`Str`) formats an
 
 
 `Monthly.weekday_positions` selects one-based positive and negative-from-end positions in the chronologically ordered weekday set for a single civil month. It deduplicates overlapping selections, skips positions outside the candidate set, and rejects zero or absolute positions above 366, empty weekdays/positions and invalid months. This is a pure BYSETPOS building block, not complete RRULE parsing, COUNT/UNTIL, time-zone, import/export or calendar-app support.
+
+
+`OccurrenceOverride.apply` takes one bounded, already materialized, exclusion-resolved series and explicit single-instance replacements or cancellations. Moving an instance retains its original recurrence ID even if its new start coincides with another occurrence. Unknown or duplicate identities and invalid ranges fail without returning a partial result. It does not itself parse RECURRENCE-ID, expand RRULE/RDATE/EXDATE, implement THISANDFUTURE, or persist exception records.

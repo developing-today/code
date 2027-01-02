@@ -41,7 +41,7 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh):
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (560 lines, 25 col-0 `expect` checks at `L486-549`, `program` `L34-44`, `wants` `L344-345`, `records` `L454-462`, `app_id` `L460`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:19` via `Inspect.stdio(Game.program)`), and [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) wrappers (`program/build.sh:9`, `web/build.sh:9`, `stdio/build.sh:9`), re-verified on `2027-01-01T23:23:16Z` (`2027-01-01T17:23:16-06:00`, `base_sha` `26ef4abdf4`, producer `Gemini`, seed `Gemini|2027-01-01T23:23:16Z`; 0 code drift):
 
 | Field                                       | Declared value                                                                                                                                                                                     | Verified source                                                                                                                                                         |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -44,6 +44,7 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `viewer <name>`
 - `add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title>`
 - `move <uid> <YYYY-MM-DD> <HH:MM> <minutes>`
+- `add-ixdtf <uid> <timestamp> <minutes> <title>`, `move-ixdtf <uid> <timestamp> <minutes>`: shared exact-minute profile of [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html), e.g. `2024-02-29T09:00:00Z[UTC]`. Accepts `Z`, `+00:00` or `-00:00` with `[UTC]` or `[Etc/UTC]`, optionally critical (`[!UTC]`). Also accepts the same pinned 2025b current-rule named-zone subset as Calendar Personal and converts to exact UTC (both instances of a repeated minute are representable). Refuses nonzero seconds, inconsistent numeric offsets, unknown or pre-rule zones and extra suffixes rather than guessing. The named annotation itself is not stored. The existing UTC operation log, permissions and snapshot format are unchanged.
 - `rename <uid> <title>`
 - `delete <uid>`
 - `grant <name> none|freebusy|details|edit`
@@ -107,3 +108,9 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).
+
+The runtime records expose `tzdb_version` and `tzdb_profile` to identify the
+currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
+This does not certify complete historical IANA data or identify the rule
+version used to create a previously saved event. Save/ICS/op-log formats are
+unchanged.

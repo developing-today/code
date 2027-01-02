@@ -1,6 +1,8 @@
 import cal.Recurrence
+import cal.PinnedZone
 import cal.Monthly
 import cal.DateSet
+import cal.OccurrenceOverride
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -214,7 +216,9 @@ dispatch = |model, raw_ev| {
         "as" => handle_as(model, cmd.args)
         "viewer" => handle_viewer(model, cmd.args)
         "add" => handle_add(model, cmd.args)
+        "add-ixdtf" => handle_ixdtf(model, cmd.args, Bool.False)
         "move" => handle_move(model, cmd.args)
+        "move-ixdtf" => handle_ixdtf(model, cmd.args, Bool.True)
         "rename" => handle_rename(model, cmd.args)
         "delete" => handle_delete(model, cmd.args)
         "grant" => handle_grant(model, cmd.args)
@@ -261,10 +265,10 @@ dispatch = |model, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
+help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
+challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | add-ixdtf <uid> <annotated timestamp> <minutes> <title> | move-ixdtf <uid> <annotated timestamp> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -335,6 +339,18 @@ handle_move = |model, args| {
     } else {
         start = date.value * minutes_per_day + time.value
         edit_register(model, uid, "time", { ..blank_op, start: start, duration: minutes }, |heads| "MOVED ${uid} to ${fmt_minute(start)} for ${U64.to_str(minutes)}m superseded=${U64.to_str(heads)}")
+    }
+}
+
+## Shared stores UTC instants, so either occurrence of a repeated local
+## minute can be represented exactly. Only the pinned current-rule subset
+## is supported; the named annotation is not persisted in the UTC log.
+handle_ixdtf : Model, List(Str), Bool -> Model
+handle_ixdtf = |model, args, moving| match PinnedZone.parse_ixdtf_instant(arg(args, 1)) {
+    Err(_) => { ..model, last_msg: "ERROR: invalid_ixdtf (use a supported pinned zone and exact minute)" }
+    Ok(stamp) => {
+        ordinary = List.concat([arg(args, 0), fmt_date(stamp.utc / minutes_per_day), fmt_hhmm(stamp.utc % minutes_per_day)], List.drop_first(args, 2))
+        if moving { handle_move(model, ordinary) } else { handle_add(model, ordinary) }
     }
 }
 
@@ -1297,6 +1313,8 @@ records = |model| {
     ops = current_ops(model)
     fields = [
         { key: "app_id", value: RocJson.String("cal-shared") },
+        { key: "tzdb_version", value: RocJson.String(PinnedZone.tzdb_version) },
+        { key: "tzdb_profile", value: RocJson.String("pinned-current-rule-subset") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
@@ -1889,6 +1907,40 @@ expect {
     and freebusy_ics(restore(snapshot(projected)), "bob") == busy
 }
 
+# RFC-style golden projection: a January instance moved onto an explicit
+# February occurrence keeps its original identity; the March DST offset
+# is different. The real shared event log accepts materialized UTC values.
+expect {
+    base = List.map(recurrence_projection_dates, |date| {
+        offset = if date.month < 3 { "-05:00" } else { "-04:00" }
+        stamp = PinnedZone.parse_ixdtf_instant("${pad4(date.year)}-${pad2(date.month)}-${pad2(date.day)}T09:00:00${offset}[America/New_York]") ?? { zone: "", local: 0, utc: 0 }
+        { recurrence_id: stamp.utc, start: stamp.utc, duration: 30, summary: "Original" }
+    })
+    jan = day_number(2024, 1, 31) * minutes_per_day + 14 * 60
+    feb = day_number(2024, 2, 1) * minutes_per_day + 14 * 60
+    mar = day_number(2024, 3, 29) * minutes_per_day + 13 * 60
+    match OccurrenceOverride.apply(base, [{ recurrence_id: jan, action: Replace({ start: feb, duration: 45, summary: "Moved" }) }]) {
+        Err(_) => Bool.False
+        Ok(occurrences) => {
+            commands = List.map(occurrences, |o| "add series-${U64.to_str(o.recurrence_id)} ${fmt_minute(o.start)} ${U64.to_str(o.duration)} ${o.summary}")
+            model = run(init(0), List.concat(commands, ["grant bob freebusy", "grant carol details", "as bob", "sync alice bob", "as alice", "syncall", "range 2024-01-31 62", "freebusy bob"]))
+            busy = freebusy_ics(model, "bob")
+            seen_entries = window_view(model, "carol")
+            expected = "FREEBUSY:20240201T140000Z/20240201T144500Z\r\nFREEBUSY:20240329T130000Z/20240329T133000Z\r\nEND:VFREEBUSY"
+            List.map(occurrences, |o| o.recurrence_id) == [jan, feb, mar]
+            and List.len(seen_entries) == 3
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(jan)}" and v.entry.start == feb and v.entry.title == "Moved")
+            and List.any(seen_entries, |v| v.entry.uid == "series-${U64.to_str(feb)}" and v.entry.start == feb and v.entry.title == "Original")
+            and Str.contains(busy, expected)
+            and !Str.contains(busy, "series-")
+            and !Str.contains(busy, "Moved")
+            and List.is_empty(window_view(model, "eve"))
+            and replica_digest(model, "alice") == replica_digest(model, "bob")
+            and freebusy_ics(restore(snapshot(model)), "bob") == busy
+        }
+    }
+}
+
 # Two owners on one shared log: each viewer sees what each owner granted.
 expect {
     m = run(granted, [
@@ -1917,6 +1969,42 @@ expect {
     and update(m, 1, "grant bob admin").last_msg == "ERROR: invalid_level"
     and update(m, 1, "as Bob").last_msg == "ERROR: invalid_name"
     and update(m, 1, "sync alice zed").last_msg == "ERROR: unknown_replica zed"
+}
+
+# #22988: an annotated UTC instant produces precisely the same operation
+# and snapshot as the legacy date/time command. No calendar zone is inferred.
+expect {
+    regular = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day"])
+    List.all(["Z[UTC]", "+00:00[UTC]", "-00:00[!UTC]", "Z[Etc/UTC]", "+00:00[!Etc/UTC]"], |suffix| {
+        annotated = run(init(0), ["add-ixdtf leap 2024-02-29T09:00:00${suffix} 30 Leap day"])
+        snapshot(annotated) == snapshot(regular)
+    })
+}
+
+expect {
+    a = run(init(0), ["add-ixdtf leap 2024-02-29T09:00:00Z[UTC] 30 Leap day", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf leap 2024-03-01T10:00:00+00:00[!UTC] 45", "syncall", "range 2024-02-29 2", "freebusy bob"])
+    b = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day", "grant bob edit", "as bob", "sync alice bob", "move leap 2024-03-01 10:00 45", "syncall", "range 2024-02-29 2", "freebusy bob"])
+    snapshot(a) == snapshot(b)
+    and Str.contains(freebusy_ics(a, "bob"), "FREEBUSY:20240301T100000Z/20240301T104500Z")
+    and !Str.contains(freebusy_ics(a, "bob"), "FREEBUSY:20240229")
+    and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+expect {
+    bad = ["2023-02-29T09:00:00Z[UTC]", "0000-01-01T09:00:00Z[UTC]", "2024-02-29T24:00:00Z[UTC]", "2024-02-29T09:00:01Z[UTC]", "2024-02-29T09:00:00+01:00[UTC]", "1900-02-28T09:00:00Z[!America/New_York]", "2026-03-08T02:30:00-05:00[America/New_York]", "2024-02-29T09:00:00Z[!Unknown/Zone]", "2024-02-29T09:00:00Z[UTC][!x=y]", "2024-02-29T09:00:00Z"]
+    original = init(0)
+    List.all(bad, |stamp| {
+        refused = run(original, ["add-ixdtf nope ${stamp} 30 Bad"])
+        Str.starts_with(refused.last_msg, "ERROR: invalid_ixdtf")
+        and snapshot({ ..refused, last_msg: original.last_msg }) == snapshot(original)
+    })
+}
+
+expect {
+    base = run(init(0), ["add leap 2024-02-29 09:00 30 Leap day", "grant bob freebusy", "as bob", "sync alice bob"])
+    refused = run(base, ["move-ixdtf leap 2024-03-01T10:00:00Z[UTC] 45"])
+    refused.last_msg == "ERROR: not_permitted leap"
+    and snapshot({ ..refused, last_msg: base.last_msg }) == snapshot(base)
 }
 
 # Range moves the window and the free/busy period with it.
@@ -2202,3 +2290,20 @@ expect {
 
 # The browser supplies epoch milliseconds, beyond the twelve-digit reader.
 expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+
+## Named zones are converted to the same UTC operation log, including
+## both repeated-hour instants, while preserving edit authorization.
+expect {
+    a = run(init(0), ["add-ixdtf first 2026-11-01T01:30:00-04:00[America/New_York] 30 First", "add-ixdtf second 2026-11-01T01:30:00-05:00[America/New_York] 30 Second", "grant bob edit", "as bob", "sync alice bob", "move-ixdtf second 2026-11-02T09:15:00+05:45[Asia/Kathmandu] 45", "syncall"])
+    b = run(init(0), ["add first 2026-11-01 05:30 30 First", "add second 2026-11-01 06:30 30 Second", "grant bob edit", "as bob", "sync alice bob", "move second 2026-11-02 03:30 45", "syncall"])
+    snapshot(a) == snapshot(b) and snapshot(restore(snapshot(a))) == snapshot(a)
+}
+
+# Runtime rules receipt is additive, not provenance for old saved events.
+expect {
+    m = init(0)
+    r = records(m)
+    Str.contains(r, "\"tzdb_version\":\"2025b\"")
+    and Str.contains(r, "\"tzdb_profile\":\"pinned-current-rule-subset\"")
+    and records(restore(snapshot(m))) == r
+}

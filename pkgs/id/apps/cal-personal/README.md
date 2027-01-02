@@ -24,6 +24,7 @@ Times are kept to the minute; a floating time is read as UTC. An event whose `DT
 ## Commands
 
 - `add <YYYY-MM-DD> <HH:MM> <minutes> <title>`
+- `add-ixdtf <timestamp> <minutes> <title>`: add an exact annotated timestamp using the pinned zone rules (for example, `2026-07-15T13:00:00Z[America/New_York]`). Z and -00:00 identify the UTC instant; an explicit numeric offset must agree with the named zone. UTC/Etc/UTC supported. The current wall-minute save format cannot preserve the second instance of a repeated DST minute, so it refuses that input rather than shifting the appointment. Unknown zones, unsupported historical rules, and nonzero seconds are also refused. This shares ordinary creation and the Date Quest lock.
 - `allday <YYYY-MM-DD> <days> <title>`
 - `repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE]`
 - `skip <uid> <YYYY-MM-DD>`
@@ -86,3 +87,11 @@ Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](cor
 | `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                                         | Semantic layout with line commands accepted across all hosts                                                                                                                                                                | Aligned |
 | `[platforms].wasm_bundle`                   | `"web/cal-personal-web.wasm"`                                 | Matches `--output=cal-personal-web.wasm` in `web/build.sh:11`                                                                                                                                                               | Aligned |
 | `[platforms].purity` / `permissions`        | `"impure"` / `["time.now", "schedule.at", "schedule.cancel"]` | Matches `wants` (`core/App.roc:193-205`) issuing Request caps `time.now` (`L1013`), `schedule.cancel` (`L1105`), and `schedule.at` (`L1110`) per `WANTS_PROTOCOL.md:266,282-283`; 118 inline `expect` checks (`L3041-3898`) | Aligned |
+
+The runtime records expose `tzdb_version` and `tzdb_profile` to identify the
+currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
+This does not certify complete historical IANA data or identify the rule
+version used to create a previously saved event. Save/ICS/op-log formats are
+unchanged.
+
+Detached `RECURRENCE-ID` import supports a bounded initial profile: minute-exact UTC timed, explicit all-day DATE or same pinned named-zone recurring masters and their single-instance moves/cancellations in the same import. Exceptions are exported separately and stored via CAL4; older CAL1/2/3 imports remain accepted. Duplicate, orphan, different-zone, nonexistent or pre-rule named wall times, mismatched DATE/DATE-TIME, RANGE and alarm-bearing detached instances are refused. Named times use the existing first-fold convention; the stored exception identity remains in the master's wall clock and its displayed occurrence is projected to UTC. Rule, skip, zone and alarm edits on a master with exceptions are refused until those edits can preserve exception semantics; remove or replace a complete series explicitly.

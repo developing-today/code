@@ -1037,6 +1037,10 @@ async function init(): Promise<void> {
               saveBtn.disabled = false;
               saveBtn.removeAttribute("disabled");
             }
+            // Rename captures the view to reject stale responses. Starting before
+            // the first view exists would make initialization look like navigation.
+            const renameBtn = document.getElementById("rename-btn") as HTMLButtonElement | null;
+            if (renameBtn) renameBtn.disabled = false;
             // Create AutoSaveManager and wire editor:change listener
             this.autoSave = new AutoSaveManager(() => this.saveFile());
             const onEditorChange = () => this.autoSave?.onContentChange();

@@ -36,7 +36,7 @@ Type `play` for a 6-round arcade conversion challenge; the converter above is un
 - **Manifest (`pkgs/id/apps/case-slug-convert/app.toml`):** `id = "case-slug-convert"`, `name = "Text Case & Slug Converter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/case-slug-convert"`), `wasm_bundle = "web/case-slug-convert-web.wasm"`.
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity, Wants, Records & Snapshots:** `purity = "pure"`, `permissions = []` (`core/App.roc:88` returns `wants = |_model| "{}"`, `records = |model| Panel.records(panel(model))`, and `ws1` workspace snapshots via `snapshot`/`restore`).
-- **Tests & Build Outputs:** `program/build.sh` emits `program/case-slug-convert.wasm`, `web/build.sh` emits `web/case-slug-convert-web.wasm`, and `stdio/build.sh` emits `stdio/case-slug-convert-stdio`; `core/App.roc` carries 71 inline `expect` checks.
+- **Tests & Build Outputs:** `program/build.sh` emits `program/case-slug-convert.wasm`, `web/build.sh` emits `web/case-slug-convert-web.wasm`, and `stdio/build.sh` emits `stdio/case-slug-convert-stdio`; `core/App.roc` carries 73 inline `expect` checks.
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/case-slug-convert/core/main.roc
@@ -65,3 +65,17 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/case-slug-convert/stdio/build.
   [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `core/App.roc:88`
   declares `wants = |_model| "{}"`, matching `purity = "pure"` and
   `permissions = []` in `app.toml`.
+
+## Manifest Drift Audit
+
+Audited at base `4c92801bac0e77dbef0873ed23f77ad694a6666b` (run `20270101-221528z`, model `Gemini`, `2027-01-01T22:15:28Z` / `2027-01-01T16:15:28-06:00`, seed `Gemini|2027-01-01T22:15:28Z|2027-01-01T16:15:28-06:00`):
+
+- **Manifest:** `app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "case-slug-convert"`, `name = "Text Case & Slug Converter"`, `version = "0.1.0"`.
+- **Classification:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/case-slug-convert"`.
+- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/case-slug-convert-web.wasm"`.
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
+- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 89-89); **73** inline `expect` blocks.
+- **Doc Fix:** Updated stale inline `expect` count in `README.md` from `71` to `73`.
+- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.

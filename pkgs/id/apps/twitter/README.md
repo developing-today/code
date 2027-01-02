@@ -81,7 +81,7 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), platform entrypoints, and build scripts:
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (1,447 lines, 11 col-0 `expect` checks at `L1208–1428`, `program` at `L110`, `stdio_program` at `L117`, `wants` at `L542`, `records` at `L550`, `app_id` at `L556`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T19:20:16Z` / `2027-01-01T13:20:16-06:00` at `4122df5ef7` by `Gemini`; note: `app.toml:23` declares `stream.post` while `core/App.roc:541-547` always emits `"requests":[]`):
 
 | Field                                       | Declared value                                                                                                    | Verified source                                                                                                                                                                                                       |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

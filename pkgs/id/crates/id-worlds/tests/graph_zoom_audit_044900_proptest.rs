@@ -155,8 +155,16 @@ proptest! {
 #[test]
 fn coincident_start_defers_baseline_until_nonzero_separation() {
     let mut model = GraphZoomModel::default();
-    let _ = model.handle(ZoomInput::Down { pointer_id: 1, x: 50.0, y: 50.0 });
-    let start = model.handle(ZoomInput::Down { pointer_id: 2, x: 50.0, y: 50.0 });
+    let _ = model.handle(ZoomInput::Down {
+        pointer_id: 1,
+        x: 50.0,
+        y: 50.0,
+    });
+    let start = model.handle(ZoomInput::Down {
+        pointer_id: 2,
+        x: 50.0,
+        y: 50.0,
+    });
     assert_eq!(
         start.gesture,
         ZoomGesture::Pinch {
@@ -167,11 +175,19 @@ fn coincident_start_defers_baseline_until_nonzero_separation() {
     assert_eq!(start.transform, ViewportTransform::default());
 
     // First non-zero separation establishes the baseline without mutating transform.
-    let separated = model.handle(ZoomInput::Move { pointer_id: 2, x: 70.0, y: 50.0 });
+    let separated = model.handle(ZoomInput::Move {
+        pointer_id: 2,
+        x: 70.0,
+        y: 50.0,
+    });
     assert_eq!(separated.transform, ViewportTransform::default());
 
     // Doubling distance from 20 to 40 doubles scale to 2.0.
-    let doubled = model.handle(ZoomInput::Move { pointer_id: 2, x: 90.0, y: 50.0 });
+    let doubled = model.handle(ZoomInput::Move {
+        pointer_id: 2,
+        x: 90.0,
+        y: 50.0,
+    });
     assert!((doubled.transform.scale - 2.0).abs() < 1e-9);
     assert!(doubled.transform.offset_x.is_finite());
     assert!(doubled.transform.offset_y.is_finite());
@@ -185,14 +201,33 @@ fn unknown_move_and_up_events_are_no_ops_and_subnormal_coords_stay_finite() {
         transform: ViewportTransform::default(),
     };
 
-    assert_eq!(model.handle(ZoomInput::Move { pointer_id: 99, x: 1.0, y: 2.0 }), idle);
+    assert_eq!(
+        model.handle(ZoomInput::Move {
+            pointer_id: 99,
+            x: 1.0,
+            y: 2.0
+        }),
+        idle
+    );
     assert_eq!(model.handle(ZoomInput::Up { pointer_id: 99 }), idle);
 
     // Subnormal initial separation must never produce NaN or out-of-bounds scale.
     let tiny = f64::MIN_POSITIVE / 16.0;
-    let _ = model.handle(ZoomInput::Down { pointer_id: 1, x: 0.0, y: 0.0 });
-    let _ = model.handle(ZoomInput::Down { pointer_id: 2, x: tiny, y: 0.0 });
-    let snap = model.handle(ZoomInput::Move { pointer_id: 2, x: 1.0, y: 0.0 });
+    let _ = model.handle(ZoomInput::Down {
+        pointer_id: 1,
+        x: 0.0,
+        y: 0.0,
+    });
+    let _ = model.handle(ZoomInput::Down {
+        pointer_id: 2,
+        x: tiny,
+        y: 0.0,
+    });
+    let snap = model.handle(ZoomInput::Move {
+        pointer_id: 2,
+        x: 1.0,
+        y: 0.0,
+    });
     assert!(snap.transform.scale.is_finite());
     assert!((MIN_GRAPH_SCALE..=MAX_GRAPH_SCALE).contains(&snap.transform.scale));
     assert!(snap.transform.offset_x.is_finite());
