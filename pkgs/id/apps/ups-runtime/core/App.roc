@@ -403,27 +403,11 @@ seed_default_presets = |ws| {
         ("workstation", { battery: 10000, load: 20000, efficiency: 850, depth: 800 }),
         ("rack-2u", { battery: 30000, load: 75000, efficiency: 920, depth: 800 }),
     ]
-    List.fold(defaults, ws, |acc, pair| {
-        (name, p) = pair
-        match Workspace.save_preset(acc, name, format_runtime_cmd(p), compact_summary(p)) {
-            Ok(next) => next
-            Err(_) => acc
-        }
-    })
+    WorkspaceModes.seed_defaults(ws, defaults, format_runtime_cmd, compact_summary)
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words|
-    match Commands.arg(words, 1) {
-        "defaults" =>
-            if List.len(words) == 2 {
-                ws = seed_default_presets(model.workspace)
-                { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Loaded featured presets: router-mini, workstation, rack-2u." }
-            } else {
-                { ..model, ok: Bool.False, message: "Usage: preset defaults" }
-            }
-        _ => WorkspaceModes.preset_with(model, words, "Run a runtime calculation", load_active_fields, "Usage: preset save|load|del <name> | preset defaults")
-    }
+handle_preset = |model, words| WorkspaceModes.preset_with_defaults(model, words, "Run a runtime calculation", load_active_fields, seed_default_presets, "Loaded featured presets: router-mini, workstation, rack-2u.")
 
 handle_history : Model, List(Str) -> Model
 handle_history = |model, words| WorkspaceModes.history(model, words)
