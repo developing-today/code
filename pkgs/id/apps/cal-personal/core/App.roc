@@ -125,6 +125,7 @@ Draft : {
     recurrence_id : U64,
     recurrence_is_date : Bool,
     recurrence_zone : Str,
+    has_sequence : Bool,
     cancelled : Bool,
     exact_utc_start : Bool,
     exact_utc_end : Bool,
@@ -1392,6 +1393,7 @@ empty_draft = {
     recurrence_id: 0,
     recurrence_is_date: Bool.False,
     recurrence_zone: "",
+    has_sequence: Bool.False,
     cancelled: Bool.False,
     exact_utc_start: Bool.False,
     exact_utc_end: Bool.False,
@@ -1589,6 +1591,7 @@ apply_property = |draft, prop| {
             }
         }
         "STATUS" => { ..draft, cancelled: upper_str(prop.value) == "CANCELLED" }
+        "SEQUENCE" => { ..draft, has_sequence: Bool.True }
         "EXDATE" => {
             values = split_bytes(Str.to_utf8(prop.value), 44)
             List.fold(values, draft, |d, value| {
@@ -1855,14 +1858,23 @@ admit_exception = |tally, d, masters, detached, accepted| {
     master_count = List.len(same_masters)
     exact_master = List.all(same_masters, |m| if d.recurrence_is_date { m.exact_date_start and (!m.has_end or m.exact_date_end) } else if d.recurrence_zone != "" { m.start_zone == d.recurrence_zone and m.exact_named_start and (!m.has_end or (m.end_zone == d.recurrence_zone and m.exact_named_end)) } else { m.exact_utc_start and (!m.has_end or m.exact_utc_end) })
     group_count = List.len(List.keep_if(detached, |other| other.uid == d.uid))
-    if d.uid == "" or d.problem != "" or duplicate or master_count != 1 or !exact_master or group_count > 366 or !List.any(accepted, |uid| uid == d.uid) or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
+    # An explicit local import may address a previously normalized master.
+    # If a master was present in this file it must have passed admission;
+    # never silently fall back to the older event on an invalid replacement.
+    # SEQUENCE is not persisted; refuse versioned standalone updates rather
+    # than pretend to resolve their publication ordering.
+    standalone = master_count == 0
+    master_ok = if standalone { !d.has_sequence } else { master_count == 1 and exact_master and List.any(accepted, |uid| uid == d.uid) }
+    if d.uid == "" or d.problem != "" or duplicate or !master_ok or group_count > 366 or d.rrule != "" or !List.is_empty(d.ex_raw) or !List.is_empty(d.r_raw) or d.has_alarm {
         skip_exception(tally)
     } else {
         match List.find_first(tally.model.events, |e| e.uid == d.uid) {
             Err(_) => skip_exception(tally)
             Ok(master) => {
                 original = d.recurrence_id
-                allowed = master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and List.len(master.exceptions) < 366 and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
+                prior = List.any(master.exceptions, |x| x.original == original)
+                valid_master_clock = master.tzid == "" or named_wall_valid(master.tzid, master.start)
+                allowed = valid_master_clock and master.tzid == d.recurrence_zone and master.all_day == d.recurrence_is_date and !master.has_alarm and (master.freq != "" or !List.is_empty(master.rdates)) and (prior or List.len(master.exceptions) < 366) and List.any(wall_occurrences(master, original, original + 1), |m| m == original)
                 start_utc = to_utc(d.start_zone, d.start)
                 end_utc = to_utc(d.end_zone, d.end)
                 duration = if d.has_duration { d.duration } else if d.has_end and end_utc > start_utc { end_utc - start_utc } else { master.duration }
@@ -1874,10 +1886,11 @@ admit_exception = |tally, d, masters, detached, accepted| {
                 } else {
                     exception : CalendarException
                     exception = if d.cancelled { { original: original, start: original, duration: master.duration, summary: master.summary, cancelled: Bool.True } } else { { original: original, start: d.start, duration: duration, summary: if d.summary == "" { master.summary } else { d.summary }, cancelled: Bool.False } }
-                    exceptions = List.sort_with(List.append(master.exceptions, exception), |a, b| if a.original < b.original { Before } else if a.original > b.original { After } else { Same })
+                    remaining = List.keep_if(master.exceptions, |x| x.original != original)
+                    exceptions = List.sort_with(List.append(remaining, exception), |a, b| if a.original < b.original { Before } else if a.original > b.original { After } else { Same })
                     model = tally.model
                     events = List.map(model.events, |e| if e.uid == master.uid { { ..e, exceptions: exceptions } } else { e })
-                    { ..tally, model: { ..model, events: events }, added: tally.added + 1 }
+                    { ..tally, model: { ..model, events: events }, added: tally.added + (if prior { 0 } else { 1 }), replaced: tally.replaced + (if prior { 1 } else { 0 }) }
                 }
             }
         }
@@ -4043,4 +4056,41 @@ expect {
     and List.map(got, |o| o.start) == [local_at(2026, 11, 1, 4, 30), local_at(2026, 11, 2, 6, 30)]
     and List.map(got, |o| o.duration) == [180, 30]
     and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+
+# A standalone local import can address the canonical saved master without
+# requiring the old file. Replacing the exact exception does not replace
+# the master or unrelated occurrences.
+expect {
+    base = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nDTSTART;TZID=America/New_York:20260307T090000\r\nDURATION:PT30M\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Master\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    move = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID;TZID=America/New_York:20260307T090000\r\nDTSTART;TZID=America/New_York:20260309T100000\r\nDURATION:PT45M\r\nSUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    cancel = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID;TZID=America/New_York:20260307T090000\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    original = import_ics(init(0), Str.to_utf8(base))
+    moved = import_ics(original, Str.to_utf8(move))
+    cancelled = import_ics(restore(snapshot(moved)), Str.to_utf8(cancel))
+    from = local_at(2026, 3, 7, 0, 0)
+    to = local_at(2026, 3, 10, 0, 0)
+    moved.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and List.map(window_occurrences(moved.events, from, to), |o| o.start) == [local_at(2026, 3, 8, 13, 0), local_at(2026, 3, 9, 13, 0), local_at(2026, 3, 9, 14, 0)]
+    and cancelled.last_msg == "IMPORTED added=0 replaced=1 skipped=0"
+    and List.map(window_occurrences(cancelled.events, from, to), |o| o.start) == [local_at(2026, 3, 8, 13, 0), local_at(2026, 3, 9, 13, 0)]
+    and snapshot(restore(snapshot(cancelled))) == snapshot(cancelled)
+    and List.map(cancelled.events, |e| e.summary) == ["Master"]
+}
+
+expect {
+    base = import_ics(init(0), Str.to_utf8("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261201T090000Z\r\nDURATION:PT30M\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR"))
+    detached = ["BEGIN:VEVENT", "UID:x", "RECURRENCE-ID:20261201T090000Z", "STATUS:CANCELLED", "END:VEVENT"]
+    variants = [
+        List.concat(detached, detached),
+        List.concat(["BEGIN:VEVENT", "UID:x", "END:VEVENT"], detached),
+        ["BEGIN:VEVENT", "UID:x", "RECURRENCE-ID:20261201T090000Z", "SEQUENCE:1", "STATUS:CANCELLED", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:missing", "RECURRENCE-ID:20261201T090000Z", "STATUS:CANCELLED", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:x", "RECURRENCE-ID:20261205T090000Z", "STATUS:CANCELLED", "END:VEVENT"],
+    ]
+    List.all(variants, |rows| {
+        m = import_ics(base, Str.to_utf8(Str.join_with(List.concat(List.concat(["BEGIN:VCALENDAR"], rows), ["END:VCALENDAR"]), "\r\n")))
+        m.events == base.events and Str.contains(m.last_msg, "recurrence_id")
+    })
 }
