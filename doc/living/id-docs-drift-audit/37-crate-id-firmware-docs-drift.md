@@ -37,7 +37,7 @@
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-verified at `6e270406dee5`, `2027-01-02T08:35:00Z`: `Surface 4` GitHub Actions schedules `98/98` registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` and `workflow_dispatch` with no `on.schedule`, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-verified at `e0512dcc7c4b`, `2027-01-02T12:10:00Z`: `Surface 4` GitHub Actions schedules `104/105` registered across `199` workflows with `1` unregistered — [`.github/workflows/tofu-cloudflare.yml`](../../../.github/workflows/tofu-cloudflare.yml), cron `23 9 * * *` UTC — and the registry Surface 4 heading still reads `(98 entries)`; `.github/workflows/pm-scheduled.yml` triggers on `workflow_call` and `workflow_dispatch` with no `on.schedule`, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered).
 
 Relevant scheduled workflows:
 

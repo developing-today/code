@@ -30,7 +30,10 @@ fn platform_family_and_fidelity_grade_helpers_are_consistent() {
         assert_eq!(platform.index(), idx);
         let label = platform.as_str();
         assert_eq!(PlatformFamily::parse(label), Some(platform));
-        assert_eq!(PlatformFamily::parse(&format!("  {label}  ")), Some(platform));
+        assert_eq!(
+            PlatformFamily::parse(&format!("  {label}  ")),
+            Some(platform)
+        );
         assert_eq!(format!("{platform}"), label);
     }
     assert_eq!(PlatformFamily::parse(""), None);
@@ -80,7 +83,10 @@ fn lookup_cell_grade_and_degradation_contract_invariants_hold() {
         assert_eq!(lookup(non_portable), None);
         assert_eq!(cell(non_portable, PlatformFamily::WebHtml), None);
         assert_eq!(grade(non_portable, PlatformFamily::WebHtml), None);
-        assert_eq!(degradation_contract(non_portable, PlatformFamily::WebHtml), None);
+        assert_eq!(
+            degradation_contract(non_portable, PlatformFamily::WebHtml),
+            None
+        );
     }
 }
 
