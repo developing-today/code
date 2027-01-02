@@ -102,3 +102,23 @@ describe("d1gw:// URLs (Turso -> D1 move)", () => {
     configureTursoGateway(undefined);
   });
 });
+
+describe("schema-ensure DDL memo (#37270)", () => {
+  it("strips repeated CREATE IF NOT EXISTS and skips DDL-only batches", async () => {
+    const ddl = "CREATE TABLE IF NOT EXISTS widgets (id INTEGER PRIMARY KEY)";
+    replyOnce(okEnvelope);
+    await client().batch([{ sql: ddl }]);
+    // Second identical ensure: no fetch interceptor is registered,
+    // so any pipeline call would fail the test.
+    const skipped = await client().batch([{ sql: ddl }]);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0].type).toBe("ok");
+    // Mixed batch: DDL stripped, the write still sends alone.
+    replyOnce(okEnvelope);
+    const mixed = await client().batch([
+      { sql: ddl },
+      { sql: "INSERT INTO widgets (id) VALUES (?)", args: [{ type: "integer", value: "1" }] },
+    ]);
+    expect(mixed).toHaveLength(2);
+  });
+});

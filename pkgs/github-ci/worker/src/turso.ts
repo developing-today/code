@@ -41,6 +41,30 @@ export function configureTursoGateway(binding: D1Gateway | undefined): void {
   gateway = binding;
 }
 
+// Schema-ensure DDL memo (#37270): every webhook re-sent ~20
+// CREATE TABLE/INDEX IF NOT EXISTS statements (~2.5k executions/h
+// each, 2027-01-02) in DDL-only batches and mixed into write
+// batches. The DDL is idempotent and changes only on deploy, so
+// once this isolate has run a given statement against a given
+// database URL, repeats within the TTL are stripped from the
+// pipeline (a DDL-only batch then makes no pipeline call at all).
+// Recorded only after a successful batch, so a failed ensure is
+// never memoized. Bound: a table dropped out-of-band is not
+// recreated by this isolate for up to the TTL.
+const DDL_TTL_MS = 10 * 60 * 1000;
+const ddlSeen = new Map<string, number>();
+
+function isMemoizableDdl(sql: string): boolean {
+  return /^create (table|index|unique index) if not exists\b/i.test(
+    sql.replace(/\s+/g, " ").trim(),
+  );
+}
+
+/** Test seam: drop the DDL memo between cases. */
+export function resetDdlMemoForTests(): void {
+  ddlSeen.clear();
+}
+
 export class Turso {
   constructor(
     private url: string,
@@ -49,6 +73,39 @@ export class Turso {
 
   /** Run statements in one pipeline; throws on any error result. */
   async batch(stmts: { sql: string; args?: TursoArg[] }[]): Promise<PipelineResult[]> {
+    const now = Date.now();
+    const fresh: typeof stmts = [];
+    const freshIdx: number[] = [];
+    stmts.forEach((s, i) => {
+      const key = `${this.url}\n${s.sql.replace(/\s+/g, " ").trim().toLowerCase()}`;
+      if (!s.args?.length && isMemoizableDdl(s.sql) && (ddlSeen.get(key) ?? 0) > now) return;
+      fresh.push(s);
+      freshIdx.push(i);
+    });
+    const okResult: PipelineResult = {
+      type: "ok",
+      response: { result: { rows: [] } },
+    };
+    if (fresh.length === 0) return stmts.map(() => okResult);
+    const sent = await this.send(fresh);
+    fresh.forEach((s) => {
+      if (!s.args?.length && isMemoizableDdl(s.sql)) {
+        if (ddlSeen.size >= 1024) ddlSeen.delete(ddlSeen.keys().next().value as string);
+        ddlSeen.set(
+          `${this.url}\n${s.sql.replace(/\s+/g, " ").trim().toLowerCase()}`,
+          Date.now() + DDL_TTL_MS,
+        );
+      }
+    });
+    if (fresh.length === stmts.length) return sent;
+    const out: PipelineResult[] = stmts.map(() => okResult);
+    freshIdx.forEach((origIdx, k) => {
+      out[origIdx] = sent[k];
+    });
+    return out;
+  }
+
+  private async send(stmts: { sql: string; args?: TursoArg[] }[]): Promise<PipelineResult[]> {
     if (this.url?.startsWith("d1gw://")) {
       if (!gateway) throw new Error("turso pipeline failed: d1gw URL but no D1GW binding");
       const body = {
