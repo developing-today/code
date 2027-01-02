@@ -220,7 +220,7 @@ class Store:
         self.token = subprocess.check_output(
             [str(fleet), "secrets", "get", SECRET_NAME], text=True).strip()
 
-    def pipeline(self, stmts: list[tuple[str, tuple]]) -> list[list[dict]]:
+    def pipeline(self, stmts: list[tuple[str, tuple]], timeout: int = 120) -> list[list[dict]]:
         reqs = [{"type": "execute",
                  "stmt": {"sql": s, "args": [_arg(a) for a in args]}}
                 for s, args in stmts]
@@ -238,7 +238,7 @@ class Store:
         last = None
         for attempt in range(4):
             try:
-                out = json.loads(urllib.request.urlopen(req, timeout=120).read())
+                out = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
                 break
             except Exception as exc:  # timeout / transient 5xx
                 last = exc
@@ -277,18 +277,31 @@ class Store:
         for i in range(0, len(stmts), size):
             self.pipeline(stmts[i:i + size])
 
-    def bulk_insert(self, prefix: str, rows: list[tuple], width: int,
-                    per_stmt: int = 200) -> None:
-        """Multi-row VALUES inserts. One statement per row is minutes-
-        slow on this store (per-statement MVCC commit); 200-row VALUES
-        statements are the batch unit that makes this loop viable."""
+    @staticmethod
+    def bulk_stmts(prefix: str, rows: list[tuple], width: int,
+                   per_stmt: int = 500) -> list[tuple[str, tuple]]:
+        """Multi-row VALUES insert statements (not executed)."""
         stmts = []
         for i in range(0, len(rows), per_stmt):
             part = rows[i:i + per_stmt]
             marks = ",".join("(" + ",".join("?" * width) + ")" for _ in part)
             stmts.append((f"{prefix} VALUES {marks}",
                           tuple(x for row in part for x in row)))
-        self.batched(stmts)
+        return stmts
+
+    def txn(self, stmts: list[tuple[str, tuple]]) -> None:
+        """Execute all statements in ONE explicit transaction.
+
+        Measured 2027-01-02 on atlas-core-internal-content: reads
+        answer in <1s but a write transaction costs ~20-80s of MVCC
+        commit latency almost regardless of size (concurrent ingest
+        writers contend). Per-statement/per-pipeline autocommit is
+        therefore unusable; the viable unit is few, huge transactions
+        with a long timeout. All statements are idempotent, so the
+        pipeline retry above may replay a whole transaction safely."""
+        if not stmts:
+            return
+        self.pipeline([("BEGIN", ())] + stmts + [("COMMIT", ())], timeout=600)
 
 
 def ensure_schema(store: Store) -> None:
@@ -363,11 +376,11 @@ def run_batch(store: Store, batch: int) -> dict:
             entity_meta[key] = meta["canonical"]
 
     now = datetime.now(timezone.utc).isoformat()
-    store.bulk_insert(
+    store.txn(store.bulk_stmts(
         "INSERT OR IGNORE INTO entities(entity_type,canonical,normalized,"
         "first_seen_at,last_seen_at)",
         [(etype, canon, norm, now, now)
-         for (etype, norm), canon in entity_meta.items()], width=5)
+         for (etype, norm), canon in entity_meta.items()], width=5))
 
     ids: dict[tuple[str, str], int] = {}
     keys = list(entity_meta)
@@ -386,24 +399,26 @@ def run_batch(store: Store, batch: int) -> dict:
             link_rows.append((chunk_id, ids[key], meta["surface"][:200],
                               meta["mentions"], EXTRACTOR))
         state_rows.append((chunk_id, EXTRACTOR, now, len(ents)))
-    store.bulk_insert(
+    # mention_chunks is derived from the links table (indexed by
+    # entity), recomputed for touched entities inside the same
+    # transaction: exact after any partial/killed run, never
+    # double-counted on rerun.
+    write_stmts = store.bulk_stmts(
         "INSERT OR IGNORE INTO chunk_entity_links"
         "(chunk_id,entity_id,surface,mentions,extractor)", link_rows, width=5)
-    store.bulk_insert(
+    write_stmts += store.bulk_stmts(
         "INSERT OR IGNORE INTO entity_link_state"
         "(chunk_id,extractor,processed_at,entity_count)", state_rows, width=4)
-    # mention_chunks is derived from the links table (indexed by
-    # entity), recomputed for touched entities: exact after any
-    # partial/killed run, never double-counted on rerun.
     touched = [ids[k] for k in keys]
     for i in range(0, len(touched), 300):
         part = touched[i:i + 300]
         marks = ",".join("?" * len(part))
-        store.q(
+        write_stmts.append((
             f"""UPDATE entities SET last_seen_at=?,
                   mention_chunks=(SELECT COUNT(*) FROM chunk_entity_links
                                   WHERE entity_id=entities.entity_id)
-                WHERE entity_id IN ({marks})""", (now, *part))
+                WHERE entity_id IN ({marks})""", (now, *part)))
+    store.txn(write_stmts)
 
     after = coverage(store)
     return {"extractor": EXTRACTOR, "batch_requested": batch,
