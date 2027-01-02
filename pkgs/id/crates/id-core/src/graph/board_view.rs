@@ -951,16 +951,10 @@ pub fn project_board_page<S: BuildHasher, T: BuildHasher>(
         end += 1;
     }
     let selected = &stream[start..end];
-    let next_cursor = if end < stream.len() {
+    let next_cursor = (end < stream.len()).then(|| {
         let last = &stream[end - 1];
-        Some(BoardPageCursor::mint(
-            board,
-            full.topics[last.topic_idx].seq,
-            last.node.seq,
-        ))
-    } else {
-        None
-    };
+        BoardPageCursor::mint(board, full.topics[last.topic_idx].seq, last.node.seq)
+    });
 
     // Assemble the page view: topics carrying selected comments,
     // plus comment-less topics inside the paged range (they are

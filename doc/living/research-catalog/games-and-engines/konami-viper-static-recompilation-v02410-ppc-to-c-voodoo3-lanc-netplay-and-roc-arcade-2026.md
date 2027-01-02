@@ -19,6 +19,7 @@
 ## Hardware Profile: Konami Viper (2000–2002)
 
 Based on MAME's `konami/viper.cpp` and arcade preservation records:
+
 - **CPU:** Motorola PowerPC `XPC8240` @ 200–250 MHz
 - **GPU:** `3dfx` `355-0024-020` (Voodoo3 / Avenger 3500 class)
 - **Audio:** Yamaha `YMZ280B`
@@ -30,27 +31,27 @@ Based on MAME's `konami/viper.cpp` and arcade preservation records:
 - **Recompilation + Thin Board Runtime:** Original PowerPC guest binaries are statically recompiled into C and linked against a shared runtime (`runtime/`) that reimplements Voodoo3 graphics, audio, I/O, CF storage, `M48T58` timekeeper, and `K056230` LANC.
 - **License & Clean-Room Boundary:** Project code covers only the recompiler and runtime. `runtime/voodoo/` embeds MAME's 3dfx Voodoo emulation core, `poly.h`, and `rgbutil` under **BSD-3-Clause**, and `runtime/hw.c` references MAME's `M48T58`, `K056230`, and `konami/viper.cpp` implementations under BSD-3-Clause.
 - **Dual-Mode Execution (`--classic` vs. enhanced):**
-  - *Classic mode* (`./td2 --classic`): Preserves original coin-op loop, attract mode, `TEST MODE`, 30 fps pacing, original audio, and automatic wheel/pedal calibration; isolates save files from enhanced mode.
-  - *Enhanced mode*: Replaces coin/operator menus with modern pause/options menus, internal rendering up to **6X (4K)**, **21:9 widescreen**, GPU hardware renderer (diagnostic flag `DIAG_WFLOAT` replaced `DIAG_ZBUF`/`DIAG_DEPTH0` in `v0.24.10`), configurable course difficulty and language, and extra rule modes.
+  - _Classic mode_ (`./td2 --classic`): Preserves original coin-op loop, attract mode, `TEST MODE`, 30 fps pacing, original audio, and automatic wheel/pedal calibration; isolates save files from enhanced mode.
+  - _Enhanced mode_: Replaces coin/operator menus with modern pause/options menus, internal rendering up to **6X (4K)**, **21:9 widescreen**, GPU hardware renderer (diagnostic flag `DIAG_WFLOAT` replaced `DIAG_ZBUF`/`DIAG_DEPTH0` in `v0.24.10`), configurable course difficulty and language, and extra rule modes.
 - **Peripherals & Netplay:**
   - USB steering wheels, pedals, shifters, and native force feedback (tested on Logitech G920 across Windows, macOS, and Linux; Windows Xbox-mode wheels require Logitech G HUB).
-  - Light-gun support and calibration for *Jurassic Park III* (off-screen shot reloads, matching cabinet behavior).
+  - Light-gun support and calibration for _Jurassic Park III_ (off-screen shot reloads, matching cabinet behavior).
   - Up to **4-player Internet multiplayer** via 7-character session codes, replacing physical `K056230` LANC cabinet links; repo commit history notes Android/iOS apps also link over the Internet.
 
 ### Supported Game Matrix (10 Sets Across 5 Titles)
 
-| Game | Year | Version | MAME Set | Executable | Status |
-|---|---|---|---|---|---|
-| Thrill Drive 2 | 2001 | EBB (Europe) | `thrild2` | `./td2` | Playable |
-| Thrill Drive 2 | 2001 | JAA (Japan) | `thrild2j` | `./td2j` | Boots and races |
-| Thrill Drive 2 | 2001 | AAA (Asia) | `thrild2a` | `./td2a` | Boots and races |
-| GTI Club: Corso Italiano | 2000 | JAB (Japan) | `gticlub2` | `./gticlub2` | Playable |
-| Driving Party: Racing in Italy | 2000 | EAA (Europe) | `gticlub2ea` | `./gticlub2ea` | Boots and races |
-| Xtrial Racing | 2002 | JAB (Japan) | `xtrial` | `./xtrial` | Playable |
-| Code One Dispatch | 2000 | 1.21 UAD (USA) | `code1d` | `./code1d` | Playable |
-| Code One Dispatch | 2000 | 1.16 UAB (USA) | `code1db` | `./code1db` | Playable |
-| Jurassic Park III | 2001 | EBC (Europe) | `jpark3` | `./jpark3` | Playable |
-| Jurassic Park III | 2001 | UBC (USA) | `jpark3u` | `./jpark3u` | Boots and plays |
+| Game                           | Year | Version        | MAME Set     | Executable     | Status          |
+| ------------------------------ | ---- | -------------- | ------------ | -------------- | --------------- |
+| Thrill Drive 2                 | 2001 | EBB (Europe)   | `thrild2`    | `./td2`        | Playable        |
+| Thrill Drive 2                 | 2001 | JAA (Japan)    | `thrild2j`   | `./td2j`       | Boots and races |
+| Thrill Drive 2                 | 2001 | AAA (Asia)     | `thrild2a`   | `./td2a`       | Boots and races |
+| GTI Club: Corso Italiano       | 2000 | JAB (Japan)    | `gticlub2`   | `./gticlub2`   | Playable        |
+| Driving Party: Racing in Italy | 2000 | EAA (Europe)   | `gticlub2ea` | `./gticlub2ea` | Boots and races |
+| Xtrial Racing                  | 2002 | JAB (Japan)    | `xtrial`     | `./xtrial`     | Playable        |
+| Code One Dispatch              | 2000 | 1.21 UAD (USA) | `code1d`     | `./code1d`     | Playable        |
+| Code One Dispatch              | 2000 | 1.16 UAB (USA) | `code1db`    | `./code1db`    | Playable        |
+| Jurassic Park III              | 2001 | EBC (Europe)   | `jpark3`     | `./jpark3`     | Playable        |
+| Jurassic Park III              | 2001 | UBC (USA)      | `jpark3u`    | `./jpark3u`    | Boots and plays |
 
 ## Caveats, Packaging Risks & AI Governance Note
 
@@ -75,4 +76,4 @@ Based on MAME's `konami/viper.cpp` and arcade preservation records:
 ## Follow-Up Queue Items
 
 - Evaluate `konami-viper-recomp`'s `android/` and `ios/` build pipelines and cross-platform Internet link protocol for ROC Arcade mobile cabinet-linking patterns.
-- Track Konami Viper unported titles (e.g., *Silent Scope EX* / *Sogeki*, `GKA13`) and hardware renderer parity against MAME's `voodoo` core.
+- Track Konami Viper unported titles (e.g., _Silent Scope EX_ / _Sogeki_, `GKA13`) and hardware renderer parity against MAME's `voodoo` core.

@@ -51,8 +51,14 @@ fn styled_rows_merges_runs_and_sanitizes_line_breaks() {
 
 #[test]
 fn styled_rows_returns_none_for_malformed_or_non_screen_surfaces() {
-    assert_eq!(styled_rows(&json!({ "kind": "text", "lines": ["hi"] })), None);
-    assert_eq!(styled_rows(&json!({ "kind": "screen", "width": 0, "height": 1, "cells": [] })), None);
+    assert_eq!(
+        styled_rows(&json!({ "kind": "text", "lines": ["hi"] })),
+        None
+    );
+    assert_eq!(
+        styled_rows(&json!({ "kind": "screen", "width": 0, "height": 1, "cells": [] })),
+        None
+    );
     assert_eq!(
         styled_rows(&json!({
             "kind": "screen",

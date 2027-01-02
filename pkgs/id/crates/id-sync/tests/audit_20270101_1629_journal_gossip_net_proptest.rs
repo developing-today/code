@@ -21,14 +21,17 @@ fn protocol_constants_are_well_formed() {
     assert_eq!(JOURNAL_GOSSIP_ALPN, b"/id-journal-gossip/1");
     assert!(MAX_TURNS >= 2);
     assert!(MAX_MESSAGES_PER_TURN >= 1);
-    assert_eq!(ExchangeTally::default(), ExchangeTally {
-        turns: 0,
-        sent: 0,
-        received: 0,
-        admitted: 0,
-        refused: 0,
-        rejected: 0,
-    });
+    assert_eq!(
+        ExchangeTally::default(),
+        ExchangeTally {
+            turns: 0,
+            sent: 0,
+            received: 0,
+            admitted: 0,
+            refused: 0,
+            rejected: 0,
+        }
+    );
 }
 
 proptest! {

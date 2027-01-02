@@ -52,7 +52,7 @@ When `DP = 1` is configured on a PE, recovering from a node or link failure avoi
 
 ## Schedule Registry Cross-Reference
 
-Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `740027eb6414`; Surface 4 currently lists 95 of 96 scheduled workflows in `.github/workflows/`):
+Recurring schedule ownership and drift governance are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `92cc5a45500a`; Surface 4 `L734–L845` lists 98/98 active cron workflows across 193 `.github/workflows/*.yml` files, including `.github/workflows/id-mark-assets.yml` at `L845`):
 
 - [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`): scheduled at `17 8 * * *` (UTC) with `workflow_dispatch`.
 - [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`): scheduled at `17 7 * * *` (UTC) with `workflow_dispatch`.

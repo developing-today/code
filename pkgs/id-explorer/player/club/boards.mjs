@@ -87,6 +87,16 @@ function mill(c, x, y, tilt) {
 }
 
 function morris(c, lines) {
+  // The guest now includes spoken/typed row labels ("a  ", "b  ", "c  ").
+  // Preserve the older unlabelled format, and fall back to the text board
+  // rather than paint incorrect stones if the grid contract changes.
+  const rows = [0,1,2].map(row => {
+    const text = lines[2+2*row] ?? "";
+    const prefix = "abc"[row]+"  ";
+    return (text.startsWith(prefix) ? text.slice(prefix.length) : text).split("--");
+  });
+  if (rows.some(row => row.length !== 3 || row.some(cell => !/^(?:\[[.ABab]\]| [.ABab] )$/.test(cell))) ||
+      rows.flat().filter(cell=>cell.startsWith("[")).length !== 1) return false;
   slab(c,0,0,480,288,0,fade(c,0,237,"#824773","#ffae6c"));
   oval(c,428,66,26,26,"#ffe699");
   hills(c,181,"#764860");
@@ -116,7 +126,7 @@ function morris(c, lines) {
   }
   for (let i=0; i<9; i++) {
     const col=i%3, row=Math.floor(i/3), x=137+103*col, y=51+89*row;
-    const cell=lines[2+2*row].slice(5*col,5*col+3);
+    const cell=rows[row][col];
     const mark=cell[1], side=mark.toUpperCase();
     figure(c,"stone",side,x,y-4,51,46,cell[0]==="[");
     oval(c,x,y+2,20,20,"#f4ba78");
@@ -185,8 +195,10 @@ function pebbles(c,lines) {
   return [2,3];
 }
 
-function lantern(c,x,y,owner) {
-  figure(c,"lamp",owner,x,y,42);
+function lantern(c,x,y,owner,scale=1) {
+  figure(c,"lamp",owner,x,y,42*scale);
+  c.save(); c.translate(x,y); c.scale(scale,scale);
+  x=0; y=0;
   const lit=Boolean(silk[owner]);
   const paint=lit ? silk[owner] : "#545379";
   const trim=lit ? shade[owner] : "#343553";
@@ -203,9 +215,38 @@ function lantern(c,x,y,owner) {
   oval(c,x,y,23,23,paint);
   oval(c,x,y,15,23,lit ? "#fff2ba" : "#7b7799");
   label(c,lit ? owner : "·",x,y,21,ink);
+  c.restore();
 }
 
 function festival(c,lines) {
+  // The guest renders alternating post/edge rows followed by a sidebar.
+  // Derive geometry from the declared preset and validate before painting.
+  const header=/^LANTERN BOXES(?: \[([345])x\1\b[^\]]*\]|\s+(?!\[))/.exec(lines[0]??"");
+  if (!header) return false;
+  const dim=Number(header[1]??3)-1, width=3+6*dim;
+  const edge=/^(?:\[[.AB]\]| \. |\(\?\)|-[AB]-|\|[AB]\|)$/;
+  function parseAt(start) {
+    const rows=[];
+    for(let r=0;r<=2*dim;r++) {
+      const raw=lines[start+r]??"", text=raw.slice(0,width), horizontal=r%2===0;
+      if(text.length!==width || (raw.length>width && !raw.slice(width).startsWith(" | "))) return;
+      const cells=[], boxes=[];
+      for(let k=0;k<dim+(horizontal?0:1);k++) {
+        const i=6*k+(horizontal?3:0), cell=text.slice(i,i+3);
+        if(!edge.test(cell) || (horizontal?cell[0]==="|":cell[0]==="-")) return;
+        cells.push(cell);
+      }
+      for(let k=0;k<dim+(horizontal?1:0);k++) {
+        if(horizontal) { if(text.slice(k*6,k*6+3)!==" + ") return; }
+        else { const box=text.slice(k*6+3,k*6+6); if(!/^ [.AB!] $/.test(box)) return; boxes.push(box[1]); }
+      }
+      rows.push({cells,boxes});
+    }
+    if(rows.flatMap(r=>r.cells).filter(c=>c[0]==="[").length===1) return rows;
+  }
+  const candidates=lines.map((_,i)=>({i,rows:parseAt(i)})).filter(x=>x.rows);
+  if(candidates.length!==1) return false;
+  const {i:start,rows}=candidates[0], sx=260/dim, sy=220/dim, scale=2/dim;
   slab(c,0,0,480,288,0,fade(c,0,288,"#171e49","#773864"));
   for (let i=0;i<64;i++) oval(c,i*73%480,i*37%190,i%3===0?1.5:1,1,"#ffedc7");
   oval(c,50,53,21,21,"#fff0c5");
@@ -219,16 +260,15 @@ function festival(c,lines) {
     }
   }
   slab(c,87,11,306,266,28,"#121631dc");
-  for (let r=0;r<2;r++) for (let k=0;k<2;k++) {
-    lantern(c,175+k*130,89+r*110,lines[3+2*r][4+k*6]);
+  for (let r=0;r<dim;r++) for (let k=0;k<dim;k++) {
+    lantern(c,110+(k+.5)*sx,34+(r+.5)*sy,rows[2*r+1].boxes[k],scale);
   }
-  for (let row=0;row<5;row++) {
+  for (let row=0;row<rows.length;row++) {
     const horizontal=row%2===0;
-    for (let k=0;k<(horizontal?2:3);k++) {
-      const x=110+k*130, y=34+Math.floor(row/2)*110;
-      const dx=horizontal?130:0, dy=horizontal?0:110;
-      const start=k*6+(horizontal?3:0);
-      const cell=lines[2+row].slice(start,start+3);
+    for (let k=0;k<rows[row].cells.length;k++) {
+      const x=110+k*sx, y=34+Math.floor(row/2)*sy;
+      const dx=horizontal?sx:0, dy=horizontal?0:sy;
+      const cell=rows[row].cells[k];
       const selected=cell[0]==="[", light=silk[cell[1]];
       figure(c,"edge",cell[1],x+dx/2,y+dy/2,dx||20,dy||20,selected);
       const paint=light || (selected ? gold : "#716895");
@@ -243,17 +283,17 @@ function festival(c,lines) {
         oval(c,x+dx/2,y+dy/2,11,11,paint);
         label(c,cell[1],x+dx/2,y+dy/2,14,ink);
       }
-      if (selected) focus(c,x+dx/2,y+dy/2,horizontal?96:28,horizontal?28:77);
+      if (selected) focus(c,x+dx/2,y+dy/2,horizontal?sx-22:28,horizontal?28:sy-22);
     }
   }
-  for (let i=0;i<9;i++) {
-    const x=110+i%3*130,y=34+Math.floor(i/3)*110;
+  for (let i=0;i<(dim+1)**2;i++) {
+    const x=110+i%(dim+1)*sx,y=34+Math.floor(i/(dim+1))*sy;
     oval(c,x,y+3,13,13,"#080f26");
     oval(c,x,y,12,12,"#ab644e");
     oval(c,x,y,9,9,"#ffc77b");
     oval(c,x-1,y-2,5,5,"#fff2cc");
   }
-  return [2,6];
+  return [start,start+rows.length-1];
 }
 
 function pawn(c,x,y,side) {

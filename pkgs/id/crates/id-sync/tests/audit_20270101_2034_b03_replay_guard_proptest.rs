@@ -1,6 +1,12 @@
 //! Property-based tests for federation slice `b03_replay_guard`.
 
-#[allow(dead_code, missing_docs, clippy::all, clippy::pedantic, clippy::nursery)]
+#[allow(
+    dead_code,
+    missing_docs,
+    clippy::all,
+    clippy::pedantic,
+    clippy::nursery
+)]
 #[path = "../src/federation/slices/b03_replay_guard.rs"]
 mod b03;
 

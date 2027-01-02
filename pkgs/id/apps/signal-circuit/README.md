@@ -69,7 +69,7 @@ Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Gam
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` | 8 line-mode hosts; [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` (`game/Game.roc:108-113`) |
 | `[platforms].default_surface` / `line_mode` | `"text"` / `true`                                                                                         | Escape-free line-mode text views (`<= 78` cols)                                                            |
 | `[platforms].wasm_bundle`                   | `"web/signal-circuit-web.wasm"`                                                                           | Built via [`web/build.sh`](web/build.sh) -> [`build-midway.sh`](../../scripts/build-midway.sh)             |
-| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `wants =                                                                                                   | _m  | "{}"` (`game/Game.roc:1574-1575`, verified by `expect`#28 at`game/Game.roc:2200-2216`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                                                                           | `wants = \|_m\| "{}"` (`game/Game.roc:1575`, verified by `expect` #28 at `game/Game.roc:2200-2216`); conforms to [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) |
 
 ## Verification
 
@@ -77,3 +77,13 @@ Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Gam
 roc test pkgs/id/apps/signal-circuit/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app signal-circuit
 ```
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-000606z` (2027-01-02T00:06:06Z / 2027-01-01T18:06:06-06:00)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T00:06:06Z|2027-01-01T18:06:06-06:00`
+- **Base SHA:** `eeb891f7e24a7fb888bd1ecd81d0065652eba71b`
+- **Parity:** `id = "signal-circuit"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:1575`, `29` inline `expect` checks in `game/Game.roc`.
+- **Notes:** Fixed broken Markdown table row caused by unescaped pipe characters in `wants = |_m| "{}"` cell; no semantic drift between app.toml and game/Game.roc.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

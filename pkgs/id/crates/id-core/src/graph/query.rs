@@ -1495,7 +1495,7 @@ fn run_source_inner(
                     single = [*g.as_bytes()];
                     &single[..]
                 }
-                None => &readable[..],
+                None => &readable,
             };
             let start_g = match bound {
                 Some(b) if *tight => graphs

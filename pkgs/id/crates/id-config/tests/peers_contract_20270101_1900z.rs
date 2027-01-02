@@ -113,9 +113,18 @@ fn peer_entry_grants_validity_and_timeout_precedence() {
     assert_eq!(entry.override_count(), 2);
 
     // Precedence: per-operation override -> per-peer timeout -> fanout default.
-    assert_eq!(entry.effective_timeout_ms(PeerOperation::QueryOut, 5_000), 750);
-    assert_eq!(entry.effective_timeout_ms(PeerOperation::SyncAccept, 5_000), 2_500);
-    assert_eq!(entry.effective_timeout_ms(PeerOperation::SyncSend, 5_000), 2_500);
+    assert_eq!(
+        entry.effective_timeout_ms(PeerOperation::QueryOut, 5_000),
+        750
+    );
+    assert_eq!(
+        entry.effective_timeout_ms(PeerOperation::SyncAccept, 5_000),
+        2_500
+    );
+    assert_eq!(
+        entry.effective_timeout_ms(PeerOperation::SyncSend, 5_000),
+        2_500
+    );
 
     let no_peer_timeout = PeerEntry {
         timeout_ms: None,
