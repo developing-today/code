@@ -49,6 +49,23 @@ execution or replay, and a bundle that states no profile is a legacy
 bundle, admitted under the same legacy rule as a guest without the
 version getter.
 
+## Native worker startup profile
+
+The `x64musl` native worker uses the same pinned profile before it initializes
+the linked Roc app. Before `OP_INIT`, the host sends opcode `10`
+(`OP_STARTUP_PROFILE`) with an empty payload. A current worker replies with
+three consecutive big-endian `u32` values: Plaza ABI version, compiler-dialect
+version, and state-codec version. The host compares them with its pinned
+`program_bundle` profile and refuses a mismatch before init, update, or
+restore; the diagnostic names the field and expected and actual values.
+
+Workers built before opcode 10 return the ordinary empty unsupported response.
+The host drops that probe process, starts a fresh worker, and continues using
+the established legacy protocol without claiming that the profile was
+verified. A success reply with a malformed profile or any version mismatch is
+an error, not a legacy fallback. This optional query does not change Plaza ABI
+v1 or require raw cartridge source changes.
+
 ## Viewer projection contract (pre-v2)
 
 `id_worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
