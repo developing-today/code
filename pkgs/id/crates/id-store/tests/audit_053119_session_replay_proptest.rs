@@ -6,9 +6,7 @@
 //! - Empty input and segment-sequence gap detection
 //! - Fork, header change, signer change, broken predecessor link, out-of-order timestamp, and frame-count overflow rejection
 
-use id_store::session_checkpoint::{
-    MacScope, SegmentCheckpoint, SessionCheckpoint, SessionHeader,
-};
+use id_store::session_checkpoint::{MacScope, SegmentCheckpoint, SessionCheckpoint, SessionHeader};
 use id_store::session_replay::{CheckpointEvent, ReplayError, replay_session};
 use p2panda_core::{Hash, SigningKey, VerifyingKey};
 use proptest::prelude::*;

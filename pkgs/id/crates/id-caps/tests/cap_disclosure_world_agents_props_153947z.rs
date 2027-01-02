@@ -29,11 +29,8 @@ use proptest::prelude::*;
 const KNOWN_CAPS: &[&str] = &["time.now", "chat.say", "random.u64", "http.fetch"];
 
 fn arb_known_caps() -> impl Strategy<Value = BTreeSet<String>> {
-    prop::collection::btree_set(0usize..KNOWN_CAPS.len(), 0..=KNOWN_CAPS.len()).prop_map(|idxs| {
-        idxs.into_iter()
-            .map(|i| KNOWN_CAPS[i].to_owned())
-            .collect()
-    })
+    prop::collection::btree_set(0usize..KNOWN_CAPS.len(), 0..=KNOWN_CAPS.len())
+        .prop_map(|idxs| idxs.into_iter().map(|i| KNOWN_CAPS[i].to_owned()).collect())
 }
 
 fn make_grant(agent_key: [u8; 32], world: &str, ceiling_world: &str, role: &str) -> RoleGrant {

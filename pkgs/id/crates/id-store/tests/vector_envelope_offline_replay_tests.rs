@@ -48,8 +48,8 @@ fn build_body(
 ) -> Result<Body, String> {
     let payload_id = PayloadId::of(profile, payload)
         .map_err(|err| format!("failed to construct PayloadId: {err}"))?;
-    let payload_length = u64::try_from(payload.len())
-        .map_err(|err| format!("payload length overflow: {err}"))?;
+    let payload_length =
+        u64::try_from(payload.len()).map_err(|err| format!("payload length overflow: {err}"))?;
     Ok(Body {
         domain: domain.to_owned(),
         context,
@@ -64,11 +64,7 @@ fn build_body(
     })
 }
 
-fn sign_envelope(
-    key: &SigningKey,
-    body: Body,
-    payload: &[u8],
-) -> Result<Envelope, String> {
+fn sign_envelope(key: &SigningKey, body: Body, payload: &[u8]) -> Result<Envelope, String> {
     Envelope::sign(body, payload.to_vec(), key)
         .map_err(|err| format!("failed to sign envelope: {err}"))
 }
@@ -258,7 +254,8 @@ fn offline_replay_enforces_restricted_profile_dispatch_and_payload_budget() -> T
 }
 
 #[test]
-fn offline_replay_rejects_pipe_injection_and_empty_fields_across_all_pipeline_slots() -> TestResult {
+fn offline_replay_rejects_pipe_injection_and_empty_fields_across_all_pipeline_slots() -> TestResult
+{
     let base = sample_pipeline();
     let invalid_pipelines = [
         PipelineIdentity {
@@ -387,8 +384,8 @@ fn offline_replay_registration_idempotence_and_cache_eviction_fail_closed() -> T
         HashProfile::RawBlake3_256,
     )?;
     let env = sign_envelope(&key, body, payload)?;
-    let digest = envelope_digest(&env)
-        .ok_or_else(|| "expected canonical envelope digest".to_owned())?;
+    let digest =
+        envelope_digest(&env).ok_or_else(|| "expected canonical envelope digest".to_owned())?;
     let artifact = derived_artifact(&env, content, 1, pipeline)
         .ok_or_else(|| "expected derived artifact".to_owned())?;
 
@@ -436,8 +433,7 @@ fn offline_replay_duplicate_completion_is_idempotent_and_newer_version_replaces_
     let content = [0x71u8; 32];
 
     let payload_v1 = b"vector-bytes-version-1";
-    let ctx_v1 = pipeline_context(&pipeline, 1)
-        .ok_or_else(|| "expected v1 context".to_owned())?;
+    let ctx_v1 = pipeline_context(&pipeline, 1).ok_or_else(|| "expected v1 context".to_owned())?;
     let env_v1 = sign_envelope(
         &key,
         build_body(
@@ -473,8 +469,7 @@ fn offline_replay_duplicate_completion_is_idempotent_and_newer_version_replaces_
 
     // Completing source_version = 2 replaces the stored record for (content, pipeline).
     let payload_v2 = b"vector-bytes-version-2-updated";
-    let ctx_v2 = pipeline_context(&pipeline, 2)
-        .ok_or_else(|| "expected v2 context".to_owned())?;
+    let ctx_v2 = pipeline_context(&pipeline, 2).ok_or_else(|| "expected v2 context".to_owned())?;
     let env_v2 = sign_envelope(
         &key,
         build_body(

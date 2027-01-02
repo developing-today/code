@@ -240,17 +240,11 @@ proptest! {
 // merge-candidate). Main uses a #[path] include, patch used the public id_sync API; patch types aliased Div* and helpers div_* (arb_reason collided) so the two type universes do not collide.
 
 use id_sync::federation::slices::b02_key_revocation::{
-    AffectCause as DivAffectCause,
-    Decision as DivDecision,
-    DenyReason as DivDenyReason,
-    HistoricalValidity as DivHistoricalValidity,
-    RecordStatus as DivRecordStatus,
-    RevalidationEvidence as DivRevalidationEvidence,
-    RevalidationMethod as DivRevalidationMethod,
-    RevocationError as DivRevocationError,
-    RevocationReason as DivRevocationReason,
-    RevocationRecord as DivRevocationRecord,
-    RevocationRegistry as DivRevocationRegistry,
+    AffectCause as DivAffectCause, Decision as DivDecision, DenyReason as DivDenyReason,
+    HistoricalValidity as DivHistoricalValidity, RecordStatus as DivRecordStatus,
+    RevalidationEvidence as DivRevalidationEvidence, RevalidationMethod as DivRevalidationMethod,
+    RevocationError as DivRevocationError, RevocationReason as DivRevocationReason,
+    RevocationRecord as DivRevocationRecord, RevocationRegistry as DivRevocationRegistry,
     RevocationSubject as DivRevocationSubject,
 };
 
