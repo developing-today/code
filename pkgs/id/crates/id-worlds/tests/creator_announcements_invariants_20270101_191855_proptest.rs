@@ -209,16 +209,15 @@ proptest! {
         let mut accept = AcceptDelivery::default();
         let delivered = log.evaluate(deliver_at, &subjects, &mut accept, None);
         prop_assert_eq!(delivered, Ok(vec![EvaluationOutcome::Delivered { id: id.clone() }]));
-        prop_assert_eq!(accept.delivered, vec![id.clone()]);
+        let expected_delivered = vec![id.clone()];
+        prop_assert_eq!(&accept.delivered, &expected_delivered);
         if let Some(entry) = log.get(&id) {
-            prop_assert_eq!(
-                entry.state,
-                AnnouncementState::Fired {
-                    fired_at_ms: fire_at,
-                    late_by_ms: late_by,
-                    delivered_at_ms: Some(deliver_at),
-                }
-            );
+            let expected_state = AnnouncementState::Fired {
+                fired_at_ms: fire_at,
+                late_by_ms: late_by,
+                delivered_at_ms: Some(deliver_at),
+            };
+            prop_assert_eq!(&entry.state, &expected_state);
             prop_assert_eq!(entry.state.name(), "fired and delivered");
         }
 
