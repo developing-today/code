@@ -1093,17 +1093,19 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
     owned=false
   }
+  let entering=false
   async function enter(){
     cabinetFull=true
     applyCabinetFull()
-    if(!document.fullscreenElement&&document.fullscreenEnabled&&dialog.requestFullscreen){
-      try{
-        await dialog.requestFullscreen()
-        owned=nativeCabinet()
-        hadNative=owned
-        if(disposed)leave()
-      }catch{} // Denied: CSS cabinet-fullscreen still fills the viewport.
-    }
+    if(entering||document.fullscreenElement||!document.fullscreenEnabled||!dialog.requestFullscreen){update();return}
+    entering=true
+    try{
+      await dialog.requestFullscreen()
+      owned=nativeCabinet()
+      hadNative=owned
+      if(disposed)leave()
+    }catch{} // Denied (no live gesture): CSS fills viewport; next gesture retries via onGesture.
+    finally{entering=false}
     update()
   }
   function windowCabinet(){
@@ -1742,7 +1744,14 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   if(frame&&globalThis.addEventListener)globalThis.addEventListener('message',onCabinetMessage)
   // A real user gesture ends any consecutive-capture run: the cap only
   // stops back-to-back captures with no interaction in between.
-  const onGesture=()=>backCapture.gesture()
+  const onGesture=()=>{
+    backCapture.gesture()
+    // Launch often happens after the opening gesture's activation expires
+    // (walk-to arrival, async catalog), so native fullscreen was denied and
+    // games sat windowed under browser chrome. Retry on the first real
+    // gesture inside the cabinet; Window/Esc set cabinetFull=false first.
+    if(cabinetFull&&!disposed&&!document.fullscreenElement)enter()
+  }
   document.addEventListener?.('pointerdown',onGesture,true)
   document.addEventListener?.('keydown',onGesture,true)
   // Game options live in the … overflow, not as a button row over the game.
@@ -1845,7 +1854,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     leave()
   })
   // Opening an app defaults to cabinet fullscreen. Native fullscreen is
-  // requested on the dialog when nothing is fullscreen yet and the opening
-  // gesture is still active; inside fullscreen Super the CSS fill applies.
-  if(cabinetFull&&navigator.userActivation?.isActive!==false)enter()
+  // requested on the dialog when nothing is fullscreen yet; if the opening
+  // gesture's activation already expired the request is denied and
+  // onGesture retries on the first pointer/key inside the cabinet.
+  if(cabinetFull)enter()
 }
