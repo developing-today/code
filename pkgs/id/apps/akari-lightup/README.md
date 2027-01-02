@@ -100,7 +100,7 @@ verifies `hash`, and falls back to `init(0)` on any failure.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/akari-lightup"`; 26 inline `expect` checks in `game/Game.roc`):
+Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/akari-lightup"`; 28 inline `expect` checks in `game/Game.roc`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/akari-lightup-web.wasm"`
@@ -110,13 +110,13 @@ Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_ge
 
 | Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.id` / `name` / `version`             | `akari-lightup` / `Akari Light Up` / `0.1.0`                                                                          | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L801`, `L829`; `26` inline `expect` checks)                                           |
+| `app.id` / `name` / `version`             | `akari-lightup` / `Akari Light Up` / `0.1.0`                                                                          | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L866`, `L894`; `28` col-0 `expect` checks `L1192–1432`)                               |
 | `app.primary_genre` / `genres`            | `puzzle` / `["puzzle", "logic"]`                                                                                      | Matches puzzle catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
-| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L15`) exposes `Game.program` (`game/Game.roc:69-79`)                                                            |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L15`) exposes `Game.program` (`game/Game.roc:71-81`)                                                            |
 | `interfaces.web`                          | `mode = "adapter"`, `route = "/akari-lightup"`                                                                        | [`web/main.roc`](web/main.roc) (`L8`) exposes `Game.program`; builds `web/akari-lightup-web.wasm`                                                        |
-| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:80-85`); standalone build scripts in `program/`, `web/`, `stdio/` |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:82-87`); standalone build scripts in `program/`, `web/`, `stdio/` |
 | `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
-| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in [`game/Game.roc`](game/Game.roc) (`L782-783`)                               |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_model\| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in [`game/Game.roc`](game/Game.roc) (`L798-799`)                               |
 
 ## Build and test
 
@@ -136,7 +136,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/akari-lightup/program/build.sh
 node pkgs/id/apps/akari-lightup/test-web.mjs
 ```
 
-[`game/Game.roc`](game/Game.roc) carries 26 inline `expect` assertions (with 0 in `game/main.roc` and the three platform entrypoints). [`test-web.mjs`](test-web.mjs) is a lockstep JavaScript port of `game/Game.roc` (level,
+[`game/Game.roc`](game/Game.roc) carries 28 col-0 inline `expect` assertions (with 0 in `game/main.roc` and the three platform entrypoints). [`test-web.mjs`](test-web.mjs) is a lockstep JavaScript port of `game/Game.roc` (level,
 budget, cursor, hints, grade, buttons, messages, records, and view included):
 it plays random sessions on five seeds — bulbs, marks, cursor buttons, hints,
 resets, skips, junk, and clicks — places the hidden bulbs to win, escalates,
@@ -147,7 +147,7 @@ every command.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program` at `game/Game.roc:69-79`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
+  (`Game.program` at `game/Game.roc:71-81`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
@@ -155,11 +155,11 @@ every command.
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program` at `game/Game.roc:80-85`) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform (built as `x64musl` by `stdio/build.sh`)
+  (`Game.stdio_program` at `game/Game.roc:82-87`) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform (built as `x64musl` by `stdio/build.sh`)
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc:69-79` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (`game/Game.roc:782-783`), conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) ([`app.toml`](app.toml) `app.toml:22-23`: `purity = "pure"`, `permissions = []`).
+- **Capabilities (`wants`)**: `game/Game.roc:71-81` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (`game/Game.roc:798-799`), conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) ([`app.toml`](app.toml) `app.toml:22-23`: `purity = "pure"`, `permissions = []`).
 
 ## Scheduled CI coverage
 
@@ -168,12 +168,12 @@ Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](.
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
 
-### Manifest (`app.toml`) Audit
+### Latest Manifest (`app.toml`) Audit Log
 
-- **Run:** `20270102-130832z` (`2027-01-02T13:08:32Z` / `2027-01-02T07:08:32-06:00`)
+- **Run:** `20270102-171700z` (`2027-01-02T17:17:00Z` / `2027-01-02T11:17:00-06:00`)
 - **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
-- **Selection seed:** `Gemini|2027-01-02T13:08:32Z`
-- **Base SHA:** `98467c849b00cca941cab0c02a832903e01b335e`
-- **Parity:** `id = "akari-lightup"`, `name = "Akari Light Up"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `purity = "pure"`, `permissions = []`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/akari-lightup-web.wasm"`; verified against `game/Game.roc` (1,259 lines, 26 col-0 `expect` checks at `L1038-1249`, `program` `L69-79`, `stdio_program` `L80-85`, `wants` `L782-783` returning `{"v":1,"subscribe":[],"requests":[]}`, `records` `L796-829` with `app_id: "akari-lightup"` at `L801,829`), platform entrypoints (`program/main.roc:15`, `web/main.roc:8`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
-- **Notes:** Zero semantic or schema drift found between `app.toml` and `game/Game.roc`.
+- **Selection seed:** `Gemini|2027-01-02T17:17:00Z`
+- **Base SHA:** `fa7052e9f50c04833019754ad60ee6a9b466543d`
+- **Parity:** `id = "akari-lightup"`, `name = "Akari Light Up"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `purity = "pure"`, `permissions = []`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/akari-lightup-web.wasm"`; verified against `game/Game.roc` (1,448 lines, 28 col-0 `expect` checks at `L1192-1432`, `program` `L71-81`, `stdio_program` `L82-87`, `wants` `L798-799` returning `{"v":1,"subscribe":[],"requests":[]}`, `records` `L812-813` wrapping `id_raw_records` via `Cohort.inject_fields_json` / `id_scale_records_score` with `app_id: "akari-lightup"` at `L866,894`, `snapshot` `L1032-1033`, `restore` `L1121-1122`), platform entrypoints (`program/main.roc:15`, `web/main.roc:8`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
+- **Notes:** Zero semantic or schema drift found between `app.toml` and `game/Game.roc`; refreshed line references, `Cohort` difficulty wrappers, and col-0 `expect` count (`26 -> 28`).
 - **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).
