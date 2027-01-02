@@ -281,3 +281,7 @@ proptest! {
         }
     }
 }
+
+// ABI.md drift audit (2027-01-02T18:27:06Z, base a12c9b0da6a7, model Gemini):
+// Pure-Rust proptest suite for id_worlds::world::native_handoff (HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeTransportError, native_socket_path). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.
