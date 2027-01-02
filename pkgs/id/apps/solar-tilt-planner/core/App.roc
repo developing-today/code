@@ -375,34 +375,8 @@ try_workspace = |model, words| match Commands.arg(words, 0) {
         } else {
             Ok({ ..model, ok: Bool.False, message: "Usage: compare" })
         }
-    "undo" =>
-        if List.len(words) == 1 {
-            Ok(match Workspace.undo(model.workspace) {
-                Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-                Ok(ws) =>
-                    if Str.is_empty(ws.active.input) {
-                        load_active_fields(model, ws, "Undid to empty state.")
-                    } else {
-                        load_active_fields(model, ws, "Undid to: ${ws.active.input}")
-                    }
-            })
-        } else {
-            Ok({ ..model, ok: Bool.False, message: "Usage: undo" })
-        }
-    "redo" =>
-        if List.len(words) == 1 {
-            Ok(match Workspace.redo(model.workspace) {
-                Err(_) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-                Ok(ws) =>
-                    if Str.is_empty(ws.active.input) {
-                        load_active_fields(model, ws, "Redid to empty state.")
-                    } else {
-                        load_active_fields(model, ws, "Redid to: ${ws.active.input}")
-                    }
-            })
-        } else {
-            Ok({ ..model, ok: Bool.False, message: "Usage: redo" })
-        }
+    "undo" => Ok(WorkspaceModes.undo(model, words, load_active_fields))
+    "redo" => Ok(WorkspaceModes.redo(model, words, load_active_fields))
     "seasons" =>
         if List.len(words) == 1 {
             Ok({ ..model, mode: Seasons, ok: Bool.True, message: "Seasonal tilt and noon altitude estimates." })

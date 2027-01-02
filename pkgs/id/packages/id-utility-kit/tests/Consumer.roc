@@ -790,3 +790,24 @@ expect {
     and WorkspaceModes.presets_message(one, "ignored") == "Showing 1 saved preset(s)."
     and WorkspaceModes.presets_message(two, "ignored") == "Showing 2 saved preset(s)."
 }
+
+## Direct and dispatched undo/redo use the same restore, arity and state.
+expect {
+    base = { workspace: Workspace.initial(8), mode: History, ok: Bool.True, message: "before" }
+    one = { ..base, workspace: Workspace.commit(base.workspace, { input: "first", summary: "1" }) }
+    two = { ..one, workspace: Workspace.commit(one.workspace, { input: "second", summary: "2" }) }
+    undone = WorkspaceModes.undo(two, ["undo"], modes_restore)
+    empty = WorkspaceModes.undo(one, ["undo"], modes_restore)
+    redone = WorkspaceModes.redo(undone, ["redo"], modes_restore)
+    bad = WorkspaceModes.undo(two, ["undo", "extra"], modes_restore)
+    nope = WorkspaceModes.redo(two, ["redo"], modes_restore)
+    absent = WorkspaceModes.undo(base, ["undo"], modes_restore)
+    undone == modes_run(two, ["undo"]) and undone.ok and undone.mode == History
+        and undone.message == "Undid to: first" and undone.workspace.active.input == "first"
+        and empty.message == "Undid to empty state." and empty.workspace.active.input == ""
+        and redone == modes_run(undone, ["redo"]) and redone.message == "Redid to: second"
+        and redone.workspace.active.input == "second"
+        and bad == { ..two, ok: Bool.False, message: "Usage: undo" }
+        and nope == { ..two, ok: Bool.False, message: "Nothing to redo." }
+        and absent == { ..base, ok: Bool.False, message: "Nothing to undo." }
+}
