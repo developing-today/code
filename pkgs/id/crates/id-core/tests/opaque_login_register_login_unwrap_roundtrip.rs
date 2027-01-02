@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T14:14:33Z, base 0126da795ae2): pure-Rust integration
+// test for id_core::opaque_login (OpaqueServer, client_registration_start,
+// client_login_start, AuthAccount). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
