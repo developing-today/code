@@ -197,7 +197,8 @@ export class DraftPersistenceNotice {
     return ++this.generation;
   }
 
-  clear(): void {
+  clear(attempt?: number): void {
+    if (attempt !== undefined && attempt !== this.generation) return;
     ++this.generation;
     this.doc.querySelector("[data-id-draft-persistence-notice]")?.remove();
   }
