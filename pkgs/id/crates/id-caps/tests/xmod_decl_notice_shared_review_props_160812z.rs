@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `declaration`, `cap_notice`, and
 //! `shared_review` invariants (`id-caps` audit 2026-12-24T16:08:12Z).
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use id_caps::cap_notice::{
