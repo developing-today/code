@@ -45,9 +45,12 @@ export const puzzles = {
         on,
       };
     });
+    const progress = r.phase === "done" ? "Solved! Choose Next for another puzzle"
+      : r.phase === "lost" ? "Lost. Choose Reset to retry or Next to skip"
+      : plural(items.filter(item => item.on).length, "line");
     return {
       cells: { columns, items, look: "masyu" },
-      status: `Puzzle ${r.puzzle} · ${plural(items.filter(item => item.on).length, "line")} · Strikes ${r.strikes}/${r.strike_limit} · Hints ${r.hints_puzzle}/${r.hint_limit}`,
+      status: `Puzzle ${r.puzzle} · ${progress} · Score ${r.score} · Strikes ${r.strikes}/${r.strike_limit} · Hints ${r.hints_puzzle}/${r.hint_limit}`,
       notes: [r.last_msg],
       guide: "Tap a gap to draw or erase a line. Make one loop. Go straight through white pearls and turn immediately before or after. Turn at black pearls and go straight on both sides.",
       groups: watching ? [] : [
