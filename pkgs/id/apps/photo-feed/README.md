@@ -40,12 +40,12 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app photo-feed
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`, `core/App.roc:135-145`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`, `core/App.roc:135-145`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, `plaza_abi_version() -> 1`, and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`, `core/App.roc:135-145`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:135-145`) targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -67,4 +67,10 @@ Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without
 
 ## Scheduled CI coverage
 
-Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `08:41 UTC` via `41 8 * * *` plus `workflow_dispatch`) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *` plus `workflow_dispatch`), and follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
+
+### Manifest (`app.toml`) Audit
+
+- **Audit run:** `2027-01-02T18:11:05Z` / `2027-01-02T12:11:05-06:00` (`origin/main` `07d249ffe1dc`; model: `Gemini (executing runtime exposes only the generic model name Gemini)`; seed: `Gemini|2027-01-02T18:11:05Z|2027-01-02T12:11:05-0600`; `compiled_by_producer: false`)
+- **Source parity (`core/App.roc`, 1,577 lines, 20 inline `expect` checks at `L1118-1571`):** `app.toml` identity, genres, 8 supported platforms, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/photo-feed-web.wasm"`, and standalone build scripts match source.
+- **Capability note:** `app.toml:23` declares `permissions = ["media", "blob.put"]`, while `core/App.roc:883-892` (`wants` / `id_raw_wants`) only subscribes to `["media"]` and always emits `"requests":[]` (no `blob.put` request emitted; tracked in series `EXPOSITION.md` and `PROPOSED_ISSUES.md`).
