@@ -467,7 +467,9 @@ async function tickLoop(
       const latestAgeMs = latest?.createdAtMs != null ? nowMs - latest.createdAtMs : null;
       const due = latestAgeMs === null || latestAgeMs >= intervalMs;
       const bootstrapDue =
-        state.bootstrap && (latestAgeMs === null || latestAgeMs >= BOOTSTRAP_MIN_AGE_MINUTES * 60_000);
+        pendingSkip === null &&
+        state.bootstrap &&
+        (latestAgeMs === null || latestAgeMs >= BOOTSTRAP_MIN_AGE_MINUTES * 60_000);
       if (!due && !bootstrapDue) {
         state.outcome = pendingSkip ?? "skipped-fresh";
         return state;

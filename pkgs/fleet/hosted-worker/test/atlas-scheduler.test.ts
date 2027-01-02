@@ -416,6 +416,47 @@ test("neuron loop fails closed when jobs carry no step data", async () => {
   assert.match(report.loops[0].failureRetryReason!, /no step data/);
 });
 
+test("bootstrap proof never bypasses the failure-retry bound", async () => {
+  const kv = new FakeKv();
+  const github = fakeGitHub([
+    run(50, "completed", "2027-01-02T15:50:00.000Z", { conclusion: "failure", updatedAt: "2027-01-02T15:55:00.000Z" }),
+    run(51, "completed", "2027-01-02T15:45:00.000Z", { conclusion: "failure", updatedAt: "2027-01-02T15:50:00.000Z" }),
+    run(52, "completed", "2027-01-02T15:40:00.000Z", { conclusion: "failure", updatedAt: "2027-01-02T15:45:00.000Z" }),
+  ]);
+  const report = await runAtlasScheduler(github, kv, NOW, "developing-today/code", [LOOP]);
+  assert.equal(report.loops[0].bootstrap, true);
+  // Age >=20m (the adoption-proof threshold) but < 360m interval.
+  assert.equal(report.loops[0].outcome, "skipped-failure-retry-exhausted");
+  assert.equal(github.dispatched.length, 0);
+});
+
+test("bootstrap proof never bypasses the neuron-cap guard", async () => {
+  const kv = new FakeKv();
+  const github = fakeGitHub(
+    [
+      run(53, "completed", "2027-01-02T15:50:00.000Z", {
+        conclusion: "failure",
+        updatedAt: "2027-01-02T15:55:00.000Z",
+      }),
+    ],
+    {
+      jobs: {
+        53: [
+          job(530, [
+            { name: "Fetch tokens through the secrets door OIDC grant", startedAt: "2027-01-02T15:51:00.000Z" },
+            { name: "Run tagging batch (retrieve pending, submit, retrieve)", startedAt: "2027-01-02T15:52:00.000Z" },
+          ]),
+        ],
+      },
+    },
+  );
+  const report = await runAtlasScheduler(github, kv, NOW, "developing-today/code", [NEURON_LOOP]);
+  assert.equal(report.loops[0].bootstrap, true);
+  // Age >=20m but < 360m interval; the batch step proves neurons may be spent.
+  assert.equal(report.loops[0].outcome, "skipped-neuron-cap");
+  assert.equal(github.dispatched.length, 0);
+});
+
 test("watchdog state records conclusion, failure streak and aggregate outlook", async () => {
   const kv = new FakeKv();
   const github = fakeGitHub([
