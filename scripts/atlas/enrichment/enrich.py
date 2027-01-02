@@ -659,7 +659,7 @@ def main(argv=None) -> int:
     p.add_argument("--max-neurons-per-run", type=int, default=2000)
     p.add_argument("--max-usd-per-run", type=float, default=0.0,
                    help="0 = free-allocation-only (neuron cap binds)")
-    p.add_argument("--min-confidence", type=float, default=0.55,
+    p.add_argument("--min-confidence", type=float, default=0.30,
                    help="kind/topic/sensitivity below this queue for review")
     p.add_argument("--raise-threshold", type=float, default=0.5,
                    help="secret-like/raise probability at/above this queues")
@@ -694,6 +694,10 @@ def main(argv=None) -> int:
 
     run_id = f"classify-{int(time.time())}"
     budget = {"neurons": 0, "usd": 0.0}
+    # Fair-share the caps across shards: a single shared budget lets
+    # the first shard consume the whole run and starve the rest
+    # forever (observed live 2027-01-02).
+    per_shard_neurons = max(1, -(-args.max_neurons_per_run // len(shards)))
     total = {"scanned": 0, "classified": 0, "failed": 0, "skipped_cap": 0,
              "low_confidence_queued": 0, "remaining": 0}
     by = {"by_kind": Counter(), "by_topic": Counter(),
@@ -703,7 +707,12 @@ def main(argv=None) -> int:
         if args.command == "census":
             print(json.dumps({"shard": name, **census(db)}))
             continue
-        stats = run_shard(db, args, run_id, budget)
+        shard_args = argparse.Namespace(**vars(args))
+        shard_args.max_neurons_per_run = per_shard_neurons
+        shard_budget = {"neurons": 0, "usd": 0.0}
+        stats = run_shard(db, shard_args, run_id, shard_budget)
+        budget["neurons"] += shard_budget["neurons"]
+        budget["usd"] += shard_budget["usd"]
         print(json.dumps({"shard": name, **stats}))
         for key in ("scanned", "classified", "failed", "skipped_cap",
                     "low_confidence_queued"):
@@ -712,8 +721,6 @@ def main(argv=None) -> int:
             total["remaining"] += stats["remaining"]
         for key in by:
             by[key].update(stats[key])
-        if stats["skipped_cap"]:
-            break
     if args.command == "run":
         print(json.dumps({
             "run_id": run_id, "dry_run": args.dry_run, "via": args.via,
