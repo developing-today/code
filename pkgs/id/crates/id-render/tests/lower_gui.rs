@@ -442,11 +442,20 @@ fn preference_override_requires_interactive_states() {
     let errors = lower_gui(&doc, &composed, &data).expect_err("default-only is incomplete");
     assert_eq!(errors.len(), 1);
     assert!(errors[0].message.contains(path));
-    for state in ["hover", "focus", "active", "disabled"] {
+    for state in ["hover", "focus", "active", "disabled", "error"] {
         assert!(errors[0].message.contains(state), "missing {state}");
     }
 
     data.overrides = vec![asset_def("grid-preview", "assets/grid", ALL_BUTTON_STATES)];
+    let errors = lower_gui(&doc, &composed, &data).expect_err("preferences also require error");
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains("missing: error"));
+
+    data.overrides = vec![asset_def(
+        "grid-preview",
+        "assets/grid",
+        &["default", "hover", "focus", "active", "disabled", "error"],
+    )];
     let (_, report) = lower_gui(&doc, &composed, &data).expect("complete state set is usable");
     assert_eq!(report.applied.len(), 1);
     assert_eq!(report.applied[0].element_path, path);

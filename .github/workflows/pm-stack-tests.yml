@@ -145,7 +145,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun test
-          bun run deploy -- --dry-run
+          ./node_modules/.bin/cf build
 
       - name: Test the PM Console Worker binding roster
         working-directory: pm-stack/console

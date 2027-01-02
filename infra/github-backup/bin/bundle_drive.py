@@ -14,9 +14,11 @@ so a bundle published by either leg has the same content address.
 import argparse
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 
 import bundle_cold
 from ghb_common import RUN_TIMEOUT_SECONDS, backup_root, load_plan, mirror_path
@@ -32,19 +34,40 @@ def _check_base(base):
             raise ValueError("base contains a control character")
 
 
+# A provider 429 can outlive rclone's own retry loop (#35496). Only the
+# immutable, content-addressed bundle and its readback use this helper.
+THROTTLE_DELAYS = (30, 90)
+THROTTLED = re.compile(r"\bHTTP(?:/\S+| response code| error)?[: ]+429\b", re.I)
+
+
 def _run_rclone(args):
-    try:
-        result = subprocess.run(
-            ["rclone", *args],
-            capture_output=True,
-            text=True,
-            timeout=RUN_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"rclone {' '.join(args)} timed out") from exc
-    if result.returncode != 0:
+    deadline = time.monotonic() + RUN_TIMEOUT_SECONDS
+    for attempt in range(len(THROTTLE_DELAYS) + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("Drive bundle transfer timed out")
+        try:
+            result = subprocess.run(
+                ["rclone", *args],
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Drive bundle transfer timed out") from exc
+        if result.returncode == 0:
+            return
         detail = result.stderr.strip() or result.stdout.strip()
-        raise RuntimeError(f"rclone {' '.join(args)} failed: {detail[:400]}")
+        if not THROTTLED.search(detail):
+            raise RuntimeError(f"rclone {' '.join(args)} failed: {detail[:400]}")
+        if attempt == len(THROTTLE_DELAYS):
+            break
+        delay = THROTTLE_DELAYS[attempt]
+        if time.monotonic() + delay >= deadline:
+            break
+        print(f"github-backup: Drive HTTP 429, retrying in {delay}s", file=sys.stderr)
+        time.sleep(delay)
+    raise RuntimeError("Drive bundle transfer failed: HTTP 429 within retry limit")
 
 
 def upload_repo(repo, root, base):

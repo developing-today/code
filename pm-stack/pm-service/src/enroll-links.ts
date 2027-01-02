@@ -8,10 +8,12 @@
 //   - Multi-arch (linux/darwin, x86_64/arm64) POSIX sh installer verifying
 //     system requirements and SHA-256 checksums before running `fleet enroll`.
 
+import { authorizePmRoute } from "./authz-gate.ts";
 import type { BrowserOAuthD1Database, BrowserOAuthD1Statement } from "./browser-oauth-storage.ts";
-import { mutationAllowed, loadBody, response } from "./mcpx-client-admin.ts";
+import { loadBody, response } from "./mcpx-client-admin.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import type { McpxClientRegistry } from "./mcpx-client-registry.ts";
+import { encodeQrMatrix, type QrMatrix } from "./qr-svg.ts";
 
 export const ENROLL_LINKS_API_PATH = "/api/enroll-links";
 export const ENROLL_LINK_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
@@ -63,6 +65,7 @@ export interface EnrollLinkView {
   curlUrl: string;
   browserUrl: string;
   curlCommand: string;
+  qrMatrix: QrMatrix;
 }
 
 const DDL = `CREATE TABLE IF NOT EXISTS pm_enroll_links (
@@ -115,6 +118,7 @@ function toView(row: EnrollLinkRecord): EnrollLinkView {
     curlUrl,
     browserUrl,
     curlCommand: `curl -fsSL ${curlUrl} | sh`,
+    qrMatrix: encodeQrMatrix(browserUrl),
   };
 }
 
@@ -122,7 +126,10 @@ function shEscape(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-export function renderMultiArchInstallerScript(link: EnrollLinkView, origin: string): string {
+export function renderMultiArchInstallerScript(
+  link: Omit<EnrollLinkView, "qrMatrix"> & Partial<Pick<EnrollLinkView, "qrMatrix">>,
+  origin: string,
+): string {
   const reqs = link.systemReqs ?? {};
   const allowedArches = (reqs.allowed_arches ?? []).join(" ");
   const requiredBins = (reqs.required_bins ?? []).join(" ");
@@ -237,7 +244,8 @@ export class EnrollLinksStore {
 
   private ready(): Promise<void> {
     this.readyPromise ??= (async () => {
-      const stmt = this.db.prepare(DDL) as BrowserOAuthD1Statement;
+      const prepared = this.db.prepare(DDL);
+      const stmt = (typeof prepared.bind === "function" ? prepared.bind() : prepared) as BrowserOAuthD1Statement;
       await stmt.all();
     })();
     return this.readyPromise;
@@ -283,7 +291,7 @@ export class EnrollLinksStore {
     maxUses?: number | null;
     ttlSeconds?: number;
   }): Promise<EnrollLinkView | null> {
-    const slug = (input.slug?.trim().toLowerCase() || randomSlug());
+    const slug = input.slug?.trim().toLowerCase() || randomSlug();
     if (!ENROLL_LINK_SLUG_RE.test(slug)) return null;
     const now = this.now();
     const ttl = Math.max(60, Math.min(Math.trunc(input.ttlSeconds ?? 86400), 30 * 86400));
@@ -350,6 +358,21 @@ export function matchPublicEnrollLinkPath(path: string): { slug: string; redeem:
   return m ? { slug: m[1]!, redeem: Boolean(m[2]) } : null;
 }
 
+function enrollMutationAllowed(req: Request, expectedOrigin: string): boolean {
+  const secFetchSite = req.headers.get("sec-fetch-site");
+  const originOk = req.headers.get("origin") === expectedOrigin;
+  const headerOk = req.headers.get("x-pm-mcpx-admin") === "1";
+  const fetchSiteOk = !secFetchSite || secFetchSite === "same-origin";
+  if (!originOk || !headerOk || !fetchSiteOk) return false;
+
+  const rawContentType = req.headers.get("content-type");
+  const mediaType = rawContentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (req.method === "DELETE") {
+    return rawContentType === null || rawContentType.trim() === "" || mediaType === "application/json";
+  }
+  return mediaType === "application/json";
+}
+
 export async function handleEnrollLinksAdmin(
   req: Request,
   principal: ResolvedPrincipal,
@@ -357,7 +380,9 @@ export async function handleEnrollLinksAdmin(
   db: BrowserOAuthD1Database,
   expectedOrigin: string,
 ): Promise<Response> {
-  if (!registry.canManage(principal)) return response({ error: "forbidden" }, 403);
+  if (!authorizePmRoute(principal, "pm:mcpx:admin", principal.bindingId).allowed || !registry.canManage(principal)) {
+    return response({ error: "forbidden" }, 403);
+  }
   const url = new URL(req.url);
   const store = new EnrollLinksStore(db);
 
@@ -366,7 +391,7 @@ export async function handleEnrollLinksAdmin(
     return response({ links });
   }
   if (req.method === "POST" && url.pathname === ENROLL_LINKS_API_PATH) {
-    if (!mutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
+    if (!enrollMutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
     const body = await loadBody(req);
     if (!body) return response({ error: "invalid_body" }, 400);
     const kind = body.kind === "host" ? "host" : "client";
@@ -398,7 +423,7 @@ export async function handleEnrollLinksAdmin(
     }
   }
   if (req.method === "DELETE" && url.pathname.startsWith(ENROLL_LINKS_API_PATH + "/")) {
-    if (!mutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
+    if (!enrollMutationAllowed(req, expectedOrigin)) return response({ error: "invalid_origin_or_header" }, 403);
     const slug = url.pathname.slice(ENROLL_LINKS_API_PATH.length + 1);
     const ok = await store.revoke(slug, principal.accountId, principal.bindingId);
     return ok ? response({ ok: true, revoked: slug }) : response({ error: "not_found" }, 404);

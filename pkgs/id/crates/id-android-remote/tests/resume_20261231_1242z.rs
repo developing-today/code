@@ -89,18 +89,19 @@ async fn resume_with_backoff_exhaustion_and_empty_budget() -> Result<(), Box<dyn
     let started = Instant::now();
     let mut callbacks = Vec::new();
 
-    let exhausted = match resume_with_backoff::<(), _, _>(
-        &custom_backoff,
-        |attempt| callbacks.push(attempt),
-        |attempt| async move {
-            Err(anyhow!("socket reset").context(format!("dial attempt {attempt}")))
-        },
-    )
-    .await
-    {
-        Err(e) => e,
-        Ok(()) => return Err(String::from("expected ResumeExhausted").into()),
-    };
+    let exhausted =
+        match resume_with_backoff::<(), _, _>(
+            &custom_backoff,
+            |attempt| callbacks.push(attempt),
+            |attempt| async move {
+                Err(anyhow!("socket reset").context(format!("dial attempt {attempt}")))
+            },
+        )
+        .await
+        {
+            Err(e) => e,
+            Ok(()) => return Err(String::from("expected ResumeExhausted").into()),
+        };
 
     assert_eq!(callbacks, vec![1, 2]);
     assert_eq!(started.elapsed(), Duration::from_millis(1_000));

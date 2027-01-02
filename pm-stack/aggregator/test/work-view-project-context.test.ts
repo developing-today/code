@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { importWithFixtureSource } from "./import-with-fixture-source.ts";
 import type { GhItem, ProjectPoolItem } from "../src/model.ts";
 import type { QueueSnapshot, QueueTask } from "../src/queue.ts";
 
@@ -15,11 +16,21 @@ import type { QueueSnapshot, QueueTask } from "../src/queue.ts";
 // high port so the import never collides with a live aggregator or a
 // sibling boot test, and default the fixture env so this file also
 // runs standalone.
-process.env.PM_AGG_SOURCE ??= "fixtures";
-process.env.PM_AGG_DEV ??= "1";
-process.env.PM_AGG_PORT ??= "49777";
-process.env.PM_AGG_FRESHNESS_PORT ??= "49778";
-const { buildProjectWorkViews, projectQueuePanelData } = await import("../src/server.ts");
+async function loadProjectViews() {
+  const defaults = {
+    PM_AGG_DEV: "1",
+    PM_AGG_PORT: "49777",
+    PM_AGG_FRESHNESS_PORT: "49778",
+  };
+  const changed = Object.entries(defaults).filter(([key]) => process.env[key] === undefined);
+  try {
+    for (const [key, value] of changed) process.env[key] = value;
+    return await importWithFixtureSource(() => import("../src/server.ts"));
+  } finally {
+    for (const [key] of changed) delete process.env[key];
+  }
+}
+const { buildProjectWorkViews, projectQueuePanelData } = await loadProjectViews();
 
 const FETCHED = Date.parse("2026-12-06T04:00:00.000Z");
 const GEN = "2026-12-06T04:00:00.000Z";

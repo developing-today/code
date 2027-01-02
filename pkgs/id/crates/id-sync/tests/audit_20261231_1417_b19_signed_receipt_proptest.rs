@@ -16,7 +16,7 @@ use id_sync::federation::slices::b19_signed_receipt::{
     ReceiptLedger, SignedReceipt, check_presence, verify,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
-    FreshnessWindow, IngressPath, IngestGate, SignerAuthorization, payload_digest, sign_envelope,
+    FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, payload_digest, sign_envelope,
 };
 use proptest::prelude::*;
 

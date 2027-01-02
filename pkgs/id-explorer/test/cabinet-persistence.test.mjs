@@ -626,3 +626,113 @@ test("oracle: G6 Catalog applyExternalPlacements and applyExternalArcadeLayout p
   assert.equal(cat.getArcadeLayout().slots[2], "warehouse-sim");
 });
 
+test("oracle: F16 Catalog maxHistoryRowId/historyAfterRowId and Catalog->SuperWorld /internal/cabinets/sync history mirroring with idempotent dedup", async (t) => {
+  const sqlite = await import("node:sqlite").catch(() => null);
+  if (!sqlite) return t.skip("Requires built-in sqlite");
+  const { SuperWorld } = await import("../super/world.mjs");
+
+  const db = catalogDb();
+  t.after(db.close);
+  const worldDb = new sqlite.DatabaseSync(":memory:");
+  t.after(() => worldDb.close());
+
+  const admin = await storeActor("issuer/admin", OWNER, OWNER);
+  const member = await storeActor("issuer/member", MEMBER, OWNER, MEMBER);
+  const callAdmin = makeCall(db, admin);
+  const callMember = makeCall(db, member);
+  const cat = storeCatalog(db);
+
+  // Snapshot before any mutation
+  const initialRowId = cat.maxHistoryRowId();
+  assert.equal(typeof initialRowId, "number");
+  assert.deepEqual(cat.historyAfterRowId(initialRowId), []);
+
+  // Publish an out-of-repo app -> creates new cabinet_location_history row
+  const pubRes = await callMember({
+    op: "publish",
+    listing: baseListing(member.id, "History Parity App"),
+    filename: "history-parity.html",
+    base64: Buffer.from("<h1>History Parity</h1>").toString("base64"),
+  });
+  assert.equal(pubRes.status, 200);
+  const pubBody = await pubRes.json();
+
+  const afterPublishRowId = cat.maxHistoryRowId();
+  assert.ok(afterPublishRowId > initialRowId, "maxHistoryRowId must advance after publish");
+  const publishDelta = cat.historyAfterRowId(initialRowId);
+  assert.ok(publishDelta.some((h) => h.id === pubBody.id && h.reason === "auto"));
+
+  // Admin moves cabinet via website API -> creates admin-move history row
+  const movePos = { x: 2 * 2176 + 150, y: -1 * 1792 - 90 };
+  const moveRes = await callAdmin({
+    op: "cabinet_move",
+    id: pubBody.id,
+    worldPos: movePos,
+    reason: "admin-move",
+  });
+  assert.equal(moveRes.status, 200);
+
+  const moveDelta = cat.historyAfterRowId(afterPublishRowId);
+  assert.equal(moveDelta.length, 1);
+  assert.equal(moveDelta[0].id, pubBody.id);
+  assert.equal(moveDelta[0].reason, "admin-move");
+  assert.deepEqual(moveDelta[0].nextWorldPos, movePos);
+
+  // Forward sync to SuperWorld DO with placements + history (track zero writeback loop!)
+  let writebackCalls = 0;
+  const worldSql = { exec: (q, ...args) => worldDb.prepare(q).all(...args) };
+  const world = new SuperWorld(
+    { storage: { sql: worldSql, transactionSync: (fn) => fn() }, getWebSockets: () => [] },
+    {
+      STORE: {
+        idFromName: (n) => n,
+        get: () => ({
+          async fetch() {
+            writebackCalls += 1;
+            return Response.json({ ok: true });
+          },
+        }),
+      },
+    },
+  );
+
+  const allNewHistory = cat.historyAfterRowId(initialRowId);
+  const placements = cat.listPlacements().placements;
+
+  const sync1 = await world.fetch(
+    new Request("https://super.internal/internal/cabinets/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ placements, history: allNewHistory, replace: false }),
+    }),
+  );
+  assert.equal(sync1.status, 200);
+  const sync1Body = await sync1.json();
+  assert.equal(sync1Body.ok, true);
+  assert.equal(sync1Body.historyInserted, allNewHistory.length);
+  assert.equal(writebackCalls, 0, "Forward sync into SuperWorld MUST NOT trigger a writeback loop");
+
+  const mirrored = world._listCabinetHistory(pubBody.id);
+  assert.equal(mirrored.length, 2, "SuperWorld super_cabinet_history must mirror both auto and admin-move rows");
+  assert.equal(mirrored[0].reason, "auto");
+  assert.equal(mirrored[0].seq, 1);
+  assert.equal(mirrored[1].reason, "admin-move");
+  assert.equal(mirrored[1].seq, 2);
+  assert.deepEqual(mirrored[1].nextWorldPos, movePos);
+
+  // Re-syncing the exact same payload MUST be strictly idempotent (0 duplicate history rows!)
+  const sync2 = await world.fetch(
+    new Request("https://super.internal/internal/cabinets/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ placements, history: allNewHistory, replace: false }),
+    }),
+  );
+  assert.equal(sync2.status, 200);
+  const sync2Body = await sync2.json();
+  assert.equal(sync2Body.historyInserted, 0, "Retry of identical sync payload must insert 0 duplicate history rows");
+  assert.equal(world._listCabinetHistory(pubBody.id).length, 2);
+  assert.equal(writebackCalls, 0);
+});
+
+

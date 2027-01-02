@@ -35,6 +35,8 @@ import subprocess
 import sys
 import tomllib
 
+from roc_wasm_provenance import read_receipt
+
 APP_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -136,7 +138,8 @@ def build_synthetic_sbom(app_id: str, version: str, manifest_sha: str,
 def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
              compiler_pin: str | None, key_file: Path | None,
              attestation_digest: str | None = None,
-             timestamp: str | None = None) -> tuple[list[dict[str, object]], dict[str, object]]:
+             timestamp: str | None = None,
+             receipt_dir: Path | None = None) -> tuple[list[dict[str, object]], dict[str, object]]:
     manifest_path = app_dir / "app.toml"
     manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     app = manifest.get("app", {})
@@ -181,11 +184,37 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
 
     # Optional pre-existing provenance receipt
     receipt_data: dict[str, object] | None = None
-    receipt_path = app_dir / "web/provenance.json"
-    if not receipt_path.is_file():
-        receipt_path = app_dir / "provenance.json"
-    if receipt_path.is_file() and not receipt_path.is_symlink():
-        receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+    candidates = [app_dir / "web/provenance.json", app_dir / "provenance.json"]
+    staged_receipt = None if receipt_dir is None else receipt_dir / f"{app_id}-web.provenance.json"
+    if staged_receipt is not None:
+        candidates.append(staged_receipt)
+    present = [path for path in candidates if path.exists() or path.is_symlink()]
+    if len(present) > 1:
+        raise ValueError(f"{app_id}: ambiguous provenance receipts")
+    if present:
+        receipt_path = present[0]
+        if receipt_path.is_symlink() or not receipt_path.is_file():
+            raise ValueError(f"{app_id}: provenance receipt must be a regular file")
+        # A receipt is evidence only for the selected release bytes, not
+        # for a different local build. Reuse the schema validator, then
+        # bind the source and final artifact to this scan before attesting.
+        receipt_data = read_receipt(receipt_path)
+        if receipt_path == staged_receipt:
+            if wasm_dir is None or wasm_path != wasm_dir / f"{app_id}-web.wasm":
+                raise ValueError(f"{app_id}: staged provenance needs selected staged Wasm")
+            if receipt_data["schema"] < 2:
+                raise ValueError(f"{app_id}: staged provenance needs a source-bound receipt")
+        if wasm_info is None or receipt_data["artifact"]["sha256"] != wasm_info["sha256"]:
+            raise ValueError(f"{app_id}: provenance receipt does not match selected Wasm")
+        compiler = receipt_data["compiler"]
+        if compiler_pin is not None and compiler["version"] != compiler_pin:
+            raise ValueError(f"{app_id}: provenance compiler version does not match pin")
+        if "source" in receipt_data:
+            recorded_source = receipt_data["source"]
+            if (source_path is None or source_info is None
+                    or recorded_source["name"] != source_path.name
+                    or recorded_source["sha256"] != source_info["sha256"]):
+                raise ValueError(f"{app_id}: provenance receipt does not match source entry")
 
     # SBOM (read existing .cdx.json if present, else generate deterministic CycloneDX 1.5)
     sbom_path: Path | None = None
@@ -214,6 +243,11 @@ def scan_app(app_dir: Path, wasm_dir: Path | None, sbom_dir: Path | None,
         "receiptSchema": receipt_data.get("schema") if isinstance(receipt_data, dict) else None,
         "at": timestamp or _default_timestamp(),
     }
+    if receipt_data is not None:
+        # This is an observed compiler entrypoint digest from the receipt,
+        # not an independent compiler signature or reproducibility proof.
+        build_record["receiptCompilerVersion"] = receipt_data["compiler"]["version"]
+        build_record["compilerEntrypointSha256"] = receipt_data["compiler"]["entrypoint_sha256"]
     if receipt_data is not None and "raw_artifact" in receipt_data:
         build_record["rawArtifact"] = receipt_data["raw_artifact"]
     if receipt_data is not None and "post_process" in receipt_data:
@@ -337,6 +371,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Directory containing Roc app subdirectories with app.toml")
     parser.add_argument("--wasm-dir", type=nonempty_path, default=None,
                         help="Optional directory holding built <app>-web.wasm modules")
+    parser.add_argument("--receipt-dir", type=nonempty_path, default=None,
+                        help="Optional dedicated directory of producer <app>-web.provenance.json receipts (requires --wasm-dir)")
     parser.add_argument("--sbom-dir", type=nonempty_path, default=None,
                         help="Optional directory holding pre-generated <app>.cdx.json SBOMs")
     parser.add_argument("--out-ops", type=nonempty_path, required=True,
@@ -359,6 +395,21 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not args.apps_dir.is_dir():
             raise ValueError(f"--apps-dir is not a directory: {args.apps_dir}")
+        staged_ids: set[str] = set()
+        if args.receipt_dir is not None:
+            if (args.wasm_dir is None or args.wasm_dir.is_symlink()
+                    or not args.wasm_dir.is_dir()):
+                raise ValueError("--receipt-dir requires a regular --wasm-dir directory")
+            if args.receipt_dir.is_symlink() or not args.receipt_dir.is_dir():
+                raise ValueError("--receipt-dir must be a regular directory")
+            suffix = "-web.provenance.json"
+            for path in args.receipt_dir.iterdir():
+                app_id = path.name.removesuffix(suffix)
+                if (not path.name.endswith(suffix) or not APP_ID_RE.fullmatch(app_id)
+                        or path.is_symlink() or not path.is_file()):
+                    raise ValueError(f"invalid staged provenance entry: {path.name}")
+                staged_ids.add(app_id)
+
         compiler_pin = args.compiler_pin
         if compiler_pin is None:
             pin_file = Path(__file__).resolve().parents[1] / "nix/roc-version"
@@ -381,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
                 key_file=args.ed25519_key_file,
                 attestation_digest=args.attestation_digest,
                 timestamp=resolved_timestamp,
+                receipt_dir=args.receipt_dir,
             )
             # Re-base $N local op references cleanly for combined envelope
             offset = len(all_ops)
@@ -391,8 +443,14 @@ def main(argv: list[str] | None = None) -> int:
                     if isinstance(val, str) and val.startswith("$") and val[1:].isdigit():
                         rebased[field] = f"${int(val[1:]) + offset}"
                 all_ops.append(rebased)
-            catalog_entries[str(entry["id"])] = entry
+            app_id = str(entry["id"])
+            if app_id in catalog_entries:
+                raise ValueError(f"duplicate app identity: {app_id}")
+            catalog_entries[app_id] = entry
 
+        unknown = staged_ids - catalog_entries.keys()
+        if unknown:
+            raise ValueError(f"staged provenance for unknown apps: {sorted(unknown)}")
         args.out_ops.parent.mkdir(parents=True, exist_ok=True)
         args.out_ops.write_text(
             json.dumps({"schema": "id.roc.graph-ops/v1", "operations": all_ops}, indent=2, sort_keys=True) + "\n",

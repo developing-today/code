@@ -23,11 +23,7 @@ export type HostPurpose = (typeof HOST_PURPOSES)[number];
 
 export type HostStatus = "online" | "offline" | "degraded" | "draining";
 
-export type HostTransportKind =
-  | "cloudflare_tunnel"
-  | "tailscale_relay"
-  | "ssh_relay"
-  | "desktop_commander";
+export type HostTransportKind = "cloudflare_tunnel" | "tailscale_relay" | "ssh_relay" | "desktop_commander";
 
 export interface HostTransport {
   id: string;
@@ -108,6 +104,7 @@ export interface HostPool {
   selection_strategy: "least_busy_rr";
   auto_enroll: boolean;
   max_session_age_sec: number;
+  rr_cursor?: number;
   members: PoolMember[];
   created_at: string;
   updated_at: string;
@@ -157,6 +154,7 @@ export interface HostsStore {
   getPool(poolId: string): Promise<HostPool | null>;
   upsertPool(pool: HostPool): Promise<HostPool>;
   deletePool(poolId: string): Promise<boolean>;
+  advancePoolCursor(poolId: string): Promise<number>;
 
   listSessions(limit?: number): Promise<HostSessionRecord[]>;
   getSession(sessionId: string): Promise<HostSessionRecord | null>;
@@ -238,7 +236,9 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         id: "commander-door",
         kind: "desktop_commander",
         enabled: true,
-        priority: 10,
+        // #36394: tunnel first — host.exec must not ride commander by
+        // default; commander stays as fallback / explicit tool surface.
+        priority: 20,
         url: "https://commander.security.cab/mcp",
         bearer_secret: "desktop-commander.machine-bearer",
       },
@@ -246,12 +246,12 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         id: "laptop-agent-cf",
         kind: "cloudflare_tunnel",
         enabled: true,
-        priority: 20,
+        priority: 10,
         url: "https://sandbox-link.security.cab",
         port: 4799,
         access_client_id_secret: "cloudflare.access.sandbox-link-client-id",
         access_client_secret_secret: "cloudflare.access.sandbox-link-client-secret",
-        bearer_secret: "laptop-agent-token",
+        bearer_secret: "fleet.laptop-agent-token",
       },
       {
         id: "tailscale-amd-6",
@@ -260,7 +260,7 @@ export function buildDefaultAmdHost(nowIso = new Date().toISOString()): HostReco
         priority: 30,
         target_address: "100.99.113.103",
         port: 4799,
-        auth_secret: "laptop-agent-token",
+        auth_secret: "fleet.laptop-agent-token",
       },
       {
         id: "ssh-amd-6",
@@ -327,10 +327,11 @@ export interface HostCheckinResult {
 function normalizeIncomingCapabilities(
   raw: HostCheckinInput["capabilities"],
 ): Record<string, Partial<HostCapabilityState>> {
-  if (!raw) return {};
+  if (!raw || typeof raw !== "object") return {};
   if (Array.isArray(raw)) {
     const out: Record<string, Partial<HostCapabilityState>> = {};
     for (const cap of raw) {
+      if (typeof cap !== "string") continue;
       const name = sanitizeSlug(cap, "").replace(/-/g, "_");
       if (name) out[name] = { present: true, enabled: true };
     }
@@ -339,9 +340,55 @@ function normalizeIncomingCapabilities(
   const out: Record<string, Partial<HostCapabilityState>> = {};
   for (const [k, v] of Object.entries(raw)) {
     const name = k.trim();
-    if (name) out[name] = v;
+    if (!name || !v || typeof v !== "object" || Array.isArray(v)) continue;
+    const obj = v as Record<string, unknown>;
+    out[name] = {
+      ...(typeof obj.enabled === "boolean" ? { enabled: obj.enabled } : {}),
+      ...(typeof obj.poolable === "boolean" ? { poolable: obj.poolable } : {}),
+      ...(typeof obj.expected === "boolean" ? { expected: obj.expected } : {}),
+      ...(typeof obj.present === "boolean" ? { present: obj.present } : {}),
+      ...(obj.config && typeof obj.config === "object" && !Array.isArray(obj.config)
+        ? { config: obj.config as Record<string, unknown> }
+        : {}),
+    };
   }
   return out;
+}
+
+export function collidesWithHost(h: HostRecord, candidateSlug: string): boolean {
+  const lower = candidateSlug.trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    h.host_id.toLowerCase() === lower ||
+    sanitizeSlug(h.hostname, "") === lower ||
+    h.hostname.trim().toLowerCase() === lower
+  );
+}
+
+/**
+ * Deterministic host lookup matching exact host_id first (case-insensitive),
+ * then hostname preferring door-managed hosts (client_id == null), then the
+ * canonical slug owner (host_id === sanitizeSlug(name)), then earliest
+ * created_at so newly registered client hosts can never shadow existing hosts.
+ */
+export function selectBestHostMatch(hosts: readonly HostRecord[], name: string): HostRecord | null {
+  const lower = name.trim().toLowerCase();
+  if (!lower) return null;
+  const exactId = hosts.find((h) => h.host_id.toLowerCase() === lower);
+  if (exactId) return exactId;
+  const byHostname = hosts.filter((h) => h.hostname.trim().toLowerCase() === lower);
+  if (byHostname.length === 0) return null;
+  const nameSlug = sanitizeSlug(name, "");
+  byHostname.sort((a, b) => {
+    const aDoor = a.client_id == null ? 0 : 1;
+    const bDoor = b.client_id == null ? 0 : 1;
+    if (aDoor !== bDoor) return aDoor - bDoor;
+    const aCanon = nameSlug !== "" && a.host_id.toLowerCase() === nameSlug ? 0 : 1;
+    const bCanon = nameSlug !== "" && b.host_id.toLowerCase() === nameSlug ? 0 : 1;
+    if (aCanon !== bCanon) return aCanon - bCanon;
+    return a.created_at.localeCompare(b.created_at) || a.host_id.localeCompare(b.host_id);
+  });
+  return byHostname[0] ?? null;
 }
 
 /**
@@ -350,9 +397,12 @@ function normalizeIncomingCapabilities(
  * - Supports multiple containers reusing the same `client_id` and even the
  *   same `hostname`: colliding hostnames with distinct `instance_id`s
  *   automatically receive unique `host_id = <hostname>-<short_hash>`.
- * - Distinct hostnames register independently.
+ * - Distinct hostnames register independently; collisions against any existing
+ *   host's `host_id` or `hostname` owned by another client or the door force
+ *   deduplication so existing hosts can never be shadowed.
  * - Emits `missing_expected_capability` warnings for absent expected caps.
- * - Honors `disallow_extra_capabilities`: flags extras without enabling them.
+ * - Honors `disallow_extra_capabilities`: flags extras without enabling them,
+ *   including when `expected_capabilities` is empty (deny-all extras).
  * - Auto-enrolls the host into matching `auto_pools` and pools with
  *   `auto_enroll: true` when required capabilities are satisfied.
  */
@@ -362,25 +412,25 @@ export async function registerOrCheckinHost(
   nowIso = new Date().toISOString(),
 ): Promise<HostCheckinResult> {
   const existingHosts = await store.listHosts();
-  const cleanHostname = sanitizeSlug(input.hostname, "host");
-  const instanceId = input.instance_id?.trim() || null;
-  const clientId = input.client_id?.trim() || null;
+  const rawHostname = typeof input.hostname === "string" ? input.hostname : "";
+  const cleanHostname = sanitizeSlug(rawHostname, "host");
+  const explicitHostId = typeof input.host_id === "string" ? input.host_id.trim() : "";
+  const instanceId = typeof input.instance_id === "string" ? input.instance_id.trim() || null : null;
+  const clientId = typeof input.client_id === "string" ? input.client_id.trim() || null : null;
 
   let existing: HostRecord | undefined;
   let hostId: string;
   let deduplicated = false;
 
-  if (input.host_id?.trim()) {
-    hostId = sanitizeSlug(input.host_id, cleanHostname);
+  if (explicitHostId) {
+    hostId = sanitizeSlug(explicitHostId, cleanHostname);
     existing = existingHosts.find((h) => h.host_id === hostId);
   } else if (instanceId) {
-    existing = existingHosts.find(
-      (h) => h.instance_id === instanceId && (!clientId || h.client_id === clientId),
-    );
+    existing = existingHosts.find((h) => h.instance_id === instanceId && (!clientId || h.client_id === clientId));
     if (existing) {
       hostId = existing.host_id;
     } else {
-      const hostnameTaken = existingHosts.some((h) => h.host_id === cleanHostname);
+      const hostnameTaken = existingHosts.some((h) => collidesWithHost(h, cleanHostname));
       if (hostnameTaken) {
         hostId = `${cleanHostname}-${shortHash(`${clientId ?? ""}:${instanceId}`)}`;
         deduplicated = true;
@@ -390,27 +440,34 @@ export async function registerOrCheckinHost(
     }
   } else {
     const byId = existingHosts.find((h) => h.host_id === cleanHostname);
-    if (byId && clientId && byId.client_id && byId.client_id !== clientId) {
-      hostId = `${cleanHostname}-${shortHash(`${clientId}:${nowIso}`)}`;
-      deduplicated = true;
-    } else if (byId) {
+    const foreignOrOtherCollision = existingHosts.some(
+      (h) =>
+        collidesWithHost(h, cleanHostname) &&
+        (h.host_id !== cleanHostname || (clientId && h.client_id !== clientId) || Boolean(h.instance_id)),
+    );
+    if (byId && !((clientId && byId.client_id !== clientId) || Boolean(byId.instance_id))) {
       existing = byId;
       hostId = byId.host_id;
+    } else if (byId || foreignOrOtherCollision) {
+      hostId = `${cleanHostname}-${shortHash(`${clientId ?? ""}:${nowIso}`)}`;
+      deduplicated = true;
     } else {
       hostId = cleanHostname;
     }
   }
 
-  // Ensure uniqueness if a hash collision occurred.
-  if (!existing && existingHosts.some((h) => h.host_id === hostId)) {
+  // Ensure uniqueness if a hash collision occurred on an auto-assigned host_id.
+  if (!explicitHostId && !existing && existingHosts.some((h) => collidesWithHost(h, hostId))) {
     let seq = 2;
-    while (existingHosts.some((h) => h.host_id === `${cleanHostname}-${seq}`)) seq++;
+    while (existingHosts.some((h) => collidesWithHost(h, `${cleanHostname}-${seq}`))) seq++;
     hostId = `${cleanHostname}-${seq}`;
     deduplicated = true;
   }
 
   const incomingCaps = normalizeIncomingCapabilities(input.capabilities);
-  const expectedCaps = input.expected_capabilities ?? existing?.expected_capabilities ?? [];
+  const expectedCaps = Array.isArray(input.expected_capabilities)
+    ? input.expected_capabilities.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : (existing?.expected_capabilities ?? []);
   const disallowExtra = input.disallow_extra_capabilities ?? existing?.disallow_extra_capabilities ?? false;
   const expectedSet = new Set(expectedCaps);
 
@@ -421,13 +478,20 @@ export async function registerOrCheckinHost(
   for (const [capName, patch] of Object.entries(incomingCaps)) {
     const isExpected = expectedSet.has(capName);
     const alreadyExists = Object.prototype.hasOwnProperty.call(capabilities, capName);
-    if (disallowExtra && expectedCaps.length > 0 && !isExpected && !alreadyExists) {
+    if (disallowExtra && !isExpected) {
       warnings.push({
         code: "extra_capability_disallowed",
         capability: capName,
         message: `Capability '${capName}' was reported by ${hostId} but is disallowed by client policy.`,
         at: nowIso,
       });
+      if (alreadyExists && capabilities[capName]) {
+        capabilities[capName] = {
+          ...capabilities[capName]!,
+          enabled: false,
+          present: patch.present ?? capabilities[capName]!.present,
+        };
+      }
       continue;
     }
     const prev = capabilities[capName];
@@ -442,6 +506,23 @@ export async function registerOrCheckinHost(
       last_selftest_detail: prev?.last_selftest_detail ?? null,
       last_selftest_latency_ms: prev?.last_selftest_latency_ms ?? null,
     };
+  }
+
+  // Retroactively disable any previously-recorded extra capabilities when policy disallows extras.
+  if (disallowExtra) {
+    for (const [capName, state] of Object.entries(capabilities)) {
+      if (!expectedSet.has(capName) && state.enabled) {
+        capabilities[capName] = { ...state, enabled: false };
+        if (!warnings.some((w) => w.code === "extra_capability_disallowed" && w.capability === capName)) {
+          warnings.push({
+            code: "extra_capability_disallowed",
+            capability: capName,
+            message: `Capability '${capName}' on ${hostId} was disabled because it is disallowed by client policy.`,
+            at: nowIso,
+          });
+        }
+      }
+    }
   }
 
   // Validate expected capabilities are present.
@@ -468,10 +549,8 @@ export async function registerOrCheckinHost(
     }
   }
 
-  const purposes: Record<HostPurpose, boolean> = existing
-    ? { ...existing.purposes }
-    : defaultPurposes(true);
-  if (input.purposes) {
+  const purposes: Record<HostPurpose, boolean> = existing ? { ...existing.purposes } : defaultPurposes(true);
+  if (input.purposes && typeof input.purposes === "object" && !Array.isArray(input.purposes)) {
     for (const [k, v] of Object.entries(input.purposes)) {
       if ((HOST_PURPOSES as readonly string[]).includes(k) && typeof v === "boolean") {
         purposes[k as HostPurpose] = v;
@@ -479,21 +558,32 @@ export async function registerOrCheckinHost(
     }
   }
 
+  const validStatus: HostStatus =
+    input.status === "online" ||
+    input.status === "offline" ||
+    input.status === "degraded" ||
+    input.status === "draining"
+      ? input.status
+      : "online";
+
   const host: HostRecord = {
     host_id: hostId,
-    hostname: input.hostname.trim(),
-    display_name: input.display_name?.trim() || existing?.display_name || hostId,
+    hostname: rawHostname.trim() || hostId,
+    display_name:
+      (typeof input.display_name === "string" ? input.display_name.trim() : "") || existing?.display_name || hostId,
     client_id: clientId ?? existing?.client_id ?? null,
     instance_id: instanceId ?? existing?.instance_id ?? null,
-    status: input.status ?? "online",
+    status: validStatus,
     enabled: existing?.enabled ?? true,
     purposes,
     capabilities,
     expected_capabilities: [...expectedSet],
     disallow_extra_capabilities: disallowExtra,
     warnings,
-    transports: input.transports ?? existing?.transports ?? [],
-    tags: input.tags ?? existing?.tags ?? [],
+    transports: Array.isArray(input.transports) ? input.transports : (existing?.transports ?? []),
+    tags: Array.isArray(input.tags)
+      ? input.tags.filter((x): x is string => typeof x === "string")
+      : (existing?.tags ?? []),
     last_seen_at: nowIso,
     created_at: existing?.created_at ?? nowIso,
     updated_at: nowIso,
@@ -549,10 +639,7 @@ export function hostHasCapability(host: HostRecord, capability: string): boolean
   return !!cap && cap.enabled && cap.present;
 }
 
-export function hostSatisfiesPool(
-  host: HostRecord,
-  pool: HostPool,
-): { ok: true } | { ok: false; reason: string } {
+export function hostSatisfiesPool(host: HostRecord, pool: HostPool): { ok: true } | { ok: false; reason: string } {
   for (const req of pool.required_capabilities) {
     if (!hostHasCapability(host, req)) {
       return { ok: false, reason: `missing_required_capability:${req}` };
@@ -578,7 +665,14 @@ export interface PoolSelectionCandidate {
 }
 
 export type PoolSelectionResult =
-  | { ok: true; host: HostRecord; score: number; candidates: PoolSelectionCandidate[]; strategy: "least_busy_rr" }
+  | {
+      ok: true;
+      host: HostRecord;
+      score: number;
+      rr_cursor: number;
+      candidates: PoolSelectionCandidate[];
+      strategy: "least_busy_rr";
+    }
   | {
       ok: false;
       status: number;
@@ -589,7 +683,35 @@ export type PoolSelectionResult =
       candidates?: PoolSelectionCandidate[];
     };
 
-const rrCursorByPool = new Map<string, number>();
+function cryptoRandomIndex(bound: number, randomFn?: () => number): number {
+  if (bound <= 1) return 0;
+  if (randomFn) {
+    const v = randomFn();
+    const clamped = Number.isFinite(v) ? Math.min(Math.max(v, 0), 1 - Number.EPSILON) : 0;
+    return Math.floor(clamped * bound);
+  }
+  // Unbiased rejection sampling over Uint32 range [0, 2^32) backed by crypto.getRandomValues.
+  const maxRange = 0x1_0000_0000;
+  const limit = maxRange - (maxRange % bound);
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    const sample = buf[0]!;
+    if (sample < limit) {
+      return sample % bound;
+    }
+  }
+}
+
+function shuffleTieGroupInPlace<T>(items: T[], start: number, end: number, randomFn?: () => number): void {
+  for (let i = end - 1; i > start; i--) {
+    const offset = cryptoRandomIndex(i - start + 1, randomFn);
+    const j = start + offset;
+    const tmp = items[i]!;
+    items[i] = items[j]!;
+    items[j] = tmp;
+  }
+}
 
 export function computeHostLoadScore(
   host: HostRecord,
@@ -620,7 +742,13 @@ export async function selectHostFromPool(
   store: HostsStore,
   telemetryStore: HostTelemetryStore,
   poolId: string,
-  opts: { capability?: string; purpose?: HostPurpose; excludeHostIds?: readonly string[]; advanceCursor?: boolean } = {},
+  opts: {
+    capability?: string;
+    purpose?: HostPurpose;
+    excludeHostIds?: readonly string[];
+    advanceCursor?: boolean;
+    randomFn?: () => number;
+  } = {},
 ): Promise<PoolSelectionResult> {
   const pool = await store.getPool(poolId);
   if (!pool) {
@@ -685,44 +813,68 @@ export async function selectHostFromPool(
   const onlineOnly = eligible.filter((e) => e.host.status === "online");
   const poolToScore = onlineOnly.length > 0 ? onlineOnly : eligible;
 
-  const telemetryMap = await telemetryStore.latestAll(poolToScore.map((e) => e.host.host_id));
+  // Telemetry is a scoring input, never a gate: a telemetry backend
+  // outage must not make pools uncallable (live 2027-01-01: Turso
+  // telemetry reads 502'd and pool select/exec failed with them).
+  // Score without snapshots instead.
+  let telemetryMap: Awaited<ReturnType<HostTelemetryStore["latestAll"]>>;
+  try {
+    telemetryMap = await telemetryStore.latestAll(poolToScore.map((e) => e.host.host_id));
+  } catch {
+    telemetryMap = new Map();
+  }
   const sessionCounts = await store.countActiveSessionsByHost();
 
-  const scored: Array<{ host: HostRecord; candidate: PoolSelectionCandidate }> = poolToScore.map(
-    ({ host, member }) => {
-      const snap = telemetryMap.get(host.host_id) ?? null;
-      const activeSessions = sessionCounts.get(host.host_id) ?? 0;
-      const { score, wantedMatched } = computeHostLoadScore(host, pool, snap, activeSessions, member.weight);
-      return {
-        host,
-        candidate: {
-          host_id: host.host_id,
-          status: host.status,
-          score,
-          cpu_util_pct: snap?.cpu?.total_util_pct ?? null,
-          ram_used_pct: snap?.ram?.used_pct ?? null,
-          active_sessions: activeSessions,
-          wanted_matched: wantedMatched,
-          weight: member.weight,
-        },
-      };
-    },
-  );
+  const scored: Array<{ host: HostRecord; candidate: PoolSelectionCandidate }> = poolToScore.map(({ host, member }) => {
+    const snap = telemetryMap.get(host.host_id) ?? null;
+    const activeSessions = sessionCounts.get(host.host_id) ?? 0;
+    const { score, wantedMatched } = computeHostLoadScore(host, pool, snap, activeSessions, member.weight);
+    return {
+      host,
+      candidate: {
+        host_id: host.host_id,
+        status: host.status,
+        score,
+        cpu_util_pct: snap?.cpu?.total_util_pct ?? null,
+        ram_used_pct: snap?.ram?.used_pct ?? null,
+        active_sessions: activeSessions,
+        wanted_matched: wantedMatched,
+        weight: member.weight,
+      },
+    };
+  });
 
+  // Sort ascending by score, then shuffle each equal-score tie group using
+  // unbiased Fisher-Yates backed by crypto.getRandomValues (eliminating alphabetical bias).
   scored.sort((a, b) => a.candidate.score - b.candidate.score || a.host.host_id.localeCompare(b.host.host_id));
+  for (let groupStart = 0; groupStart < scored.length; ) {
+    const groupScore = scored[groupStart]!.candidate.score;
+    let groupEnd = groupStart + 1;
+    while (groupEnd < scored.length && scored[groupEnd]!.candidate.score === groupScore) {
+      groupEnd++;
+    }
+    if (groupEnd - groupStart > 1) {
+      shuffleTieGroupInPlace(scored, groupStart, groupEnd, opts.randomFn);
+    }
+    groupStart = groupEnd;
+  }
+
   const minScore = scored[0]!.candidate.score;
   const band = scored.filter((s) => s.candidate.score <= minScore + LEAST_BUSY_BAND);
 
-  const cursor = rrCursorByPool.get(poolId) ?? 0;
+  const cursor =
+    opts.advanceCursor !== false
+      ? await store.advancePoolCursor(poolId)
+      : typeof pool.rr_cursor === "number" && Number.isFinite(pool.rr_cursor) && pool.rr_cursor >= 0
+        ? Math.floor(pool.rr_cursor)
+        : 0;
   const picked = band[cursor % band.length]!;
-  if (opts.advanceCursor !== false) {
-    rrCursorByPool.set(poolId, (cursor + 1) % Math.max(band.length, 1));
-  }
 
   return {
     ok: true,
     host: picked.host,
     score: picked.candidate.score,
+    rr_cursor: cursor,
     candidates: scored.map((s) => s.candidate),
     strategy: "least_busy_rr",
   };
@@ -769,13 +921,10 @@ export class MemoryHostsStore implements HostsStore {
 
   async findHostByName(name: string): Promise<HostRecord | null> {
     this.ensureSeed();
-    const lower = name.trim().toLowerCase();
-    for (const h of this.hosts.values()) {
-      if (h.host_id.toLowerCase() === lower || h.hostname.toLowerCase() === lower) {
-        return structuredClone(h);
-      }
-    }
-    return null;
+    const direct = this.hosts.get(name.trim());
+    if (direct) return structuredClone(direct);
+    const match = selectBestHostMatch([...this.hosts.values()], name);
+    return match ? structuredClone(match) : null;
   }
 
   async upsertHost(host: HostRecord): Promise<HostRecord> {
@@ -812,6 +961,17 @@ export class MemoryHostsStore implements HostsStore {
 
   async deletePool(poolId: string): Promise<boolean> {
     return this.pools.delete(poolId);
+  }
+
+  async advancePoolCursor(poolId: string): Promise<number> {
+    const pool = this.pools.get(poolId);
+    if (!pool) return 0;
+    const current =
+      typeof pool.rr_cursor === "number" && Number.isFinite(pool.rr_cursor) && pool.rr_cursor >= 0
+        ? Math.floor(pool.rr_cursor)
+        : 0;
+    pool.rr_cursor = current + 1;
+    return current;
   }
 
   async listSessions(limit = 50): Promise<HostSessionRecord[]> {

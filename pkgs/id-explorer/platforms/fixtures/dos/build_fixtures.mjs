@@ -253,14 +253,89 @@ function buildHomebrewCom() {
 const homebrewBytes = buildHomebrewCom();
 fs.writeFileSync(path.join(HERE, "homebrew.com"), homebrewBytes);
 
-// ---------- Negative .com Fixtures ----------
+// ---------- Genuine Relocatable MZ .EXE Fixture ----------
+// Code segment at para 0 (CS = load_seg + 0), Data segment at para 4 (DS = load_seg + 4):
+//   B8 04 00     MOV AX, 0x0004      ; <-- relocated (+= load_seg) via relocation table!
+//   8E D8        MOV DS, AX          ; DS = load_seg + 4 (points to data segment!)
+//   BA 00 00     MOV DX, 0x0000      ; DS:0000 = "MZ OK!$"
+//   B4 09        MOV AH, 0x09        ; DOS print '$'-terminated string
+//   CD 21        INT 21h
+//   A1 10 00     MOV AX, [0x0010]    ; load sentinel 0xBEEF from relocated data seg
+//   B8 00 4C     MOV AX, 0x4C00      ; DOS exit (preserve BX = sentinel first!)
+// Let's put sentinel in BX so tests can verify BX === 0xBEEF!
+function buildHomebrewMzExe() {
+  const code = new Uint8Array(64); // 4 paragraphs (0x00..0x3F)
+  code.set([
+    0xb8, 0x04, 0x00, // 0x00: MOV AX, 0x0004 (offset 1..2 relocated by += load_seg!)
+    0x8e, 0xd8,       // 0x03: MOV DS, AX
+    0xba, 0x00, 0x00, // 0x05: MOV DX, 0x0000 ("MZ OK!$")
+    0xb4, 0x09,       // 0x08: MOV AH, 0x09
+    0xcd, 0x21,       // 0x0A: INT 21h
+    0x8b, 0x1e, 0x10, 0x00, // 0x0C: MOV BX, [0x0010] (reads 0xBEEF from relocated DS!)
+    0xb8, 0x00, 0x4c, // 0x10: MOV AX, 0x4C00
+    0xcd, 0x21,       // 0x13: INT 21h
+  ], 0);
+  const data = new Uint8Array(64); // 4 paragraphs at para 4
+  const msg = "MZ OK!$";
+  for (let i = 0; i < msg.length; i++) data[i] = msg.charCodeAt(i);
+  data[0x10] = 0xef;
+  data[0x11] = 0xbe; // 0xBEEF little-endian
+
+  const headerParas = 4; // 64 bytes header (28B MZ header + 4B reloc at 0x1C + padding)
+  const headerBytes = headerParas * 16;
+  const moduleBytes = new Uint8Array(code.length + data.length);
+  moduleBytes.set(code, 0);
+  moduleBytes.set(data, code.length);
+  const totalBytes = headerBytes + moduleBytes.length;
+  const eCp = Math.ceil(totalBytes / 512);
+  const eCblp = totalBytes % 512;
+
+  const exe = new Uint8Array(totalBytes);
+  const dv = new DataView(exe.buffer);
+  exe[0] = 0x4d; // 'M'
+  exe[1] = 0x5a; // 'Z'
+  dv.setUint16(2, eCblp, true);
+  dv.setUint16(4, eCp, true);
+  dv.setUint16(6, 1, true);           // e_crlc = 1 relocation
+  dv.setUint16(8, headerParas, true); // e_cparhdr = 4 (64 bytes)
+  dv.setUint16(10, 16, true);         // e_minalloc
+  dv.setUint16(12, 0xffff, true);     // e_maxalloc
+  dv.setUint16(14, 8, true);          // e_ss = para 8 (above code+data)
+  dv.setUint16(16, 0x0100, true);     // e_sp = 0x0100
+  dv.setUint16(20, 0x0000, true);     // e_ip = 0
+  dv.setUint16(22, 0x0000, true);     // e_cs = 0
+  dv.setUint16(24, 28, true);         // e_lfarlc = 28 (0x1C)
+  // Relocation #0: off=0x0001, seg=0x0000 (the immediate operand of MOV AX, 0x0004)
+  dv.setUint16(28, 0x0001, true);
+  dv.setUint16(30, 0x0000, true);
+  exe.set(moduleBytes, headerBytes);
+  return exe;
+}
+
+const homebrewMzExe = buildHomebrewMzExe();
+// Use .bin extension so git tracks the MZ .EXE fixture (repo .gitignore ignores **/*.exe).
+fs.writeFileSync(path.join(HERE, "homebrew-mz.bin"), homebrewMzExe);
+
+// ---------- Negative .com / .exe Fixtures ----------
 const emptyCom = new Uint8Array(0);
 fs.writeFileSync(path.join(HERE, "empty.com"), emptyCom);
 
+// Corrupt MZ header (e_cp=0, e_cparhdr=0) — kept at mz-exe.com & bad-mz.exe for fail-closed coverage
 const mzExe = new Uint8Array(64);
 mzExe[0] = 0x4d; // 'M'
 mzExe[1] = 0x5a; // 'Z'
 fs.writeFileSync(path.join(HERE, "mz-exe.com"), mzExe);
+
+// Corrupt MZ with out-of-bounds relocation table
+const badMzExe = new Uint8Array(48);
+badMzExe[0] = 0x4d;
+badMzExe[1] = 0x5a;
+new DataView(badMzExe.buffer).setUint16(2, 48, true);
+new DataView(badMzExe.buffer).setUint16(4, 1, true);
+new DataView(badMzExe.buffer).setUint16(6, 10, true); // 10 relocs (40 bytes) overflows 48-byte file!
+new DataView(badMzExe.buffer).setUint16(8, 2, true);
+new DataView(badMzExe.buffer).setUint16(24, 28, true);
+fs.writeFileSync(path.join(HERE, "bad-mz.bin"), badMzExe);
 
 const elfHeader = new Uint8Array(64);
 elfHeader[0] = 0x7f;

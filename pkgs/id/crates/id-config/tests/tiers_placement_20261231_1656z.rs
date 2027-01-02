@@ -91,8 +91,9 @@ fn retention_parsing_and_tier_policy_fail_closed_deserialization() {
         assert!(!malformed.is_indefinite());
     }
 
-    let valid: TierPolicy = serde_json::from_str(r#"{"placement":"object_store","retention":"90d"}"#)
-        .expect("valid tier policy must deserialize");
+    let valid: TierPolicy =
+        serde_json::from_str(r#"{"placement":"object_store","retention":"90d"}"#)
+            .expect("valid tier policy must deserialize");
     assert_eq!(valid.placement, Some(Placement::ObjectStore));
     assert_eq!(valid.retention.as_deref(), Some("90d"));
 

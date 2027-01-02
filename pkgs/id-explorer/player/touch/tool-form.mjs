@@ -192,6 +192,26 @@ export function legacyLedFormCommand(snapshot) {
   return led ? `led supply=${led[1]} vf=${led[2]} i=${led[3]}mA count=${led[4] ?? "1"}` : "";
 }
 
+// Aquarium snapshots contain the canonical current calculation, never a
+// submitted-input log. ws1's state row is distinct from history and presets.
+// Ignore active/completed Tank Rescue state and do not replay any command.
+export function aquariumFormCommand(snapshot) {
+  if (typeof snapshot !== "string" || snapshot.length > 131072) return "";
+  // Panel.keep_status appends one escaped status line after the body.
+  const lines = snapshot.replace(/\n#status [01] [^\n]*$/, "").split("\n");
+  if (/^game[12] /.test(lines.at(-1))) {
+    if (!/^game[12] 0 /.test(lines.pop())) return "";
+  }
+  const command = lines[0] === "ws1" && lines[1]?.startsWith("state\t")
+    ? lines[1].slice(6) : lines.length === 1 ? lines[0] : "";
+  const tank = "[0-9]+(?:[.][0-9]{1,2})?";
+  const count = "[0-9]+";
+  return new RegExp("^(?:change " + tank + " " + count + " " + count +
+    "|mix " + tank + " " + count + " " + count + " " + count +
+    "|series " + tank + " " + count + " " + count + " " + count +
+    "|stock " + tank + " " + count + ")$").test(command) ? command : "";
+}
+
 function restoredJob(jobs, command) {
   if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
   for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
@@ -257,7 +277,7 @@ export function createToolForm(id, send, options = {}) {
   const navigation = navigationFixtures.get(id);
   const restored = !navigation && restoredJob(jobs, options?.initialCommand);
   const initialIndex = restored?.index ?? 0;
-  if (restored) filled[initialIndex] = restored.values;
+  if (restored) filled[initialIndex] = [...restored.values];
   const instanceId = `tool-form-${++formSeq}`;
   const errorId = `${instanceId}-error`;
   const outputId = `${instanceId}-output`;
@@ -323,6 +343,32 @@ export function createToolForm(id, send, options = {}) {
   let current = initialIndex;
   let submitSeq = 0;
   let fieldNodes = [];
+  const aquarium = id === "aquarium-stocking";
+  let aquariumCommand = aquarium && restored ? options.initialCommand : "";
+  let aquariumResult = aquarium ? restored : null;
+  const resultStatus = aquarium ? document.createElement("p") : null;
+  if (resultStatus) {
+    resultStatus.className = "tool-result-status";
+    resultStatus.setAttribute("role", "status");
+    resultStatus.hidden = true;
+  }
+  function updateAquariumStatus() {
+    if (!resultStatus) return;
+    resultStatus.hidden = !aquariumResult ||
+      (current === aquariumResult.index && jobCommands(jobs[current], filled[current]).join("\n") === aquariumCommand);
+    resultStatus.textContent = resultStatus.hidden ? "" :
+      "Showing the last submitted result (" + jobs[aquariumResult.index].name + "). Submit these inputs to update it.";
+  }
+  if (aquarium) root.syncAquarium = snapshot => {
+    const command = aquariumFormCommand(snapshot);
+    if (command === aquariumCommand) return;
+    aquariumCommand = command;
+    aquariumResult = restoredJob(jobs, command);
+    if (aquariumResult) {
+      filled[aquariumResult.index] = [...aquariumResult.values];
+      show(aquariumResult.index);
+    } else updateAquariumStatus();
+  };
 
   // Only the first job of these viewers mirrors a guest parameter.
   // Keep other jobs (including Markdown drafts) independent of navigation.
@@ -370,6 +416,7 @@ export function createToolForm(id, send, options = {}) {
       if (field.large) label.className = "wide";
       const syncValue = () => {
         filled[index][i] = node.value;
+        updateAquariumStatus();
         if (!errorBox.hidden) setError("");
       };
       node.addEventListener("input", syncValue);
@@ -400,6 +447,11 @@ export function createToolForm(id, send, options = {}) {
     reset.textContent = "Reset";
     reset.addEventListener("click", () => {
       submitSeq++;
+      if (aquariumResult) {
+        filled[aquariumResult.index] = [...aquariumResult.values];
+        show(aquariumResult.index);
+        return;
+      }
       filled[current] = job.fields.map(field => field.start);
       if (current === 0 && committed !== undefined) filled[0][0] = committed;
       setError("");
@@ -409,6 +461,7 @@ export function createToolForm(id, send, options = {}) {
     });
 
     form.replaceChildren(...fieldsMarkup, go, reset);
+    updateAquariumStatus();
   }
 
   jobs.forEach(({ name }, i) => {
@@ -489,6 +542,7 @@ export function createToolForm(id, send, options = {}) {
   }
   if (jobs.length > 1) root.append(tabs);
   root.append(form, errorBox, outputBox);
+  if (resultStatus) root.append(resultStatus);
   show(initialIndex);
 
   root.setError = setError;

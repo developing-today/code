@@ -47,17 +47,42 @@ async function signedCredential(nonce,azp) {
   return input+"."+Buffer.from(sig).toString("base64url");
 }
 
+// Browser scenarios share the same real catalog and independent signed
+// sessions, but do not all happen in one admission window. Only the test
+// driver advances this clock, after a complete scenario (never mid-challenge).
+let elapsedMs = 0;
+function nextScenario() { elapsedMs += 181000; }
+const clock = `
+  import worker from "./public.mjs";
+  export * from "./public.mjs";
+  const wall = Date.now.bind(Date);
+  let elapsed = 0;
+  Date.now = () => wall() + elapsed;
+  export default {
+    ...worker,
+    async fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === "/try/store/auth") {
+        elapsed = await (await env.TEST_CLOCK.fetch("https://clock.invalid/")).json();
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  };
+`;
+
 const options = {
   host: "127.0.0.1", port: 0, https: true, cf: {},
   workers: [{
     name: "launchpad",
-    modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
+    modules: [
+      {type: "ESModule", path: "clock.mjs", contents: clock},
+      {type: "ESModule", path: "public.mjs", contents: outputFiles[0].text},
+    ],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
     bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com",
       GOOGLE_ANDROID_CLIENT_ID:"123456789-android.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
-    serviceBindings: {STARTER: assets},
+    serviceBindings: {STARTER: assets, TEST_CLOCK: () => Response.json(elapsedMs)},
     outboundService(req) {
       if (req.url!=="https://www.googleapis.com/oauth2/v3/certs") return new Response(null,{status:403});
       return Response.json({keys:[jwk]},{headers:{"Cache-Control":"public, max-age=300"}});
@@ -70,9 +95,12 @@ const options = {
 // Cut one browser delivery before it reaches workerd or after workerd has
 // committed the reply. The page never receives a successful response in
 // either case. Read the database independently through the guest API.
-async function interruptReply(page, panel, phase) {
+async function interruptReply(page, panel, phase, disconnect = false) {
   const message = "Test interruption " + phase;
-  await page.evaluate(({phase,message}) => {
+  // A committed post immediately wakes the room's live reader. Keep the
+  // browser disconnected until the queued copy has been inspected.
+  if (disconnect) await page.exposeFunction("dropReplyConnection",()=>page.context().setOffline(true));
+  await page.evaluate(({phase,message,disconnect}) => {
     const send = window.fetch.bind(window);
     window.fetch = async (url, init) => {
       if (init?.method !== "POST" || new URL(url, location.href).pathname !== "/try/graph/api")
@@ -84,12 +112,19 @@ async function interruptReply(page, panel, phase) {
         if (!response.ok) return response;
         await response.json();
       }
-      throw new TypeError(message);
+      // Gateway errors retain a retryable draft. A transport failure
+      // instead moves this text reply into the account-scoped outbox.
+      if (disconnect) {
+        await window.dropReplyConnection();
+        throw new TypeError(message);
+      }
+      return Response.json({error:message}, {status:503});
     };
-  }, {phase,message});
+  }, {phase,message,disconnect});
   await panel.getByText("Reply publicly").click();
-  await panel.getByText(message, {exact:true}).waitFor();
-  assert.equal(await panel.locator(".public-composer textarea").inputValue(), "See you there");
+  const notice = disconnect ? "Offline — queued post to retry automatically when online." : message;
+  await panel.getByText(notice, {exact:true}).waitFor();
+  assert.equal(await panel.locator(".public-composer textarea").inputValue(), disconnect ? "" : "See you there");
   return page.evaluate(() => window.interruptedReply);
 }
 
@@ -320,12 +355,15 @@ async function exercise(page, mf) {
     });
     try {
       const app=await androidContext.newPage();
-      await app.goto(home+"?account=1");
+      // Account opens the automatically signed-in device profile. Use the
+      // public Sign in route to pair an unsigned WebView with this browser.
+      await app.goto(home+"?signin=1");
       await app.click("#android-begin");
       const code=await app.textContent("#android-code");
       const href=await app.getAttribute("#android-open","href");
       assert.match(href,/^\/try\/store\/\?android=[0-9a-f]{64}$/);
       assert.equal(await app.locator("#google").count(),0);
+      assert.equal(await app.evaluate(async()=>(await (await fetch("/try/player/profile")).json()).id),null);
       const tab=await page.context().newPage();
       await tab.goto(new URL(href,origin).href);
       await tab.fill("#android-pin",code);
@@ -418,11 +456,31 @@ async function exercise(page, mf) {
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
       await page.goto(origin+"/try/player/?app="+game);
       const card=page.locator(".player-card");
-      await card.locator("summary").waitFor();
-      await page.waitForSelector('.player-card[data-account="launchpad"]');
-      await card.locator("summary").click();
-      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      // Direct play hides the profile until the user opens Options.
+      // The immutable profile link identifies the signed-in viewer even
+      // when the account ID is hidden by the default display preference.
+      await page.locator('.player-card[data-account="launchpad"]').waitFor({state:"attached"});
+      const summary = card.locator("summary");
+      if (!await summary.isVisible()) await page.click("#cabinet-tools");
+      await summary.click();
+      const link = card.getByRole("link", {name:"Profile & linked accounts", exact:true});
+      const profileUrl = new URL(await link.getAttribute("href"), origin);
+      assert.equal(profileUrl.origin,origin);
+      assert.equal(profileUrl.pathname,"/try/community/");
+      assert.equal(profileUrl.searchParams.get("id"),actor.id,game+" sign-in");
+      assert.ok(!(await summary.innerText()).includes("#"+actor.id.slice(-8)),game+" hides IDs by default");
+      assert.ok((await summary.innerText()).includes(await card.locator("input").inputValue()),game+" shows profile name");
       if(game==="chess"){
+        await page.waitForSelector('body[data-state="ready"]');
+        const metrics = await page.locator("#vm-diagnostics-mount").evaluate(el =>
+          Object.fromEntries(Array.from(el.querySelectorAll("dt"), dt =>
+            [dt.textContent, dt.nextElementSibling.textContent])));
+        assert.match(metrics.Runtime, /^roc-web-wasm /);
+        assert.match(metrics["Guest Hash"], /^[a-f0-9]{64}$/);
+        assert.match(metrics.Memory, /^[1-9]\d* B \/ /);
+        for (const field of ["Cold Launch", "Frame Time", "Guest Time", "ABI Time", "Render Time"]) {
+          assert.match(metrics[field], /^\d+(?:\.\d+)? ms$/, field);
+        }
         await card.locator("input").fill("Otter 32");
         const receipt=page.waitForResponse(r=>r.url()===origin+"/try/community/profiles" &&
           r.request().method()==="POST" && r.request().postDataJSON().op==="profile",{timeout:7000});
@@ -463,14 +521,17 @@ async function exercise(page, mf) {
     await field("name").fill(name);
     await field("description").fill("Round-trip a binary package");
     await field("version").fill("1.0");
+    await field("primaryGenre").selectOption("utility");
     await field("platforms").fill("Web");
     await field("release").setInputFiles({
       name: "large.bin", mimeType: "application/octet-stream", buffer: bytes,
     });
+    assert.deepEqual(await form.locator(":invalid").evaluateAll(fields=>fields.map(el=>el.name)),[]);
     await form.locator('button[type="submit"]').click();
     await page.locator("#title").filter({hasText: name}).waitFor();
     const item = (await catalog()).listings.find(x => x.name === name);
     assert.equal(item.namespace, actor.id);
+    assert.equal(item.primaryGenre,"utility");
     assert.equal(item.sha256, createHash("sha256").update(bytes).digest("hex"));
     const bucket = await mf.getR2Bucket("PACKAGES");
     const { objects } = await bucket.list();
@@ -485,13 +546,19 @@ async function exercise(page, mf) {
     assert.equal((await catalog()).library[0].id,item.id);
     await page.evaluate(()=>localStorage.clear());
     await page.reload();
+    // The static tabs precede the async catalog and its event handlers.
+    // A restored listing title alone cannot prove the Saved tab opened.
+    await signedIn(true);
+    await page.locator("#title").waitFor();
     await page.click('[data-tab=saved]');
+    await page.locator('[data-tab=saved][aria-pressed=true]').waitFor();
     await page.locator("#title").filter({hasText:name}).waitFor();
     await page.click('[data-shelf=published]');
     assert.equal(await page.locator("#cards button").count(),1);
     await page.click('[data-shelf=updates]');
     await page.getByText("No saved releases have changed.").waitFor();
 
+    nextScenario();
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -548,10 +615,13 @@ async function exercise(page, mf) {
       assert.equal(await workspace.evaluate(node=>node.open),false);
       assert.equal(await workspace.locator("#status, #surface, #controls").count(),3);
       await workspace.getByText("On this device",{exact:true}).click();
-      const local = workspace.locator("#surface form");
+      const formId = room === "forum" ? "create_topic" : "send_chat";
+      const local = workspace.locator('#surface form[data-form-id="' + formId + '"]');
       if (room==="forum") await local.locator("[name=title]").fill("Local heading");
       await local.locator(room==="forum" ? "[name=body]" : "[name=text]").fill("Local only");
-      await page.locator(".sem-doc-actions button").first().click();
+      // The semantic player keeps the form submitter and removes duplicate
+      // toolbar actions. Its first remaining shortcut can open Channels.
+      await local.locator('button[type="submit"]').click();
       assert.match(await page.textContent("#records"),/Local only/);
       assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
@@ -669,7 +739,7 @@ async function exercise(page, mf) {
       assert.equal(publicPosts.at(-1).replyTo,parentId);
       if (room==="forum") {
         await panel.getByRole("button",{name:"Topics",exact:true}).click();
-        await panel.getByText("View replies").waitFor();
+        await panel.getByRole("button",{name:"View replies",exact:true}).waitFor();
         assert.equal(await panel.locator("li").count(),1);
         assert.equal(await panel.locator(".public-composer textarea").inputValue(),"Unfinished room draft");
         await panel.getByText("All posts").click();
@@ -733,9 +803,14 @@ async function exercise(page, mf) {
     // room settings. Both social surfaces replay the same first roll.
     const deal = social+"shutter-nine&seed=2718";
     await page.goto(deal+"&room=weekly&extra=omit");
+    await page.locator('body[data-state="ready"]').waitFor();
+    const opening = await page.textContent("#records");
     await page.click('#keys [data-key="x"]');
     const roll = await page.textContent("#records");
+    assert.notEqual(roll,opening,"the sender made a move before sharing");
     const discussion = page.locator("[data-public-room]");
+    await page.getByRole("button",{name:"Options",exact:true}).click();
+    await page.locator('#cabinet-tools[aria-expanded="true"]').waitFor();
     await discussion.locator("summary").first().click();
     await discussion.locator(".public-composer textarea").fill("Try this roll");
     const insert = discussion.getByRole("button",{name:"Insert starting deal"});
@@ -755,9 +830,21 @@ async function exercise(page, mf) {
       assert.equal(await play.getAttribute("href"),deal);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
-    await page.goto(deal);
-    await page.click('#keys [data-key="x"]');
-    assert.equal(await page.textContent("#records"),roll);
+    // The publisher autosaves under the deal seed. A recipient has an
+    // independent session and must see the opening, never the saved move.
+    const recipient = await page.context().browser().newPage({
+      ignoreHTTPSErrors:true, serviceWorkers:"block",
+    });
+    try {
+      recipient.on("pageerror", err => errors.push(err.message));
+      await recipient.goto(deal);
+      await recipient.locator('body[data-state="ready"]').waitFor();
+      assert.equal(await recipient.textContent("#records"),opening);
+      await recipient.click('#keys [data-key="x"]');
+      assert.equal(await recipient.textContent("#records"),roll);
+    } finally {
+      await recipient.close();
+    }
     assert.equal(publicPosts.length,7);
     console.log("Verified explicit public challenge and reproducible first roll");
 
@@ -767,7 +854,11 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
-      await room.locator(".write-topic").click();
+      // The room draft parked above reopens the composer automatically.
+      // The New topic button is hidden while the saved draft is visible.
+      const topic = room.locator(".public-composer textarea");
+      await topic.waitFor();
+      assert.equal(await topic.inputValue(),"Unfinished room draft");
       await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
       await room.locator(".public-composer textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();
@@ -791,6 +882,8 @@ async function exercise(page, mf) {
       await page.click("#login");
       await signedIn(true);
       await room.getByText("Refresh", {exact:true}).click();
+      // Returning to an empty room draft requires reopening the editor.
+      await room.locator(".write-topic").click();
       await room.locator('input[aria-label="Topic title"]:visible').waitFor();
       assert.equal(await room.locator(".public-composer textarea").inputValue(), "");
       assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
@@ -842,7 +935,17 @@ async function exercise(page, mf) {
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
       assert.equal(await reply.count(),0);
       assert.notEqual(await author.textContent(),"You");
-      assert.equal(await author.getAttribute("title"),actor.id);
+      // The public alias replaces "You" for guests. Verify its actual
+      // account binding without requiring an ID disclosure in the tooltip.
+      const badge = room.locator("li .stamp .id-person");
+      await badge.getByText("Otter 32",{exact:true}).waitFor();
+      assert.equal(await badge.evaluate(async node=>{
+        const people = await import("/try/community/people.mjs");
+        return people.badgeOwner(node);
+      }),actor.id);
+      assert.equal(await badge.getAttribute("title"),"Otter 32");
+      assert.ok(!(await badge.innerText()).includes(actor.id.slice(-8)));
+      assert.equal(await author.getAttribute("title"),null);
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
@@ -857,12 +960,40 @@ async function exercise(page, mf) {
     } finally {
       await chatTab.close();
     }
+    // Drop the connection after a real commit. The automatic retry must
+    // keep the exact delivery identity, even when the reply already exists.
+    await page.goto(social+"irc&room=weekly");
+    await panel.getByRole("button",{name:"Reply",exact:true}).click();
+    await panel.locator(".public-composer textarea").fill("See you there");
+    const sent = publicPosts.length;
+    const interrupted = await interruptReply(page,panel,"after commit",true);
+    assert.equal(await page.evaluate(()=>navigator.onLine),false);
+    const outbox = () => page.evaluate(()=>JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]"));
+    const queued = await outbox();
+    assert.equal(queued.length,1);
+    assert.equal(queued[0].kind,"public");
+    assert.equal(queued[0].room,"weekly");
+    assert.equal(queued[0].viewer,actor.id);
+    assert.deepEqual(queued[0].payload,interrupted);
+    assert.deepEqual(publicPosts.slice(sent),[interrupted]);
+    const replies = () => graphPage(mf,{room:"weekly",thread:interrupted.replyTo});
+    const saved = (await replies()).items;
+    assert.equal(saved.length,1);
+    assert.equal(saved[0].text,"See you there");
+    await page.context().setOffline(false);
+    await panel.getByText("Posted publicly.",{exact:true}).waitFor();
+    assert.deepEqual(publicPosts.slice(sent),[interrupted,interrupted]);
+    assert.deepEqual(publicViewers.slice(sent),[actor.id,actor.id]);
+    assert.deepEqual(await outbox(),[]);
+    assert.deepEqual((await replies()).items.map(row=>row.id),[saved[0].id]);
+    console.log("Verified an interrupted public reply drains from the outbox without a duplicate");
+    nextScenario();
     // Create a second resident credential last. Chromium's virtual
     // authenticator automatically picks a credential, while the earlier
     // chat checks need the original author on every returning sign-in.
     // Oracle: two verified passkeys keep separate libraries and can be
     // switched only after an explicit linking confirmation.
-    await page.goto(home+"?account=1");
+    await page.goto(home+"?account=1&manage=1");
     await page.click("#link-id");
     await page.click("#login");
     await page.getByText("2 · Prove your other ID").waitFor();
@@ -894,7 +1025,7 @@ async function exercise(page, mf) {
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {
-    console.error("Public Launchpad test", errors, await page.locator("#notice,.pub-error,[role=alert]").allTextContents());
+    console.error("Public Launchpad test", errors, await page.locator("#notice,.pub-error,[role=alert],.room-footer > [role=status]").allTextContents());
     throw error;
   }
 }
@@ -913,7 +1044,10 @@ try {
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
   await androidBrowser(browser);
   await androidGoogle(browser,await nativeReturn(browser));
-  if(!googleOnly)await exercise(await context.newPage(), mf);
+  if (!googleOnly) {
+    nextScenario();
+    await exercise(await context.newPage(), mf);
+  }
 } finally {
   await browser?.close();
   await mf.dispose();

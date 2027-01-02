@@ -34,3 +34,8 @@ Allowing ETRs to signal a multicast `Receiver RLOC` enables flexible overlay-to-
 2. **Required Protections**: Deploy PIM-SM link-local authentication (RFC 5796), maintain explicit ETR tracking via PIM source IP, and enforce per-ETR-RLOC maximum underlay-group limits.
 3. **Backward Compatibility**: Preserve RFC 8059 behavior unchanged whenever `Transport != 0` or when `Receiver RLOC` is unicast.
 4. **IANA Considerations**: RFC 9798 requires no IANA actions.
+
+## 4. Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 2 (155 data rows across 2a–2d; 112/115 referenced repo paths verified on disk) and companion Surface 4 (`L732–L843`, `98/98` active cron workflows across `193` `.github/workflows/*.yml` files, with `.github/workflows/id-mark-assets.yml` registered at `L843`) statically audited at `e5eca3d741a9` (`compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.

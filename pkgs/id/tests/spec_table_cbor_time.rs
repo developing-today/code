@@ -1,3 +1,13 @@
+//! ABI.md boundary audit (Run 251, `2027-01-01T16:11:25Z` / `2027-01-01T10:11:25-0600`).
+//!
+//! This Rust spec-table test exercises `id_core::cbor_time` purely on the native
+//! host side and does not export or call any Wasm32 guest symbols (`plaza_*` in
+//! `pkgs/id/examples/roc-world/ABI.md` or `web_*` in
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`), nor the 3-callback native stdio ABI
+//! (`roc_init`, `roc_update`, `roc_view` in `pkgs/id/examples/roc-stdio/platform.roc`).
+//!
+//! Audit result: no ABI signature, layout, ownership, or error-code drift found.
+
 //! Spec-derived test table: RFC 9581 CBOR time tags 1001-1003 (issue #20793).
 //!
 //! Contract source: `pkgs/id/crates/id-core/src/cbor_time.rs` (#26564).

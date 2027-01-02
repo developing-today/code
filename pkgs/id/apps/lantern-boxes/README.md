@@ -65,11 +65,31 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/stdio/build.sh
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:45-55`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
 - **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:1042-1043` (`wants = |_m| "{}"`).
 - **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+
 ## Manifest Drift Audit
 
 Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (1,874 lines), platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`), and Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) at base commit `dd8dee0c0386` confirms **zero manifest/source drift**:
 
 - **Identity & routing:** `id = "lantern-boxes"`, `name = "Lantern Boxes"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/lantern-boxes"`.
 - **Platforms & bundle:** `supported` matches all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/lantern-boxes-web.wasm"`.
-- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_m| "{}"` (`game/Game.roc:1042-1043`), with `Game.program` (`55`), `Inspect.stdio(Game.program)` in `stdio/main.roc`, `layout` (`1039-1040`), `records` (`1045-1050`, emitting `"app_id":"lantern-boxes"`), `snapshot` (`1087`), `restore` (`1302`), and `49` inline `expect` checks (`1340-1861`).
+- **Purity, capabilities & source anchors:** `purity = "pure"` and `permissions = []` match `wants = |_m| "{}"` (`game/Game.roc:1042-1043`), with `Game.program` (`55`), `Inspect.stdio(Game.program)` in `stdio/main.roc`, `layout` (`1039-1040`), `records` (`1045-1051`, emitting 17 top-level keys including `"app_id":"lantern-boxes"`), `snapshot` (`1087`), `restore` (`1302`), and `49` inline `expect` checks (`1340-1861`).
 - **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app lantern-boxes` alongside `roc test pkgs/id/apps/lantern-boxes/game/main.roc`.
+
+### Records JSON Schema (`game/Game.roc:1045-1051`)
+
+`records` emits 17 top-level keys:
+
+| Field                      | Type   | Description                                                                                |
+| -------------------------- | ------ | ------------------------------------------------------------------------------------------ |
+| `turns`                    | number | Accepted moves count (`List.len(m.moves)`)                                                 |
+| `a_score`, `b_score`       | number | Completed lantern counts for A and B                                                       |
+| `board`                    | string | Active board preset label (`"3x3"`, `"4x4"`, `"5x5"`)                                      |
+| `mode`                     | string | Game mode (`"pvp"` or `"ai"`)                                                              |
+| `difficulty`               | string | AI difficulty (`"easy"`, `"normal"`, `"hard"`)                                             |
+| `a_doubles`, `b_doubles`   | number | Double-capture counts for A and B                                                          |
+| `a_best_run`, `b_best_run` | number | Best single-turn lantern run for A and B                                                   |
+| `hot_boxes`                | number | Open 3-sided boxes currently on the board                                                  |
+| `a_points`, `b_points`     | number | Arcade point totals for A and B                                                            |
+| `hints_used`, `undos_used` | number | Spent hint and undo debt counters                                                          |
+| `grade`                    | string | Current/final grade (`"S"`..`"F"`)                                                         |
+| `app_result`               | object | `{ app_id: "lantern-boxes", result_kind: "match", players: ["A", "B"], outcome, summary }` |

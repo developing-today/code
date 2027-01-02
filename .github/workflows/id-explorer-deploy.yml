@@ -6,9 +6,9 @@ name: id-explorer deploy
 # the `id` binary with the web UI, from pkgs/id) in Actions — per house
 # rule there are no sandbox/laptop builds — pushes it to the fleet
 # account's Cloudflare registry, and releases the id-explorer Worker
-# (pkgs/id-explorer/deploy.mjs). The image tag (v1) lives in two
-# places that must move together: IMAGE_TAG below and the `image` in
-# pkgs/id-explorer/wrangler.jsonc.
+# (pkgs/id-explorer/deploy.mjs). Pass the exact pushed digest from
+# the image job through to the Worker release. Never resolve a moving
+# registry alias after waiting on browser tests and the publisher lock.
 #
 # Changes outside the selected starter paths under pkgs/id do NOT rebuild the image by themselves: the
 # explorer ships the `id` binary as of the last run of this workflow.
@@ -29,6 +29,11 @@ name: id-explorer deploy
 on:
   workflow_dispatch:
     inputs:
+      allow_rollback:
+        description: "Permit this manual main release to replace a newer live Launchpad with its verified ancestor"
+        type: boolean
+        required: false
+        default: false
       recover_android_run:
         description: "Android only. Original main run that published the still-live site and failed only on Android"
         type: string
@@ -46,6 +51,8 @@ on:
       - "pkgs/id/android/launchpad/sign-apk.sh"
       - "pkgs/id/android/launchpad/fetch_signing_secrets.py"
       - "pkgs/id/android/launchpad/test_publish.py"
+      - "pkgs/id/android/launchpad/recover-browser.sh"
+      - "pkgs/id/android/launchpad/test_recover_browser.py"
       - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/android/launchpad/test_verify_offline.py"
       - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
@@ -134,15 +141,18 @@ jobs:
         run: |
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - name: Check source before compiling the catalog
         working-directory: pkgs/id-explorer
@@ -154,7 +164,8 @@ jobs:
           # workers, then run every other Node test even if a budget failed.
           payment=test/payment-fuzz.test.mjs
           remaining=()
-          for file in test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts; do
+          for file in test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts \
+            platforms/diagnostics-panel.test.mjs platforms/e2e/live/test_live_deployment_e2e_cli.test.mjs; do
             if [[ $file != "$payment" ]]; then remaining+=("$file"); fi
           done
           status=0
@@ -164,8 +175,11 @@ jobs:
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 
+  # Manual branch runs exercise candidate, browser modules and apps only.
+  # Keep both release paths disabled until the revision is on main.
   image:
     needs: candidate
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "image: build and push the id-explorer container image"
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -175,6 +189,7 @@ jobs:
       id-token: write
     outputs:
       cloudflare-ready: ${{ steps.gate.outputs.ready }}
+      image-digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Gate on the Cloudflare repository secrets
         id: gate
@@ -230,8 +245,15 @@ jobs:
             --username "$CLOUDFLARE_ACCOUNT_ID" --password-stdin
           image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer:$IMAGE_TAG"
           docker tag "id-explorer:$IMAGE_TAG" "$image"
-          docker push "$image"
-          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$image" | sed 's/.*@//')"
+          receipt="$RUNNER_TEMP/id-explorer-push.txt"
+          docker push "$image" | tee "$receipt"
+          # A local manifest may have several RepoDigests. Require exactly
+          # one digest for the pushed tag in this push's registry receipt.
+          digest="$(awk -v tag="$IMAGE_TAG:" '$1==tag && $2=="digest:" && $4=="size:" && NF==5 {print $3}' "$receipt")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ || "$digest" =~ ^sha256:0+$ ]]; then
+            echo "::error::Missing or ambiguous digest for this Explorer image push"
+            exit 1
+          fi
           echo "name=registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
@@ -271,61 +293,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import hashlib
-          import json
           import os
-          import sys
-          from pathlib import Path
-
-          cwd = Path.cwd()
-          sys.path.insert(0, str(cwd))
           import browser_shards
 
           shard = int(os.environ["SHARD"])
-          repo = cwd.parent.parent
           names = browser_shards.groups(browser_shards.ROOT)[shard]
-
-          h = hashlib.sha256()
-          h.update(b"roc-web-wasm-v1\0")
-          h.update(json.dumps(names).encode() + b"\0")
-
-          def add_file(path: Path) -> None:
-              rel = path.relative_to(repo).as_posix()
-              h.update(rel.encode() + b"\0")
-              h.update(path.read_bytes() + b"\0")
-
-          static_files = [
-              repo / "pkgs/id/flake.lock",
-              repo / "pkgs/id/nix/roc.nix",
-              repo / "pkgs/id/nix/roc-version",
-              repo / "pkgs/id/examples/roc-toolchain.sh",
-              repo / "pkgs/id/examples/wasm-size-budget.sh",
-              repo / "pkgs/id/examples/wasm-size-budgets.txt",
-              repo / "pkgs/id-explorer/starter-tools.nix",
-              repo / "pkgs/id-explorer/browser_shards.py",
-              repo / "pkgs/id-explorer/test/checkpoint-replays.mjs",
-          ]
-          for f in static_files:
-              if f.is_file():
-                  add_file(f)
-
-          def add_dir(base: Path, skip_rel_prefixes: tuple[str, ...] = ()) -> None:
-              if not base.is_dir():
-                  return
-              for path in sorted(base.rglob("*")):
-                  if not path.is_file() or path.is_symlink():
-                      continue
-                  rel = path.relative_to(base).as_posix()
-                  if any(rel == p or rel.startswith(p + "/") for p in skip_rel_prefixes):
-                      continue
-                  add_file(path)
-
-          add_dir(repo / "pkgs/id/packages")
-          add_dir(repo / "pkgs/id/examples/roc-web-wasm", ("web/apps",))
-          for name in names:
-              add_dir(repo / "pkgs/id/apps" / name, (f"web/{name}-web.wasm",))
-
-          digest = h.hexdigest()[:32]
+          digest = browser_shards.input_hash(browser_shards.ROOT, names)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"hash={digest}\n")
           print(f"shard={shard} apps={len(names)} hash={digest}")
@@ -335,9 +308,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: pkgs/id-explorer/roc-output
-          key: roc-web-wasm-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
+          key: roc-web-wasm-v2-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
       - if: steps.wasm-cache.outputs.cache-hit != 'true'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          # These public builds use the standard Nix cache. No FlakeHub login.
+          determinate: false
       - name: Compile browser modules
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         working-directory: pkgs/id-explorer
@@ -371,12 +347,29 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          # These public builds use the standard Nix cache. No FlakeHub login.
+          determinate: false
+
+      - name: Cache the locked Brotli decoder crate downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/registry/cache
+          key: id-offline-brotli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'pkgs/id-explorer/graph/brotli/Cargo.lock', 'pkgs/id-explorer/graph/brotli/Cargo.toml') }}
+
+      - name: Build the offline browser test decoder
+        working-directory: pkgs/id-explorer/graph/brotli
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release --target wasm32-unknown-unknown --target-dir target
 
       # Default download scope is this workflow run. Retain per-shard directories.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -388,7 +381,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 catalog.py --write
-          npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+          # Use the exact Playwright version installed from package.json above.
+          node -e 'require("node:assert/strict").equal(require("playwright-core/package.json").version, require("./package.json").devDependencies["playwright-core"])'
           # Single nix-shell evaluation for starter build, Chromium browser checks,
           # and Seed Germination Planner fixture (replaces 7 serial nix-shell calls).
           nix-shell starter-tools.nix --arg browser true --run '
@@ -400,7 +394,10 @@ jobs:
             ID_CANDIDATE_SHA="$(git rev-parse HEAD)" node test/unit-price-browser.mjs
             node test/pages-browser.mjs
             node --experimental-transform-types test/tool-restore-browser.mjs
-            LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
+            bash test/staged-release.sh
+            node test/live-launchpad-staged.mjs
+            node test/public-browser.mjs
+            node test/realms-browser.mjs
             for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
               vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
               vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
@@ -441,6 +438,7 @@ jobs:
           retention-days: 1
 
   publish:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: "publish: release and verify the public Launchpad"
     needs: apps
     # Push, tag and manual builds can finish in either order. Protect only the public write and
@@ -452,7 +450,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      released: ${{ steps.launchpad.outcome == 'success' }}
+      released: ${{ steps.launchpad.outcome == 'success' && steps.live.outcome == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -461,10 +459,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -507,30 +507,36 @@ jobs:
         working-directory: pkgs/id-explorer
         env:
           GH_TOKEN: ${{ github.token }}
+          ALLOW_ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.allow_rollback }}
         run: |
           set -euo pipefail
-          # Manual dispatch is the explicit recovery/rollback path. The live
-          # release can trail main by any number of unrelated commits.
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            echo "Manual release of $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          else
-            [[ ( "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == release ) && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-            live="$(node --input-type=module -e '
-              import { readLaunchpadVersion } from "./release-census.mjs";
-              console.log(await readLaunchpadVersion());
-            ')"
-            [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
-            if [[ "$live" != "$GITHUB_SHA" ]]; then
-              relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$live...$GITHUB_SHA?per_page=1" --jq '.status')"
-              case "$relation" in
-                ahead) ;;
-                behind)
+          # Read the live commit after acquiring the lock, even on retries.
+          # A manual main dispatch can wait behind a newer automatic release.
+          case "$GITHUB_EVENT_NAME" in
+            push|release) ;;
+            workflow_dispatch) [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1 ;;
+            *) exit 1 ;;
+          esac
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          live="$(node --input-type=module -e '
+            import { readLaunchpadVersion } from "./release-census.mjs";
+            console.log(await readLaunchpadVersion());
+          ')"
+          [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
+          if [[ "$live" != "$GITHUB_SHA" ]]; then
+            relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$live...$GITHUB_SHA?per_page=1" --jq '.status')"
+            case "$relation" in
+              ahead) ;;
+              behind)
+                if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${ALLOW_ROLLBACK:-false}" == true ]]; then
+                  echo "Operator requested rollback from $live to verified ancestor $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+                else
                   echo "Skipped stale candidate $GITHUB_SHA. Launchpad already serves $live." >> "$GITHUB_STEP_SUMMARY"
                   echo "publish=false" >> "$GITHUB_OUTPUT"
-                  exit 0 ;;
-                *) echo "::error::Cannot establish release order for $live and $GITHUB_SHA"; exit 1 ;;
-              esac
-            fi
+                  exit 0
+                fi ;;
+              *) echo "::error::Cannot establish release order for $live and $GITHUB_SHA"; exit 1 ;;
+            esac
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
@@ -615,6 +621,22 @@ jobs:
             echo "::notice::Optional S4.12 secret R2_SIGNED_URL_SECRET is configured out-of-band via wrangler secret put (if provisioned, #27686)."
           fi
 
+      - name: Build Launchpad deploy provenance bundle
+        if: steps.order.outputs.publish == 'true'
+        working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
+        run: |
+          set -euo pipefail
+          node scripts/build-deploy-provenance.mjs \
+            --commit "$GITHUB_SHA" \
+            --dt-repo-url "${DT_REPO_URL:-https://git.security.cab/developing-today/code.git}" \
+            --out-pack built/try/provenance/deploy.pack \
+            --out-json built/try/provenance/deploy.json \
+            --deployed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          test -s built/try/provenance/deploy.pack
+          test -s built/try/provenance/deploy.json
+
       - name: Enable the community store and private package storage
         id: launchpad
         if: steps.order.outputs.publish == 'true'
@@ -671,46 +693,163 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module -e '
-            import { buildRepoCommitGraph } from "./src/provenance-graph.mjs";
-            const sha = process.env.GITHUB_SHA;
-            const dtRepoUrl = process.env.DT_REPO_URL;
-            const graph = buildRepoCommitGraph({
-              repo: { fullName: "developing-today/code" },
-              dtRepoUrl,
-              commitSha: sha,
-              deploy: { worker: "id-launchpad", deployedAt: new Date().toISOString() },
-            });
+            import { appendFileSync } from "node:fs";
+            const sha = (process.env.GITHUB_SHA || "").trim();
+            if (!/^[0-9a-f]{40}$/.test(sha)) {
+              console.error(`::error::Invalid GITHUB_SHA for deploy provenance verification: "${sha}"`);
+              process.exit(1);
+            }
+            const dtRepoUrl = process.env.DT_REPO_URL || "https://git.security.cab/developing-today/code.git";
+            const endpoint = "https://id-launchpad.developing-today.workers.dev/try/provenance/deploy";
+            const delays = [0, 2, 5, 10, 15, 30];
+            const isNonEmpty = (v) => typeof v === "string" && v.trim().length > 0;
+            const validatePayload = (data) => {
+              if (!data || typeof data !== "object" || Array.isArray(data)) return "response body is not a JSON object";
+              if (data.ok !== true) return `expected ok === true, got ${JSON.stringify(data.ok)}`;
+              if (data.persisted !== true) return `expected persisted === true, got ${JSON.stringify(data.persisted)}`;
+              if (data.commitSha !== sha) return `commitSha mismatch: expected ${sha}, got ${JSON.stringify(data.commitSha)}`;
+              const ids = data.ids;
+              if (!ids || typeof ids !== "object" || Array.isArray(ids)) return "missing ids object";
+              for (const field of ["repoId", "githubRepoId", "dtRepoId", "commitId", "deployId"]) {
+                if (!isNonEmpty(ids[field])) return `missing or empty ids.${field}`;
+              }
+              const spdxList = Array.isArray(ids.spdxIds)
+                ? ids.spdxIds.filter(isNonEmpty)
+                : (ids.spdxIds && typeof ids.spdxIds === "object"
+                    ? Object.entries(ids.spdxIds).filter(([k, v]) => isNonEmpty(k) && isNonEmpty(v))
+                    : []);
+              if (spdxList.length < 2) return `expected at least 2 ids.spdxIds entries, got ${spdxList.length}`;
+              if (!Array.isArray(ids.licenseFileIds) || ids.licenseFileIds.length < 2) {
+                return `expected ids.licenseFileIds.length >= 2, got ${Array.isArray(ids.licenseFileIds) ? ids.licenseFileIds.length : typeof ids.licenseFileIds}`;
+              }
+              for (let i = 0; i < ids.licenseFileIds.length; i += 1) {
+                const entry = ids.licenseFileIds[i];
+                const valid = isNonEmpty(entry) || (entry && typeof entry === "object" && isNonEmpty(entry.id) && isNonEmpty(entry.hash));
+                if (!valid) return `invalid ids.licenseFileIds[${i}] entry`;
+              }
+              return null;
+            };
+            let verified = null;
+            let lastReason = "no attempts executed";
+            for (let attempt = 0; attempt < delays.length; attempt += 1) {
+              const delay = delays[attempt];
+              if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+              try {
+                const res = await fetch(endpoint, {
+                  method: "GET",
+                  cache: "no-store",
+                  headers: { accept: "application/json" },
+                });
+                const text = await res.text();
+                if (res.status !== 200) {
+                  lastReason = `HTTP ${res.status}: ${text.slice(0, 200)}`;
+                } else {
+                  let data;
+                  try {
+                    data = JSON.parse(text);
+                  } catch (parseErr) {
+                    lastReason = `invalid JSON: ${parseErr.message}`;
+                    data = null;
+                  }
+                  if (data !== null) {
+                    const err = validatePayload(data);
+                    if (!err) {
+                      verified = data;
+                      break;
+                    }
+                    lastReason = err;
+                  }
+                }
+              } catch (fetchErr) {
+                lastReason = `fetch error: ${fetchErr.message}`;
+              }
+              console.error(`Deploy provenance attempt ${attempt + 1}/${delays.length} failed: ${lastReason}`);
+            }
+            if (!verified) {
+              console.error(`::error::Live D1 deploy provenance verification failed for ${sha}: ${lastReason}`);
+              process.exit(1);
+            }
             const receipt = {
-              schema: "id.deploy-provenance-graph/v1",
+              schema: "id.deploy-provenance-live-receipt/v1",
+              endpoint,
               worker: "id-launchpad",
-              commitSha: sha,
+              ok: verified.ok,
+              persisted: verified.persisted,
+              commitSha: verified.commitSha,
               dtRepoUrl,
-              objectCount: graph.objects.size,
-              blobCount: graph.blobs.size,
               ids: {
-                repoId: graph.ids.repoId,
-                githubRepoId: graph.ids.githubRepoId,
-                dtRepoId: graph.ids.dtRepoId,
-                commitId: graph.ids.commitId,
-                deployId: graph.ids.deployId,
+                repoId: verified.ids.repoId,
+                githubRepoId: verified.ids.githubRepoId,
+                dtRepoId: verified.ids.dtRepoId,
+                commitId: verified.ids.commitId,
+                deployId: verified.ids.deployId,
+                spdxIds: verified.ids.spdxIds,
+                licenseFileIds: verified.ids.licenseFileIds,
               },
             };
             console.log(JSON.stringify(receipt, null, 2));
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (summaryPath) {
+              const spdxSummary = Array.isArray(receipt.ids.spdxIds)
+                ? receipt.ids.spdxIds.join(", ")
+                : Object.entries(receipt.ids.spdxIds).map(([k, v]) => `${k}=${v}`).join(", ");
+              const licenseSummary = receipt.ids.licenseFileIds
+                .map((item) => (typeof item === "string" ? item : `${item.filename || "license"}=${item.id} (${item.hash})`))
+                .join(", ");
+              appendFileSync(
+                summaryPath,
+                [
+                  "### Launchpad Deploy Provenance (Live D1 Verified)",
+                  `- Endpoint: \`${endpoint}\``,
+                  `- Persisted: \`${receipt.persisted}\``,
+                  `- Commit: \`${receipt.commitSha}\``,
+                  `- Deploy ID: \`${receipt.ids.deployId}\``,
+                  `- Commit ID: \`${receipt.ids.commitId}\``,
+                  `- Repo: \`developing-today/code\` (\`${receipt.ids.repoId}\`)`,
+                  `- GitHub Repo ID: \`${receipt.ids.githubRepoId}\``,
+                  `- DT Repo: \`${dtRepoUrl}\` (\`${receipt.ids.dtRepoId}\`)`,
+                  `- SPDX IDs: \`${spdxSummary}\``,
+                  `- License File IDs: \`${licenseSummary}\``,
+                  "",
+                ].join("\n"),
+                "utf8",
+              );
+            }
           '
           python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            {
-              echo "### Launchpad Deploy Provenance"
-              echo "- Commit: \`${GITHUB_SHA}\`"
-              echo "- Repo: \`developing-today/code\` (\`https://github.com/developing-today/code\`)"
-              echo "- DT Repo: \`${DT_REPO_URL}\`"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+
+      - name: Verify all 25 deployed cabinets and read-only public timings
+        id: live
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          # Keep deployment credentials out of the browser and its profile.
+          home="$(mktemp -d)"
+          trap 'rm -rf "$home"' EXIT
+          env -i PATH="$PATH" HOME="$home" CHROME_BIN="$(command -v google-chrome)" \
+            node platforms/e2e/live/live_deployment_e2e.mjs \
+            --expected-sha "$GITHUB_SHA" --json "$RUNNER_TEMP/launchpad-live.json"
+
+      - name: Preserve the live browser report even on failed assertions
+        if: ${{ !cancelled() && steps.launchpad.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launchpad-live-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/launchpad-live.json
+          if-no-files-found: error
+          retention-days: 14
 
   deploy:
     name: "deploy: release the id-explorer Worker"
     needs: [image, apps, publish]
     if: needs.image.outputs.cloudflare-ready == 'true' && needs.publish.outputs.released == 'true'
+    # An image build may finish after the next Launchpad publication. Share
+    # the publisher lock and retain every pending job in both queues.
+    concurrency:
+      group: id-launchpad-public-publisher
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -721,10 +860,12 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: pkgs/id-explorer/package.json
 
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
-        run: npm install --no-audit --no-fund
+        run: npm install --prefer-offline --no-audit --no-fund
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -747,10 +888,30 @@ jobs:
           echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
           echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
 
+      - name: Check the live Launchpad before releasing the Worker
+        id: current
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          live="$(node --input-type=module -e '
+            import { readLaunchpadVersion } from "./release-census.mjs";
+            console.log(await readLaunchpadVersion());
+          ')"
+          [[ "$live" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid live Launchpad revision"; exit 1; }
+          if [[ "$live" != "$GITHUB_SHA" ]]; then
+            echo "Skipped Worker for $GITHUB_SHA. Launchpad now serves $live." >> "$GITHUB_STEP_SUMMARY"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
       - name: Release the Worker
+        if: steps.current.outputs.publish == 'true'
         working-directory: pkgs/id-explorer
         env:
           DT_REPO_URL: https://git.security.cab/developing-today/code.git
+          EXPLORER_IMAGE_DIGEST: ${{ needs.image.outputs.image-digest }}
         run: node deploy.mjs --json
 
   android:

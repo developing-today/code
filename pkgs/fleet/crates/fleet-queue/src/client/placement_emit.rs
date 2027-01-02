@@ -565,10 +565,17 @@ mod tests {
 
     #[test]
     fn today_ymd_is_a_calendar_date() {
-        // Oracle: the formatted string itself.
-        let t = today_ymd();
-        assert_eq!(t.len(), 10);
-        assert!(t.starts_with("2026-"), "{t}");
+        // Oracle: SQLite's UTC calendar, independent of the civil-from-days
+        // conversion above. Bracket the call in case UTC midnight intervenes.
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let utc_date = || -> String {
+            db.query_row("SELECT date('now')", [], |row| row.get(0))
+                .unwrap()
+        };
+        let before = utc_date();
+        let actual = today_ymd();
+        let after = utc_date();
+        assert!(actual == before || actual == after, "{actual}");
     }
 
     #[test]

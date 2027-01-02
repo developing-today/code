@@ -21,6 +21,7 @@ For **`developing-today/code`**, DotSlash is **not** a replacement for Nix's ful
 ## 2. Architecture, Manifest Schema & Execution Model
 
 ### 2.1 How Execution Works
+
 1. **Shebang Dispatch (`#!/usr/bin/env dotslash`)**: On macOS and Linux, executing `./node --version` invokes `dotslash ./node --version`. On Windows (where `#!` is not natively interpreted by `CreateProcess`), users invoke `dotslash.exe <file>` or ship thin wrappers / `npx fb-dotslash` ([DotSlash Installation Docs](https://dotslash-cli.com/docs/installation/)).
 2. **Manifest Fields**: Each platform key (e.g., `macos-aarch64`, `macos-x86_64`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`) declares:
    - **`size`**: Exact byte length of the downloaded artifact.
@@ -32,26 +33,29 @@ For **`developing-today/code`**, DotSlash is **not** a replacement for Nix's ful
 3. **Shared Archive Deduplication**: Multiple DotSlash files (for example, `hermes` and `hdb`, or `node` and `npm`) can reference the **exact same archive digest** while specifying different `path` values. DotSlash fetches and unpacks the archive once into its cache and reuses it across all sibling commands.
 
 ### 2.2 Binary Footprint & Packaging (`v0.5.9`, Apr 2026)
+
 DotSlash itself is intentionally tiny so it can be installed everywhere without friction:
+
 - **Linux `musl` static builds (`v0.5.9`)**: **`736 KB`** (`aarch64`) and **`821 KB`** (`x86_64`) compressed `.tar.gz` ([GitHub Releases](https://github.com/facebook/dotslash/releases)).
 - **macOS**: Single-arch builds are `585 KB` (`arm64`) / `698 KB` (`x86_64`), while the recommended **Universal Binary** (`lipo`-merged `dotslash-macos.tar.gz`) is **`1.25 MB`**.
 - **Distribution channels**: Prebuilt GitHub Releases, `cargo install dotslash`, `scoop install dotslash` (Windows), `npm install --save fb-dotslash` / `npx fb-dotslash` (exposing `node_modules/.bin/dotslash` and a programmatic Node API), DevContainer feature (`ghcr.io/meta/devcontainers/features/dotslash:latest`), and GitHub Action (`facebook/install-dotslash`).
 
 ### 2.3 Automated CI Generation (`facebook/dotslash-publish-release@v1`)
+
 Meta ships [`facebook/dotslash-publish-release`](https://github.com/facebook/dotslash-publish-release) to run in a `workflow_run` job right after primary release artifacts are uploaded. Driven by a repo-local JSON config (`regex`/`name` asset matching per platform), it computes BLAKE3/SHA-256 digests, attaches optional CI build metadata (repo, commit SHA, run ID, workflow name, actor, timestamp, job URL), and uploads one DotSlash file per executable onto the GitHub Release ([DotSlash GitHub Docs](https://dotslash-cli.com/docs/github/)).
 
 ---
 
 ## 3. Design Trade-Offs & Comparison vs. `mise`, `cargo-binstall`, and Nix + R2
 
-| Dimension | Meta `dotslash` (`v0.5.9`) | `jdx/mise` (`v2026.12.x`) | `cargo-binstall` (`1.31`) | Nix Flakes + Cloudflare R2 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Core Model** | Checked-in executable manifest (`#!/usr/bin/env dotslash`) lazily fetches & `exec`s a single artifact | Polyglot runtime/tool version manager (`mise.toml`, shims, PATH activation, task runner) | Rust crate prebuilt binary installer with Sigstore/PQ signing & `cargo install` fallback | Full hermetic dependency graph, reproducible builds, and content-addressed `/nix/store` |
-| **Granularity** | Per-executable file (zero global PATH mutation; two tools in one repo can even pin different versions side-by-side) | Per-directory/project environment (`PATH` + env vars) | Global/local Cargo bin directory | Per-derivation closure (shared libraries, headers, compilers, system tools) |
-| **Integrity Model** | Mandatory exact `size` + **BLAKE3 / SHA-256** digest checked into Git | Lockfile checksums + registry/GitHub Attestations (opt-in/backend-dependent) | GitHub Attestations / TUF / minisign / PQ signing (no repo-checked-in hash unless locked) | Cryptographic NAR hashes + signed binary cache (`nix-store` signatures) |
-| **Dynamic Library / ABI Handling** | **None** beyond bundling `.dll`/`.so` inside the archive; Linux binaries must target static `musl` or a low `glibc` floor | Backend-dependent (precompiled binaries still face `glibc`/dynamic-link host mismatch) | Probes host `glibc` (e.g., `glibc 2.36`) to pick compatible prebuilt target | **Complete** (`patchelf` / RPATH isolation, exact `glibc` & OpenBLAS/LLVM closures) |
-| **Windows & Non-Nix Friction** | Very low (`~700 KB`–`1.25 MB` single binary, Scoop, `fb-dotslash` npm) | Low (native Windows support, single Rust binary) | Low (where Rust/Cargo is present) | High on native Windows (requires WSL2) |
-| **Private Artifact Hosting** | Built-in `github-release` (`gh` CLI auth) or signed/private `http` URLs (e.g., Cloudflare R2) | GitHub token / custom registries / HTTP backends | GitHub Releases / custom `binstall` metadata | Native S3/R2 Nix binary cache (`attic` / `nix copy`) |
+| Dimension                          | Meta `dotslash` (`v0.5.9`)                                                                                                | `jdx/mise` (`v2026.12.x`)                                                                | `cargo-binstall` (`1.31`)                                                                 | Nix Flakes + Cloudflare R2                                                              |
+| :--------------------------------- | :------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| **Core Model**                     | Checked-in executable manifest (`#!/usr/bin/env dotslash`) lazily fetches & `exec`s a single artifact                     | Polyglot runtime/tool version manager (`mise.toml`, shims, PATH activation, task runner) | Rust crate prebuilt binary installer with Sigstore/PQ signing & `cargo install` fallback  | Full hermetic dependency graph, reproducible builds, and content-addressed `/nix/store` |
+| **Granularity**                    | Per-executable file (zero global PATH mutation; two tools in one repo can even pin different versions side-by-side)       | Per-directory/project environment (`PATH` + env vars)                                    | Global/local Cargo bin directory                                                          | Per-derivation closure (shared libraries, headers, compilers, system tools)             |
+| **Integrity Model**                | Mandatory exact `size` + **BLAKE3 / SHA-256** digest checked into Git                                                     | Lockfile checksums + registry/GitHub Attestations (opt-in/backend-dependent)             | GitHub Attestations / TUF / minisign / PQ signing (no repo-checked-in hash unless locked) | Cryptographic NAR hashes + signed binary cache (`nix-store` signatures)                 |
+| **Dynamic Library / ABI Handling** | **None** beyond bundling `.dll`/`.so` inside the archive; Linux binaries must target static `musl` or a low `glibc` floor | Backend-dependent (precompiled binaries still face `glibc`/dynamic-link host mismatch)   | Probes host `glibc` (e.g., `glibc 2.36`) to pick compatible prebuilt target               | **Complete** (`patchelf` / RPATH isolation, exact `glibc` & OpenBLAS/LLVM closures)     |
+| **Windows & Non-Nix Friction**     | Very low (`~700 KB`–`1.25 MB` single binary, Scoop, `fb-dotslash` npm)                                                    | Low (native Windows support, single Rust binary)                                         | Low (where Rust/Cargo is present)                                                         | High on native Windows (requires WSL2)                                                  |
+| **Private Artifact Hosting**       | Built-in `github-release` (`gh` CLI auth) or signed/private `http` URLs (e.g., Cloudflare R2)                             | GitHub token / custom registries / HTTP backends                                         | GitHub Releases / custom `binstall` metadata                                              | Native S3/R2 Nix binary cache (`attic` / `nix copy`)                                    |
 
 ---
 
@@ -61,7 +65,7 @@ Meta ships [`facebook/dotslash-publish-release`](https://github.com/facebook/dot
 2. **macOS Gatekeeper Quarantine**: Downloading the `dotslash` release tarball via a web browser attaches `com.apple.quarantine`, causing macOS to block execution until stripped with `xattr -r -d com.apple.quarantine`. CLI fetches (`curl -LSfs`) avoid the quarantine xattr.
 3. **No Shared-Library Isolation (Dynamic Linking Floor)**: Because DotSlash simply unpacks an archive and `exec`s it against the host OS, Linux binaries distributed via DotSlash fail on older distros or Alpine/NixOS if dynamically linked against a newer `glibc` or unbundled `.so` (such as `libopenblas.so`). For Linux portability, DotSlash artifacts should be statically linked (`musl` or `cargo-zigbuild` pinned to an old `glibc` floor) or ship self-contained `.so` trees with `$ORIGIN` `RPATH`.
 4. **Windows Shebang Gap**: Windows does not execute `#!/usr/bin/env dotslash` files natively from `cmd.exe` or PowerShell without invoking `dotslash.exe <file>` (or pairing with a `.cmd`/`.ps1` shim or `fb-dotslash` npm wrapper).
-5. **Android / Wasm Applicability**: DotSlash targets desktop/CI developer hosts (Linux, macOS, Windows); it is **not** a runtime loader for Android apps (where W^X / SELinux prohibit downloading and executing native binaries from app data directories on modern Android API levels) or browser Wasm sandboxes. However, it *is* well-suited for pinning Android NDK / `cargo-ndk` / `roc` / `wasm-tools` host build binaries in CI and developer repos.
+5. **Android / Wasm Applicability**: DotSlash targets desktop/CI developer hosts (Linux, macOS, Windows); it is **not** a runtime loader for Android apps (where W^X / SELinux prohibit downloading and executing native binaries from app data directories on modern Android API levels) or browser Wasm sandboxes. However, it _is_ well-suited for pinning Android NDK / `cargo-ndk` / `roc` / `wasm-tools` host build binaries in CI and developer repos.
 
 ---
 
@@ -83,6 +87,7 @@ Meta ships [`facebook/dotslash-publish-release`](https://github.com/facebook/dot
 ## 7. Cross-References & Primary Citations
 
 ### Related Research Library Articles
+
 - [`cargo-binstall` `1.29`–`1.31` (Dec 2026): PQ Signing, GitHub Attestations, TUF & vs. DotSlash, `mise`, Nix R2](./cargo-binstall-129-to-131-dec-2026-post-quantum-signing-github-attestations-tuf-zip-hardening-glibc236-probing-and-vs-dotslash-mise-nix-r2-for-developing-today-code-2026.md)
 - [`cargo-dist` `0.29`–`0.34` (2025–2026): Linkage/ABI Auditing, CI Release Pipelines & vs. Nix R2](./cargo-dist-029-to-034-2025-2026-astral-fork-merge-dist-linkage-abi-auditing-ci-release-pipelines-and-vs-nix-r2-for-developing-today-code-2026.md)
 - [`crane` `0.21`–`0.24.0` (2025–2026): Nix Incremental Rust Builds & R2 Cache](./crane-021-to-0240-2025-2026-nix-incremental-rust-builds-builddepsonly-use-zstd-cross-toolchain-and-hakari-r2-cache-for-developing-today-code-2026.md)
@@ -91,6 +96,7 @@ Meta ships [`facebook/dotslash-publish-release`](https://github.com/facebook/dot
 - [Astral Rust Python Toolchain (`ty` 1.0 GA, `uv` `0.13.17`, PEP 751) & Nix CI](./astral-rust-python-toolchain-2025-2026-ty-10-ga-lsp-uv-01317-pep751-pylock-vs-uvlock-and-pyo3-nix-ci-for-developing-today-code-2026.md)
 
 ### Primary External Sources
+
 - [`facebook/dotslash` (`meta/dotslash`, GitHub repository & dual MIT/Apache-2.0 license)](https://github.com/facebook/dotslash)
 - [`facebook/dotslash` Releases (`v0.5.4`–`v0.5.9`, Apr 2026 asset sizes & checksums)](https://github.com/facebook/dotslash/releases)
 - [DotSlash: Simplified executable deployment — Engineering at Meta (Feb 6, 2024)](https://engineering.fb.com/2024/02/06/developer-tools/dotslash-simplified-executable-deployment/)

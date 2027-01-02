@@ -19,6 +19,7 @@ import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import {
   deepFreeze,
+  defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
 } from "../system-registry.mjs";
 
@@ -76,12 +77,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     save: true,
     resetSameRom: true,
   },
-  license: {
-    spdx: "MIT",
-    upstreamUrl: "https://github.com/ares-emulator/ares",
-    revision: "620acad1fa87ad7e04abc1994621e21932693064",
-    noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
-  },
+  license: defaultRegistry.get("n64").license,
   cabinetRoute: "/try/system/n64/",
 });
 
@@ -288,7 +284,7 @@ function encodeBase64(bytes) {
   return btoa(chunks.join(""));
 }
 
-function decodeCanonicalBase64(str, maxDecodedBytes) {
+function decodeCanonicalBase64(str, expectedBytes) {
   if (typeof str !== "string" || str.length === 0 || (str.length & 3) !== 0) {
     return null;
   }
@@ -296,7 +292,14 @@ function decodeCanonicalBase64(str, maxDecodedBytes) {
   if (str.charCodeAt(str.length - 1) === 61) pad += 1;
   if (str.charCodeAt(str.length - 2) === 61) pad += 1;
   const outLen = (str.length >>> 2) * 3 - pad;
-  if (outLen > maxDecodedBytes) return null;
+  if (outLen !== expectedBytes) return null;
+  if (NativeBufferFrom && NativeBufferToString) {
+    // Buffer's decoder alone accepts alternate alphabets and stray padding.
+    // Require the exact canonical spelling before touching the state buffer.
+    const bytes = NativeBufferFrom(str, "base64");
+    if (bytes.byteLength !== outLen || NativeBufferToString.call(bytes, "base64") !== str) return null;
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
 
   const out = new Uint8Array(outLen);
   let outPos = 0;
@@ -786,6 +789,10 @@ function instantiateN64Core(wasmSource, maxMemoryBytes) {
     typeof exports.n64_get_audio_ptr === "function" &&
     typeof exports.n64_get_audio_len === "function" &&
     typeof exports.n64_get_audio_sample_rate === "function";
+  const dmemPtr =
+    typeof exports.n64_get_dmem_ptr === "function" ? exports.n64_get_dmem_ptr() >>> 0 : null;
+  const imemPtr =
+    typeof exports.n64_get_imem_ptr === "function" ? exports.n64_get_imem_ptr() >>> 0 : null;
 
   return {
     ok: true,
@@ -795,6 +802,8 @@ function instantiateN64Core(wasmSource, maxMemoryBytes) {
     fbLen,
     rdramPtr,
     rdramLen,
+    dmemPtr,
+    imemPtr,
     romPtr,
     romCap,
     statePtr,
@@ -1458,8 +1467,24 @@ export function createN64Adapter(arg) {
       ) {
         return new Uint8Array(0);
       }
-      const start = Math.max(0, Math.min(N64_RDRAM_BYTES, Math.trunc(offset)));
-      const end = Math.max(start, Math.min(N64_RDRAM_BYTES, start + Math.trunc(length)));
+      const reqOff = Math.trunc(offset);
+      const reqLen = Math.trunc(length);
+      if (reqOff >= 0x04000000 && reqOff < 0x04001000 && coreLayout.dmemPtr !== null) {
+        const localStart = reqOff - 0x04000000;
+        const count = Math.min(4096 - localStart, reqLen);
+        if (count <= 0) return new Uint8Array(0);
+        const view = sliceWasmBytes(core, coreLayout.dmemPtr + localStart, count);
+        return view ? new Uint8Array(view) : new Uint8Array(0);
+      }
+      if (reqOff >= 0x04001000 && reqOff < 0x04002000 && coreLayout.imemPtr !== null) {
+        const localStart = reqOff - 0x04001000;
+        const count = Math.min(4096 - localStart, reqLen);
+        if (count <= 0) return new Uint8Array(0);
+        const view = sliceWasmBytes(core, coreLayout.imemPtr + localStart, count);
+        return view ? new Uint8Array(view) : new Uint8Array(0);
+      }
+      const start = Math.max(0, Math.min(N64_RDRAM_BYTES, reqOff));
+      const end = Math.max(start, Math.min(N64_RDRAM_BYTES, start + reqLen));
       const count = end - start;
       if (count === 0) return new Uint8Array(0);
       const view = sliceWasmBytes(core, coreLayout.rdramPtr + start, count);
@@ -1469,6 +1494,18 @@ export function createN64Adapter(arg) {
     writeMemory(offset, byte) {
       if (!loaded || !core || !coreLayout) return false;
       if (!Number.isInteger(offset) || !Number.isInteger(byte)) return false;
+      if (offset >= 0x04000000 && offset < 0x04001000 && coreLayout.dmemPtr !== null) {
+        const view = sliceWasmBytes(core, coreLayout.dmemPtr + (offset - 0x04000000), 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      }
+      if (offset >= 0x04001000 && offset < 0x04002000 && coreLayout.imemPtr !== null) {
+        const view = sliceWasmBytes(core, coreLayout.imemPtr + (offset - 0x04001000), 1);
+        if (!view) return false;
+        view[0] = byte & 0xff;
+        return true;
+      }
       if (offset < 0 || offset >= N64_RDRAM_BYTES) return false;
       try {
         const view = sliceWasmBytes(core, coreLayout.rdramPtr + offset, 1);

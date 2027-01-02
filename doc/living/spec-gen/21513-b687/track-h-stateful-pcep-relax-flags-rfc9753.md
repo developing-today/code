@@ -35,3 +35,8 @@ RFC 9753 updates RFC 8231 so PCEP speakers can mark entire objects (not individu
 2. Emit `PCErr (Error-Type=10, Error-value=1)` if mandatory objects (`SRP`, `LSP`, `ERO`) arrive with `P=0`.
 3. Clear `I=0` on all `PCInitiate` transmissions and ignore `I` on `PCRpt` messages lacking an `SRP` object.
 4. Reject entire stateful messages when unknown objects carry `P=1`, while safely skipping unknown objects carrying `P=0`.
+
+## 5. Related Living Specifications
+
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 6 (`17/17` PM-stack interval rows; `14/14` literal repo paths verified) and Surface 9 statically audited at `e5322563d6b0` (`compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.

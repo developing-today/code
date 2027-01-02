@@ -76,3 +76,18 @@ status - are rejected.
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities & wants (`core/App.roc:87-88`)**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+
+### Manifest (`app.toml`) Audit
+
+Line-by-line verification of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), platform entrypoints, and build scripts:
+
+| Manifest Field                              | Declared Value                                     | Source / Build Verification                                                                                    | Status  |
+| :------------------------------------------ | :------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- | :------ |
+| `[app].id` / `name` / `version`             | `"power-cost"` / `"Power Cost"` / `"0.1.0"`        | Matches `app_id = "power-cost"` (`core/App.roc:83`) and README title                                           | Aligned |
+| `[app].primary_genre` / `genres`            | `"calculator"` / `["calculator", "everyday-tool"]` | Matches appliance energy/cost calculator in `core/App.roc`                                                     | Aligned |
+| `[program].kind` / `source`                 | `"roc-world"` / `"program/"`                       | `program/main.roc:2,17` binds `roc-world` platform to `App.program` (`core/App.roc:22`)                        | Aligned |
+| `[interfaces.web]`                          | `mode = "adapter"`, `route = "/power-cost"`        | Matches web adapter mount and `web/main.roc:2,10` (`App.program`)                                              | Aligned |
+| `[platforms].supported`                     | 8 platforms (`roc-world` .. `roc-ssh`)             | `program/`, `web/`, and `stdio/` (`stdio/main.roc:10` -> `App.stdio_program` at `core/App.roc:29`) all present | Aligned |
+| `[platforms].default_surface` / `line_mode` | `"semantic"` / `true`                              | `layout` (`core/App.roc:97`) renders semantic UI; line commands accepted across all hosts                      | Aligned |
+| `[platforms].wasm_bundle`                   | `"web/power-cost-web.wasm"`                        | Matches `--output=power-cost-web.wasm` in `web/build.sh:17`                                                    | Aligned |
+| `[platforms].purity` / `permissions`        | `"pure"` / `[]`                                    | Matches `wants = \|_model\| "{}"` (`core/App.roc:87-88`); 50 inline `expect` checks                            | Aligned |

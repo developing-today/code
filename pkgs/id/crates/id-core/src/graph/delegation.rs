@@ -868,6 +868,7 @@ pub fn sign_revocation(
 }
 
 /// Authenticate a canonical revocation against a verified v1 or v2 grant.
+///
 /// The lookup must return the grant admitted under the requested envelope ID.
 /// The caller records the returned target in its own revocation state.
 ///

@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 
+export const TAP_CASES = [
+  ["morris-mill", [[240,136,"dsx"]]],
+  ["lantern-boxes", [[110,89,"ddx"]]],
+  ["pairs-parlor", [[288,143,"ddsx"]]],
+  ["fleet-five", [[150,213,"dx"],[150,262,"x"]]],
+  ["pig-picnic", [[240,103,"x"]]],
+  ["shutter-nine", [[96,75,"dx"]]],
+  ["summit-dice", [[182,39,"a"],[298,39,"d"]]],
+];
+
 // Replay the same deal with ordinary pad presses. Both the visible cursor
 // and the guest's records have to agree, including after a second tap.
 export async function checkTap(page,base) {
@@ -21,13 +31,7 @@ export async function checkTap(page,base) {
     view:await page.textContent("#surface"),
     records:JSON.parse(await page.textContent("#records"))
   });
-  for(const [id,steps] of [
-    ["morris-mill",[[240,136,"dsx"]]],
-    ["lantern-boxes",[[110,89,"ddx"]]],
-    ["pairs-parlor",[[288,143,"ddsx"]]],
-    ["fleet-five",[[150,213,"dx"],[150,262,"x"]]],
-    ["pig-picnic",[[240,103,"x"]]]
-  ]) {
+  for(const [id,steps] of TAP_CASES) {
     await open(id);
     let before=await state();
     await tap(12,14);

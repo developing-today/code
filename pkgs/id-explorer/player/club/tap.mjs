@@ -70,7 +70,11 @@ function buttons(id,figures,view,x,y) {
       const gaps=list("edge").filter(f=>f.value!=="A" && f.value!=="B");
       const to=gaps.findIndex(f=>hit(f) && (f.w>f.h?
         Math.abs(x-f.x)<f.w/2-14:Math.abs(y-f.y)<f.h/2-14));
-      return cursor(gaps,to);
+      const from=gaps.findIndex(f=>f.selected);
+      if(from<0 || to<0 || gaps.length>40) return "";
+      let delta=to-from;
+      if(Math.abs(delta)>gaps.length/2) delta+=delta>0?-gaps.length:gaps.length;
+      return move(delta,"a","d")+"x";
     }
     case "pairs-parlor": {
       const cards=list("card");

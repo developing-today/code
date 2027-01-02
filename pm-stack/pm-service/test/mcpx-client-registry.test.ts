@@ -173,12 +173,8 @@ test("setIdentity binds and clears public ID Launchpad metadata only, and reads 
     id_key_ref: "id_key:" + id,
     identity_created_at: "2026-12-31T08:00:00Z",
   };
-  expect(
-    await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata),
-  ).toBeNull();
-  expect(
-    await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata),
-  ).toBeNull();
+  expect(await registry.setIdentity({ ...principal, roles: ["orchestrator"] }, id, metadata)).toBeNull();
+  expect(await registry.setIdentity({ ...principal, accountId: "other-account" }, id, metadata)).toBeNull();
   expect(await registry.setIdentity(principal, id, { ...metadata, id_graph_id: "bad id with spaces" })).toBeNull();
 
   const updated = await registry.setIdentity(principal, id, metadata);
@@ -189,4 +185,141 @@ test("setIdentity binds and clears public ID Launchpad metadata only, and reads 
   const cleared = await registry.setIdentity(principal, id, null);
   expect(cleared?.identity).toBeUndefined();
   expect((await registry.get(principal, id))?.identity).toBeUndefined();
+});
+
+test("P1-4 hostConfig persists across create/get/list/replacePolicy/setHostConfig, rejects invalid config before DB write, and supports host authentication (oracle: McpxClientHostConfigStore & authenticateHostClient)", async () => {
+  const { adapter, registry } = setup();
+  const { McpxClientHostConfigStore } = await import("../src/mcpx-host-config.ts");
+
+  // Invalid hostConfig must be rejected BEFORE inserting any row into pm_mcpx_client!
+  expect(await registry.create(principal, policy, 86400, { expectedCapabilities: ["../escape"] })).toBeNull();
+  expect(await registry.list(principal)).toEqual([]);
+
+  const initialHostConfig = {
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "opencode", "shell"],
+    disallowExtraCapabilities: true,
+    autoPools: ["builders"],
+  };
+  const created = (await registry.create(principal, policy, 86400, initialHostConfig))!;
+  expect(created.client.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "opencode"],
+    disallowExtraCapabilities: true,
+    autoPools: ["builders"],
+  });
+  expect((await registry.get(principal, created.client.clientId))?.hostConfig).toEqual(created.client.hostConfig);
+  expect((await registry.list(principal))?.[0]?.hostConfig).toEqual(created.client.hostConfig);
+
+  // Mirrors McpxPrivateAuthority.authenticateHostClient(): authenticate() + hostConfigStore.get()
+  const grant = await registry.authenticate(created.client.clientId, created.secret, MCPX_RESOURCE);
+  expect(grant).not.toBeNull();
+  const hostStore = new McpxClientHostConfigStore(adapter);
+  const loadedHostConfig = await hostStore.get(grant!.clientId);
+  expect(loadedHostConfig?.allowAsHost).toBe(true);
+  expect(loadedHostConfig?.autoPools).toEqual(["builders"]);
+
+  // replacePolicy with invalid hostConfig fails closed before bumping revision
+  expect(
+    await registry.replacePolicy(principal, created.client.clientId, 1, policy, { autoPools: ["bad pool"] }),
+  ).toBeNull();
+  expect((await registry.get(principal, created.client.clientId))?.revision).toBe(1);
+
+  // replacePolicy with valid hostConfig updates both policy and hostConfig
+  const patched = (await registry.replacePolicy(
+    principal,
+    created.client.clientId,
+    1,
+    { ...policy, name: "Updated Host" },
+    {
+      allowAsHost: true,
+      expectedCapabilities: ["shell", "builds"],
+      disallowExtraCapabilities: false,
+      autoPools: ["ci"],
+    },
+  ))!;
+  expect(patched.revision).toBe(2);
+  expect(patched.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell", "builds"],
+    disallowExtraCapabilities: false,
+    autoPools: ["ci"],
+  });
+
+  // setHostConfig updates hostConfig directly and rejects non-owners / invalid input
+  expect(
+    await registry.setHostConfig({ ...principal, roles: ["orchestrator"] }, created.client.clientId, initialHostConfig),
+  ).toBeNull();
+  expect(
+    await registry.setHostConfig(principal, created.client.clientId, { expectedCapabilities: ["bad/cap"] }),
+  ).toBeNull();
+  const disabledHost = (await registry.setHostConfig(principal, created.client.clientId, {
+    allowAsHost: false,
+    expectedCapabilities: [],
+    disallowExtraCapabilities: false,
+    autoPools: [],
+  }))!;
+  expect(disabledHost.hostConfig).toEqual({
+    allowAsHost: false,
+    expectedCapabilities: [],
+    disallowExtraCapabilities: false,
+    autoPools: [],
+  });
+  expect((await hostStore.get(created.client.clientId))?.allowAsHost).toBe(false);
+});
+
+test("oracle: direct normalizeHostConfig and McpxClientRegistry create/replacePolicy/setHostConfig reject non-boolean flags fail-closed with zero DB mutations", async () => {
+  const { registry } = setup();
+  const { normalizeHostConfig } = await import("../src/mcpx-host-config.ts");
+
+  expect(normalizeHostConfig({ allowAsHost: "yes" })).toBeNull();
+  expect(normalizeHostConfig({ allow_as_host: 1 })).toBeNull();
+  expect(normalizeHostConfig({ allowAsHost: null })).toBeNull();
+  expect(normalizeHostConfig({ disallowExtraCapabilities: 1 })).toBeNull();
+  expect(normalizeHostConfig({ disallow_extra_capabilities: "true" })).toBeNull();
+  expect(normalizeHostConfig({ disallowExtraCapabilities: null })).toBeNull();
+
+  // Direct registry.create fails closed before inserting any client row
+  expect(await registry.create(principal, policy, 86400, { allowAsHost: "yes" })).toBeNull();
+  expect(await registry.create(principal, policy, 86400, { disallowExtraCapabilities: 1 })).toBeNull();
+  expect(await registry.list(principal)).toEqual([]);
+
+  // Create valid client, then confirm direct setHostConfig & replacePolicy reject non-boolean flags without mutating state
+  const created = (await registry.create(principal, policy, 86400, {
+    allowAsHost: true,
+    expectedCapabilities: ["shell"],
+    disallowExtraCapabilities: false,
+    autoPools: ["builders"],
+  }))!;
+  expect(await registry.setHostConfig(principal, created.client.clientId, { disallowExtraCapabilities: 1 })).toBeNull();
+  expect(await registry.setHostConfig(principal, created.client.clientId, { allowAsHost: "yes" })).toBeNull();
+  expect(
+    await registry.replacePolicy(principal, created.client.clientId, 1, policy, { allow_as_host: null }),
+  ).toBeNull();
+
+  const unchanged = await registry.get(principal, created.client.clientId);
+  expect(unchanged?.revision).toBe(1);
+  expect(unchanged?.hostConfig).toEqual({
+    allowAsHost: true,
+    expectedCapabilities: ["shell"],
+    disallowExtraCapabilities: false,
+    autoPools: ["builders"],
+  });
+});
+
+test("migrations 0002/0003 are idempotent so deploy can apply them every time (#36257)", async () => {
+  const tokens = await Bun.file(new URL("../migrations/0003_mcpx_access_tokens.sql", import.meta.url)).text();
+  const db = new Database(":memory:");
+  db.exec(migration);
+  db.exec(tokens);
+  // Second application (every deploy) must not throw.
+  db.exec(migration);
+  db.exec(tokens);
+  const names = db
+    .query("SELECT name FROM sqlite_master WHERE name LIKE 'pm_mcpx%' ORDER BY name")
+    .all()
+    .map((r) => (r as { name: string }).name);
+  expect(names).toContain("pm_mcpx_client");
+  expect(names).toContain("pm_mcpx_client_audit");
+  expect(names).toContain("pm_mcpx_access_token");
 });

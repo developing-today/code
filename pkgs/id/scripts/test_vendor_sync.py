@@ -97,6 +97,18 @@ class VendorSyncTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 2, msg=f"args={bad_args}, stderr={res.stderr}")
 
+    def test_committed_vendor_lock_is_full_generator_output_within_formatter_limit(self):
+        # Oracle: the real writer must reproduce the committed bytes, and
+        # Biome must not silently skip this file as the inventory grows.
+        original = LOCK_FILE.read_bytes()
+        config = json.loads((HERE.parent / "biome.json").read_text(encoding="utf-8"))
+        self.assertLessEqual(len(original), config["files"]["maxSize"])
+        with tempfile.TemporaryDirectory() as scratch:
+            generated = Path(scratch) / LOCK_FILE.name
+            MOD._atomic_write_json(generated, json.loads(original))
+            self.assertEqual(hashlib.sha256(generated.read_bytes()).digest(),
+                             hashlib.sha256(original).digest())
+
     def test_real_vendor_lock_passes_offline_check(self):
         # Oracle: committed vendor_sources.json + vendor_lock.json pass offline --check.
         self.assertTrue(SOURCES_FILE.is_file(), "vendor_sources.json must exist")
@@ -1793,6 +1805,174 @@ class VendorSyncTests(unittest.TestCase):
             self.assertEqual(json.loads(target.read_text(encoding="utf-8")), payload)
             stray_after = [p.name for p in Path(td).iterdir() if p.name != "vendor_lock.json"]
             self.assertEqual(stray_after, [])
+
+    def test_all_25_vm_system_ids_have_explicit_vm_sources(self):
+        # Oracle (Finding #12): every one of the 25 VM systemIds must have an
+        # explicit kind="vm" entry in vendor_sources.json and vendor_lock.json
+        # with commercial-safe permissive SPDX (copyleftFamily="none") and a
+        # 40-char commit-pinned revision.
+        expected_25 = {
+            "wasm4",
+            "chip8",
+            "superchip",
+            "xochip",
+            "tic80",
+            "uxn",
+            "zmachine",
+            "glulx",
+            "pico8",
+            "microw8",
+            "pyxel",
+            "vircon32",
+            "liko12",
+            "zzt",
+            "makecode-arcade",
+            "lowres-nx",
+            "nes",
+            "gb",
+            "gbc",
+            "gba",
+            "dos",
+            "snes",
+            "genesis",
+            "psx",
+            "n64",
+        }
+        sources_doc = json.loads(SOURCES_FILE.read_text(encoding="utf-8"))
+        lock_doc = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+        vm_entries = {
+            s["systemId"]: s
+            for s in sources_doc["sources"]
+            if s.get("kind") == "vm" and s.get("systemId") in expected_25
+        }
+        missing = sorted(expected_25 - set(vm_entries.keys()))
+        self.assertEqual(missing, [], f"Missing kind='vm' entries for: {missing}")
+        for sid, src in vm_entries.items():
+            self.assertEqual(
+                src.get("copyleftFamily"),
+                "none",
+                f"VM source {src['id']} ({sid}) must be strictly permissive (copyleftFamily='none')",
+            )
+            self.assertIn(src["id"], lock_doc["sources"], f"Lock missing {src['id']}")
+            lock_rec = lock_doc["sources"][src["id"]]
+            self.assertRegex(lock_rec["upstreamRevision"], r"^[0-9a-f]{40}$")
+            self.assertRegex(lock_rec["vendorRevision"], r"^[0-9a-f]{40}$")
+
+    def test_url_hardening_parity_catalog_and_check_licenses(self):
+        # Oracle (M3 Challenger 1 v2 Defects 3 & 4): catalog.py and check_licenses.py
+        # must reject all 44 adversarial URL vectors (ports, whitespace, delimiters,
+        # queries/fragments, //, multi-round encoding, malformed %, BiDi/Cf/Cc/Zl/Zp,
+        # trailing-slash/empty blob paths, http://, non-vendored org, mismatched SHAs).
+        repo_root = HERE.parents[2]
+        cat_spec = importlib.util.spec_from_file_location(
+            "_test_catalog_mod", repo_root / "pkgs" / "id-explorer" / "catalog.py"
+        )
+        assert cat_spec and cat_spec.loader
+        cat_mod = importlib.util.module_from_spec(cat_spec)
+        cat_spec.loader.exec_module(cat_mod)
+        cl_mod = MOD.CHECK_LICENSES
+
+        sha = SHA_A
+        other_sha = SHA_B
+        attacks = [
+            f"http://github.com/org/repo/blob/{sha}/LICENSE",
+            f"https://github.com:443/org/repo/blob/{sha}/LICENSE",
+            f"https://www.github.com:443/org/repo/blob/{sha}/LICENSE",
+            f"https://github.com:8443/org/repo/blob/{sha}/LICENSE",
+            f"https://github.com:/org/repo/blob/{sha}/LICENSE",
+            f"https://user:pass@github.com/org/repo/blob/{sha}/LICENSE",
+            f"https://@github.com/org/repo/blob/{sha}/LICENSE",
+            f"https://github.com./org/repo/blob/{sha}/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE?raw=1",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE?",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE?a=%0d%0aX:1",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE#L1",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE#",
+            f"https://github.com/org/repo/blob/{sha}/",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE/",
+            f"https://github.com/org/repo/blob/{sha}/a//LICENSE",
+            f"https://github.com//org/repo/blob/{sha}/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/sub/../LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/./LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/sub\\..\\LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/%2e%2e/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/.%2e/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/%2e./LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/%252e%252e/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/%25252e%25252e/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/%2525252e%2525252e/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/%252525252e%252525252e/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/a%2fb/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/a%252fb/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/a%25252fb/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/a%5cb/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/a%255cb/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/a%25255cb/LICENSE",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%0d%0aX:1",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%250d%250aX:1",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%25250d%25250aX:1",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%00",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%2500",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%252500",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%ZZ",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%2",
+            f"https://github.com/org/repo/blob/{sha}/LICENSE%25ZZ",
+            f"https://github.com/org/repo/blob/{sha}/LIC\u202eENSE",
+            f"https://github.com/org/repo/blob/{sha}/LIC\u200bENSE",
+            f"https://github.com/org/repo/blob/{sha}/LIC%e2%80%aeENSE",
+            f"https://github.com/org/repo/blob/{sha}/LIC%25e2%2580%25aeENSE",
+            f"https://github.com/org/repo/blob/{sha}/LIC%e2%80%8bENSE",
+            f"https://github.com/org/repo/blob/{sha}/LIC%c2%85ENSE",
+            f"https://github.com/org/repo/blob/{sha}/LI CENSE",
+            f"https://github.com/org/repo/blob/{sha}/LI\u00a0CENSE",
+            f"https://github.com/org/repo/blob/{sha}/LI\u3000CENSE",
+            f"https://github.com/org/repo/blob/{sha}/<script>",
+            f"https://github.com/org/repo/blob/{sha}/LIC\"ENSE",
+            f"https://github.com/org/repo/blob/{sha}/LIC'ENSE",
+            f"https://github.com/org/repo/blob/{sha}/%3cscript%3e",
+            "https://github.com/org/repo/blob/main/LICENSE",
+            f"https://github.com/org/repo/blob/{other_sha}/LICENSE",
+            f"https://github.com/org/repo/blob/{sha.upper()}/LICENSE",
+        ]
+        for bad_url in attacks:
+            with self.assertRaises(ValueError, msg=f"catalog.py accepted {bad_url!r}"):
+                cat_mod.validate_commit_pinned_url(bad_url, sha, "test")
+            with self.assertRaises(cl_mod.PolicyError, msg=f"check_licenses.py accepted {bad_url!r}"):
+                cl_mod.validate_commit_pinned_url(bad_url, sha, "licenseUrl", "test")
+
+        # Non-developing-today-vendored vendorUrl rejected in validate_vendored_cartridges_index
+        vc_doc = json.loads(
+            (repo_root / "pkgs" / "id-explorer" / "src" / "vendored-cartridges.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        tampered_vc = json.loads(json.dumps(vc_doc))
+        for row in tampered_vc["cartridges"]:
+            if not row["sourceId"].startswith("first-party-"):
+                row["vendorUrl"] = f"https://github.com/evil-org/repo/blob/{row['vendorRevision']}/game.rom"
+                break
+        with self.assertRaises(ValueError):
+            cat_mod.validate_vendored_cartridges_index(tampered_vc, require_license_url=True)
+
+        # Notice mutations on real notices/dos.json must all fail validate_notice
+        dos_notice = json.loads(
+            (repo_root / "pkgs" / "id-explorer" / "platforms" / "notices" / "dos.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        dos_sha = dos_notice["revision"]
+        for patch in (
+            {"upstreamUrl": "http://github.com/copy/v86/tree/main"},
+            {"upstreamUrl": f"https://github.com/copy/v86/tree/{dos_sha}/a/../b"},
+            {"licenseUrl": "https://github.com/copy/v86/blob/main/LICENSE"},
+            {"licenseUrl": "https://spdx.org/licenses/MIT.html"},
+            {"vendorUrl": f"http://github.com/developing-today-vendored/v86/tree/{dos_sha}"},
+            {"vendorUrl": f"https://github.com/evil-org/v86/tree/{dos_sha}"},
+            {"vendorRevision": other_sha, "vendorUrl": f"https://github.com/developing-today-vendored/v86/tree/{other_sha}"},
+        ):
+            mutated = {**dos_notice, **patch}
+            with self.assertRaises(cl_mod.PolicyError, msg=f"validate_notice accepted {patch!r}"):
+                cl_mod.validate_notice(mutated, "dos.json", repo_root=repo_root)
 
 
 if __name__ == "__main__":

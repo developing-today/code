@@ -46,6 +46,18 @@ Declared in [`app.toml`](app.toml):
 - Web WASM bundle: `web/pebble-sow-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:505` returns `wants = |_m| "{}"`)
 
+### Manifest (`app.toml`) Audit
+
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `pebble-sow` / `Pebble Sow` / `0.1.0`                                                                                 | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L511`; `61` inline `expect` checks)                                                                      |
+| `app.primary_genre` / `genres`            | `board` / `["board", "strategy"]`                                                                                     | Matches board catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                                                   |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L10`) exposes `Game.program` (`game/Game.roc:27-37`)                                                                               |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/pebble-sow"`                                                                           | [`web/main.roc`](web/main.roc) (`L10`) exposes `Game.program`; builds `web/pebble-sow-web.wasm`                                                                             |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L20`) wraps `Inspect.stdio(Game.program)`; build wrappers delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                                               |
+| `platforms.purity` / `permissions`        | `pure` / `[]` (`app.toml:22-23`)                                                                                      | Matches `wants = \|_m\| "{}"` in [`game/Game.roc`](game/Game.roc) (`L504-505`)                                                                                              |
+
 ## Tests and builds
 
 From the repository root (remote CI is the supported verification path; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`):
