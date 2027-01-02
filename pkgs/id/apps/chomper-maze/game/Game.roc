@@ -3,6 +3,7 @@ import lib.RocText
 import lib.RocJson
 import maze.Maze
 import replay.Overlay
+import primitives.Cohort
 
 ## Multi-stage pure 7x7 maze-chase game wrapping `id-chomper-maze` and
 ## `id-replay-overlay`. Deterministic seed rotates stages and scales stage
@@ -45,6 +46,7 @@ Model : {
     grace : U64,
     continues : U64,
     practice : Bool,
+    difficulty : Str,
 }
 
 StdioModel : {
@@ -67,11 +69,16 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 
     stdio_program : {
-        init : U64 -> StdioModel,
-        update : StdioModel, Str -> StdioModel,
-        view : StdioModel -> Str,
+
+        init : U64 -> Model,
+
+        update : Model, Str -> Model,
+
+        view : Model -> Str,
+
     }
-    stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
+
+    stdio_program = { init, update: |st, ev| update(st, 1, ev), view }
 }
 
 stage_count : U64
@@ -285,6 +292,7 @@ init = |seed| {
         grace: 0,
         continues: 0,
         practice: Bool.False,
+        difficulty: "normal",
     }
 }
 
@@ -619,13 +627,14 @@ apply_move = |m, dir|
                             { ..m, attempt_frames: append_frame(m.attempt_frames, frame) },
                             Cleared,
                         )
-                        is_final = m.stage >= stage_count
-                        next_phase = if is_final { "won" } else { "stage_clear" }
+                        is_loop_clear = m.stage % stage_count == 0
+                        next_loop = m.stage / stage_count + 1
+                        next_phase = "stage_clear"
                         notice =
-                            if is_final and m.practice {
-                                "Practice victory! Cleared stage ${U64.to_str(m.stage)} (+${U64.to_str(bonus)} bonus); grade capped at C. Reset for a ranked run."
-                            } else if is_final {
-                                "Victory! Cleared all ${U64.to_str(stage_count)} stages (+${U64.to_str(bonus)} bonus). Grade ${grade_of({ ..m, banked_score: new_banked, phase: "won" })}."
+                            if is_loop_clear and m.practice {
+                                "Practice loop clear! Cleared stage ${U64.to_str(m.stage)} (+${U64.to_str(bonus)} bonus); grade capped at C. Next for Loop ${U64.to_str(next_loop)} or reset for ranked."
+                            } else if is_loop_clear {
+                                "Loop clear! Cleared stage ${U64.to_str(m.stage)} (+${U64.to_str(bonus)} bonus). Grade ${grade_of({ ..m, banked_score: new_banked, phase: "stage_clear" })}. Next for endless Loop ${U64.to_str(next_loop)}!"
                             } else {
                                 "Stage ${U64.to_str(m.stage)} cleared! +${U64.to_str(bonus)} bonus. Heat ${U64.to_str(heat_next)}: stakes up, lives carry over. Enter next."
                             }
@@ -748,7 +757,7 @@ load_fresh_stage = |m, stage_num, cause, hist_tok, notice, reset_turns, banked, 
 
 advance_stage : Model -> Model
 advance_stage = |m|
-    if m.phase != "stage_clear" or m.stage >= stage_count {
+    if m.phase != "stage_clear" {
         reject(
             m,
             "x",
@@ -764,6 +773,7 @@ advance_stage = |m|
         next_stage = m.stage + 1
         ms = load_maze(m.seed, next_stage)
         def = stage_def(m.seed, next_stage)
+        loop_tag = if next_stage > stage_count { " [Loop ${U64.to_str((next_stage - 1) / stage_count + 1)}]" } else { "" }
         {
             ..m,
             stage: next_stage,
@@ -771,7 +781,7 @@ advance_stage = |m|
             lives: m.lives,
             grace: 0,
             phase: "playing",
-            notice: "Stage ${U64.to_str(next_stage)}: ${def.name}. Go! Heat ${U64.to_str(m.heat)}; lives carry over (no refill).",
+            notice: "Stage ${U64.to_str(next_stage)}${loop_tag}: ${def.name}. Go! Heat ${U64.to_str(m.heat)}; lives carry over (no refill).",
             inspect: "",
             history: "${m.history}X",
             maze: ms,
@@ -797,7 +807,20 @@ is_stage_attempt = |cmd| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _player_id, raw|
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _player_id, raw|
     # Tape bound: history can never outgrow the 4096-byte snapshot, so a
     # live state is always restorable. At the cap every command is an
     # ERROR with zero change (not even a tape token).
@@ -1105,7 +1128,56 @@ encode_triple_json = |t|
     "{\"subject\":${json_quote(t.subject)},\"predicate\":${json_quote(t.predicate)},\"object\":${json_quote(t.object)}}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = U64.to_str(total_score(m))
     def = stage_def(m.seed, m.stage)
     summary = "Chomper Maze ${m.phase}, stage ${U64.to_str(m.stage)} (${def.name}), ${pts} points, best ${U64.to_str(m.best_score)}"
@@ -1147,7 +1219,89 @@ records = |m| {
 }
 
 snapshot : Model -> Str
-snapshot = |m| "CM1:${U64.to_str(m.seed)}:${m.history}"
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| "CM1:${U64.to_str(m.seed)}:${m.history}"
 
 find_byte : List(U8), U8, U64 -> Try(U64, [NotFound])
 find_byte = |bytes, target, idx|
@@ -1203,7 +1357,14 @@ replay_bytes = |m, bytes, idx|
     }
 
 restore : Str -> Model
-restore = |raw| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| {
     bytes = Str.to_utf8(raw)
     len = List.len(bytes)
     if len < 5 or len > max_snapshot_bytes {
@@ -1507,15 +1668,17 @@ expect {
         s2.attempt_open and s2.attempt_tick == 0 and List.len(s2.timeline.attempts) == 1
 }
 
-# 17. Oracle: clearing the final stage (Stage 5) enters "won" phase and awards final bonus.
+# 17. Oracle: clearing stage 5 enters "stage_clear", awards bonus, and next continues into endless Loop 2 (stage 6).
 expect {
     base = update(init(0), 1, "stage 5")
     cleared_tiles = List.map_with_index(base.maze.tiles, |t, i| if i == 24 { 46 } else if t == 46 or t == 111 { 32 } else { t })
     near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
-    victory = apply_move(near_win, Maze.Direction.East)
-    victory.stage == 5 and victory.phase == "won" and victory.banked_score == 310 and
-        total_score(victory) == 310 and Str.contains(update(victory, 1, "next").notice, "Already won") and
-        Str.contains(view(victory), "Buttons: [retry] [reset]")
+    cleared5 = apply_move(near_win, Maze.Direction.East)
+    stage6 = update(cleared5, 1, "next")
+    cleared5.stage == 5 and cleared5.phase == "stage_clear" and cleared5.banked_score == 310 and
+        total_score(cleared5) == 310 and stage6.stage == 6 and stage6.phase == "playing" and
+        Str.contains(stage6.notice, "Loop 2") and
+        Str.contains(view(cleared5), "Buttons: [next] [retry] [reset]")
 }
 
 # 18. Oracle: "retry" commits active attempt with cause "retry", resets stage lives/pellets, preserves best_score and timeline.
@@ -1702,11 +1865,13 @@ expect {
         total_score(retried) == 110 and retried.lives == 3
 }
 
-# 35. Oracle: a full legitimate seed-0 run clears all five stages to "won" with no lives lost.
+# 35. Oracle: a full legitimate seed-0 run clears all five stages to "stage_clear" with no lives lost, unlocking endless Loop 2.
 expect {
     m = run_cmds(init(0), win_cmds)
-    m.phase == "won" and m.stage == 5 and m.lives == 3 and m.heat == 5 and !m.practice and total_score(m) >= 1200 and
-        Str.contains(view(m), "Grade:") and Str.contains(view(m), "Buttons: [retry] [reset]")
+    m6 = update(m, 1, "next")
+    m.phase == "stage_clear" and m.stage == 5 and m.lives == 3 and m.heat == 5 and !m.practice and total_score(m) >= 1200 and
+        m6.stage == 6 and m6.phase == "playing" and Str.contains(m6.notice, "Loop 2") and
+        Str.contains(view(m), "Grade:") and Str.contains(view(m), "Buttons: [next] [retry] [reset]")
 }
 
 # 36. Oracle: losing to completion, then reset starts a ranked run but assist
@@ -1729,20 +1894,23 @@ expect {
         same_model(restore("CM1:0:N"), init(0))
 }
 
-# 38. Closure: WIN completion is terminal -- moves/hint/next are ERRORs with
-# zero gameplay change, retry is a paid continue, reset keeps assist debt.
+# 38. Closure: stage 5 clear stays stage_clear so next enters endless Loop 2;
+# legacy "won" snapshots remain terminal with ERROR guards and paid continue.
 expect {
-    won = run_cmds(init(0), win_cmds)
+    cleared5 = run_cmds(init(0), win_cmds)
+    won = { ..cleared5, phase: "won" }
     move_err = update(won, 1, "d")
     hint_err = update(won, 1, "hint")
     next_err = update(won, 1, "next")
     continued = update(won, 1, "retry")
-    won.phase == "won" and move_err.phase == "won" and move_err.turns == won.turns and
+    stage6 = update(cleared5, 1, "next")
+    cleared5.phase == "stage_clear" and stage6.phase == "playing" and stage6.stage == 6 and
+        won.phase == "won" and move_err.phase == "won" and move_err.turns == won.turns and
         Str.contains(move_err.notice, "ERROR:") and Str.contains(hint_err.notice, "ERROR:") and
         Str.contains(next_err.notice, "ERROR:") and total_score(move_err) == total_score(won) and
         continued.phase == "playing" and continued.stage == 5 and continued.continues == 1 and
         continued.penalty == won.penalty + 50 and
-        same_model(restore(snapshot(won)), won)
+        same_model(restore(snapshot(cleared5)), cleared5)
 }
 
 # 39. Closure: LOSE completion is terminal -- grade F, moves/hint/next are
@@ -1802,8 +1970,8 @@ expect {
     fin42 = apply_move(rich42, Maze.Direction.East)
     debt42.hints_used == 1 and debt42.penalty == 25 and
         same_model(restore(snapshot(debt42)), debt42) and
-        fin42.phase == "won" and fin42.practice and grade_of(fin42) == "C" and
-        Str.contains(fin42.notice, "Practice victory")
+        fin42.phase == "stage_clear" and fin42.practice and grade_of(fin42) == "C" and
+        Str.contains(fin42.notice, "Practice loop clear")
 }
 
 # 43. Closure: win escalates (heat up, hint cost up, lives do not refill on
@@ -1848,4 +2016,39 @@ expect {
         grade_of({ ..base45, banked_score: 400 }) == "C" and
         grade_of({ ..base45, banked_score: 100 }) == "D" and
         grade_of({ ..base45, banked_score: 99 }) == "F"
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

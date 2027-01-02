@@ -5,6 +5,7 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
+import primitives.Cohort
 
 ## Killer Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds
 ## the digits 1 to 9 once each, and the digits inside each dashed cage add
@@ -920,7 +921,10 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the cage map and totals, the
 ## player's digits and notes, and which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |model| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.level <= 1 { "easy" } else if m.level == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("killer-sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -1554,4 +1558,15 @@ expect {
     and board_same(restored_mistakes, legacy_mistakes)
     and lost(restored_mistakes)
     and snapshot(restored_mistakes) == snapshot(legacy_mistakes)
+}
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching selected difficulty level.
+expect {
+    m_easy = { ..init(1), level: 1 }
+    m_norm = { ..init(1), level: 2 }
+    m_hard = { ..init(1), level: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

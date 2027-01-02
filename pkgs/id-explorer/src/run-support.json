@@ -120,6 +120,7 @@
     "fish-tank-sim",
     "fleet-five",
     "floor-pack",
+    "forums",
     "frame-mitre-calc",
     "freecell",
     "futoshiki",
@@ -158,9 +159,8 @@
     "hyperfold-maze",
     "ice-crown",
     "image-viewer",
-    "instagram",
     "irc",
-    "jira",
+    "issue-board",
     "joust-flap",
     "jwt-inspect",
     "kakuro",
@@ -198,6 +198,7 @@
     "media-viewer",
     "metronome-tap-tempo",
     "mexican-train",
+    "microblog",
     "mind-map",
     "minesweeper",
     "mini-crossword",
@@ -211,9 +212,7 @@
     "moving-load-estimator",
     "night-ferryman",
     "nonogram-picross",
-    "notion",
     "nurikabe",
-    "obsidian",
     "oh-hell",
     "ohms-led-divider",
     "orb-merge",
@@ -230,12 +229,11 @@
     "paper-size-ref",
     "particle-playground",
     "password-entropy",
-    "pastebin-snippet",
     "patience",
     "peg-solitaire",
     "pentomino-tiling",
     "pet-feeding-calc",
-    "phpbb",
+    "photo-feed",
     "pig-picnic",
     "pinball-table",
     "pinochle",
@@ -289,6 +287,7 @@
     "skyscrapers-puzzle",
     "slitherlink",
     "snake-arena",
+    "snippet-share",
     "sokoban",
     "solar-tilt-planner",
     "sonar-hunt",
@@ -329,11 +328,11 @@
     "twelve-bridges",
     "twin-banco",
     "twinstick-arena",
-    "twitter",
     "tyre-size-compare",
     "unit-price",
     "url-codec",
     "uuid-ulid-inspect",
+    "vault",
     "vault-dice",
     "vaultbreak",
     "vector-tank",
@@ -347,16 +346,12 @@
     "wireguard-planner",
     "wireworld-lab",
     "word-search",
+    "workspace-pages",
     "yacht",
     "yarn-yardage-scaler"
   ],
-  "hasSettings": [
-    "pacifism"
-  ],
-  "hasPauseNextTick": [
-    "asteroids",
-    "defender-scroll"
-  ],
+  "hasSettings": ["pacifism"],
+  "hasPauseNextTick": ["asteroids", "defender-scroll"],
   "impure": [
     "ant-colony-sim",
     "asteroids",
@@ -388,6 +383,7 @@
     "falling-sand-lab",
     "file-explorer",
     "fish-tank-sim",
+    "forums",
     "gauntlet-crawl",
     "gemini-viewer",
     "girder-climb",
@@ -398,9 +394,8 @@
     "honey-run",
     "horde-survival",
     "html-viewer",
-    "instagram",
     "irc",
-    "jira",
+    "issue-board",
     "joust-flap",
     "lantern-karts",
     "lemming-rescue",
@@ -410,18 +405,17 @@
     "lunar-lander",
     "marble-roll",
     "maze-race",
+    "microblog",
     "missile-command",
     "night-ferryman",
     "notebook",
-    "notion",
-    "obsidian",
     "orbit-arcade",
     "orbit-sweep",
     "pacifism",
     "paddle-ball",
     "paper-comet",
     "particle-playground",
-    "phpbb",
+    "photo-feed",
     "pinball-table",
     "pinwheel-pier",
     "pipe-puzzle",
@@ -449,14 +443,12 @@
     "trio-drop",
     "tunnel-digger",
     "twinstick-arena",
-    "twitter",
+    "vault",
     "vector-tank",
-    "volt-vault"
+    "volt-vault",
+    "workspace-pages"
   ],
-  "unsetPurity": [
-    "atlas-notes",
-    "meeting-planner"
-  ],
+  "unsetPurity": ["atlas-notes", "meeting-planner"],
   "resultKind": {
     "completion": [
       "abyss-ledger",
@@ -661,10 +653,7 @@
       "skyscrapers-puzzle",
       "tangram"
     ],
-    "sandbox": [
-      "falling-sand-lab",
-      "wireworld-lab"
-    ],
+    "sandbox": ["falling-sand-lab", "wireworld-lab"],
     "score": [
       "anagram-arena",
       "asteroids",
@@ -718,16 +707,9 @@
       "well-plunge",
       "yacht"
     ],
-    "scored": [
-      "boids-flock"
-    ],
-    "solo": [
-      "patience"
-    ],
-    "time_trial": [
-      "apex-chrono",
-      "stunt-bike-trials"
-    ]
+    "scored": ["boids-flock"],
+    "solo": ["patience"],
+    "time_trial": ["apex-chrono", "stunt-bike-trials"]
   },
   "lineModeOff": [
     "ant-colony-sim",
@@ -783,22 +765,7 @@
       "challenge-snapshot",
       "challenge-restore"
     ],
-    "codenames": [
-      "as",
-      "clue",
-      "guess",
-      "end",
-      "reveal"
-    ],
-    "meeting-planner": [
-      "plan",
-      "calendar",
-      "draft",
-      "portable",
-      "review",
-      "prune-expired",
-      "serve",
-      "arcade"
-    ]
+    "codenames": ["as", "clue", "guess", "end", "reveal"],
+    "meeting-planner": ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]
   }
 }

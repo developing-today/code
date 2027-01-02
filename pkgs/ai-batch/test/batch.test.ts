@@ -59,7 +59,10 @@ test("worker submit -> flush -> retrieve round trip", async () => {
     adapters: {
       fake: {
         name: "fake",
-        submit: async (job) => { submittedItems = job.items.length; return "provider-1"; },
+        submit: async (job) => {
+          submittedItems = job.items.length;
+          return "provider-1";
+        },
         retrieve: async () => ({ done: true, results: { "1": "a", "2": "b" } }),
       },
     },
@@ -68,7 +71,15 @@ test("worker submit -> flush -> retrieve round trip", async () => {
   });
   const post = (path: string, body?: unknown) =>
     worker.fetch(new Request(`https://x${path}`, { method: "POST", body: body ? JSON.stringify(body) : undefined }));
-  const s1: any = await (await post("/batch/submit", { kind: "decision", provider: "fake", model: "m", session: "s1", items: [{ id: "1", payload: {} }] })).json();
+  const s1: any = await (
+    await post("/batch/submit", {
+      kind: "decision",
+      provider: "fake",
+      model: "m",
+      session: "s1",
+      items: [{ id: "1", payload: {} }],
+    })
+  ).json();
   assert.equal(s1.route, "batch");
   const flushed: any = await (await post("/batch/flush")).json();
   assert.equal(flushed.flushed[0].state, "running");
@@ -76,7 +87,13 @@ test("worker submit -> flush -> retrieve round trip", async () => {
   const got: any = await (await post(`/batch/${s1.jobId}/retrieve`)).json();
   assert.equal(got.state, "done");
   assert.deepEqual(got.results, { "1": "a", "2": "b" });
-  const sync = await post("/batch/submit", { kind: "rerank", provider: "fake", model: "m", latencyCritical: true, items: [{ id: "9", payload: {} }] });
+  const sync = await post("/batch/submit", {
+    kind: "rerank",
+    provider: "fake",
+    model: "m",
+    latencyCritical: true,
+    items: [{ id: "9", payload: {} }],
+  });
   assert.equal(sync.status, 409, "latency-flagged work is refused by the batch route");
 });
 
@@ -104,7 +121,10 @@ test("gemini adapter submits inline batch and retrieves keyed results", async ()
       assert.equal(body.batch.input_config.requests.requests[0].metadata.key, "1");
       return Response.json({ name: "batches/123" });
     }
-    return Response.json({ done: true, response: { inlinedResponses: { inlinedResponses: [{ metadata: { key: "1" }, response: { text: "hi" } }] } } });
+    return Response.json({
+      done: true,
+      response: { inlinedResponses: { inlinedResponses: [{ metadata: { key: "1" }, response: { text: "hi" } }] } },
+    });
   };
   const adapter = geminiBatch(fakeFetch as any);
   const job: any = { id: "j", model: "gemini-x", items: [{ id: "1", payload: { contents: [] }, session: "s" }] };

@@ -498,3 +498,30 @@ pub(super) fn render_graph_panel(
         render_graph_quick_panel(frame, zero_js_only)
     }
 }
+
+/// CSS rules used only by the expanded graph panel (`?graph=full`).
+/// Kept out of quick-navigation mode so the default home document does not
+/// emit unused full-graph, edge, or detail-rail selectors.
+pub(super) const fn graph_full_style(full: bool) -> &'static str {
+    if !full {
+        return "";
+    }
+    concat!(
+        "    .graph-full-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 300px); gap: 12px; align-items: start; }\n",
+        "    .graph-full-main { min-width: 0; }\n",
+        "    .graph-full-svg { width: 100%; max-width: 720px; height: auto; border: 1px solid #e2e8f0; background: #f8fafc; }\n",
+        "    .graph-node-label { font-size: 11px; fill: #111827; pointer-events: none; }\n",
+        "    .graph-edge { stroke-width: 1.5; }\n",
+        "    .graph-detail-rail { border: 1px solid #cbd5e1; background: #f8fafc; padding: 10px; min-width: 0; }\n",
+        "    .graph-detail-rail dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }\n",
+        "    .graph-detail-rail dt { font-weight: 600; }\n",
+        "    .graph-detail-rail dd { margin: 0; overflow-wrap: anywhere; }\n",
+        "    .graph-tree-floor { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 1px solid #e2e8f0; padding: 8px; max-height: 320px; overflow: auto; }\n",
+        "    @media (max-width: 1023px) {\n",
+        "      .graph-full-layout { grid-template-columns: 1fr; }\n",
+        "    }\n",
+        "    @media (min-width: 1280px) {\n",
+        "      body[data-graph-mode=\"full\"] .workspace-grid { grid-template-columns: minmax(180px, 1fr) minmax(560px, 3.2fr) minmax(180px, 1fr); }\n",
+        "    }\n",
+    )
+}

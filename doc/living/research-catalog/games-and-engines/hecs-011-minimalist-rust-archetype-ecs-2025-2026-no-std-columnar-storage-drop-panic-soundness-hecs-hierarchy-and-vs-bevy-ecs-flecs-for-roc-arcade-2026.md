@@ -7,7 +7,7 @@
 
 ## Executive Summary
 
-[`hecs`](https://github.com/Ralith/hecs) (dual-licensed Apache-2.0 / MIT; [`v0.11.1` on Docs.rs](https://docs.rs/hecs/latest/hecs/?search=Query); 833k+ crates.io downloads per [Are We Game Yet?](https://arewegameyet.rs/ecosystem/ecs/)) is a `#![no_std]`-compatible (`alloc`) minimalist **archetypal Entity-Component-System (ECS)** library in Rust. Its defining architectural stance is explicit restraint: *"It is a library, not a framework."* Instead of prescribing a `Schedule`, `App` builder, or dependency-injected system traits like `bevy_ecs`, `hecs` exposes a single `World` container queried directly from ordinary Rust `for` loops.
+[`hecs`](https://github.com/Ralith/hecs) (dual-licensed Apache-2.0 / MIT; [`v0.11.1` on Docs.rs](https://docs.rs/hecs/latest/hecs/?search=Query); 833k+ crates.io downloads per [Are We Game Yet?](https://arewegameyet.rs/ecosystem/ecs/)) is a `#![no_std]`-compatible (`alloc`) minimalist **archetypal Entity-Component-System (ECS)** library in Rust. Its defining architectural stance is explicit restraint: _"It is a library, not a framework."_ Instead of prescribing a `Schedule`, `App` builder, or dependency-injected system traits like `bevy_ecs`, `hecs` exposes a single `World` container queried directly from ordinary Rust `for` loops.
 
 For **ROC Arcade (`#28437`)** and lightweight `macroquad`/`ggez`/custom Wasm + Android game hosts, `hecs` offers columnar cache locality and zero-scheduler overhead with a fraction of `bevy_ecs`'s compile-time and binary-size footprint—while keeping deterministic single-threaded execution order trivial to reason about for rollback netplay and replay harnesses.
 
@@ -31,13 +31,13 @@ In a [December 8, 2026 Linux benchmark lab](https://tech.naja.io/blog/rust-game-
 
 ## Comparison Against Lane 1 ECS Options
 
-| ECS Library | Language / Storage | Scheduler / Change Detection | `no_std` / Wasm Fit | Dynamic Script Components | Best Fit for ROC Arcade |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`hecs` (`0.11.1`)** | Rust / Archetype (columnar) | None (plain Rust loops) | **Excellent** (`#![no_std]` + `alloc`, tiny closure) | Limited (`'static` Rust types) | Small/mid-scale deterministic Rust/Wasm/Android arcade hosts (`macroquad`/`ggez`) |
-| **`bevy_ecs` (`0.20.1`)** | Rust / Archetype + SparseSet | Parallel `Schedule` + change detection (`~0.08 ms` fixed cost) | Good (heavier dep graph) | Dynamic components supported | Large multi-system 3D/simulation games needing parallel schedules |
-| **`Flecs` (`v4.1`–`v4.2`)** | C99 / Archetype + Relationships | Built-in pipeline, observers, non-fragmenting hierarchies | Good (C99 -> Wasm/FFI) | **Native** (runtime reflection & script shell) | Cross-language C-ABI / Roc-platform-host ECS with runtime schema |
-| **`shipyard` (`0.11.5`)** | Rust / SparseSet | Workload scheduler + views | Good | Static Rust types | Frequent component add/remove workloads where archetype moves hurt |
-| **Plain `Vec<T>` / SoA** | Rust / Direct arrays | None | **Zero deps** | N/A | Arcade games with `<10` fixed entity types (as `hecs` README itself recommends) |
+| ECS Library                 | Language / Storage              | Scheduler / Change Detection                                   | `no_std` / Wasm Fit                                  | Dynamic Script Components                      | Best Fit for ROC Arcade                                                           |
+| :-------------------------- | :------------------------------ | :------------------------------------------------------------- | :--------------------------------------------------- | :--------------------------------------------- | :-------------------------------------------------------------------------------- |
+| **`hecs` (`0.11.1`)**       | Rust / Archetype (columnar)     | None (plain Rust loops)                                        | **Excellent** (`#![no_std]` + `alloc`, tiny closure) | Limited (`'static` Rust types)                 | Small/mid-scale deterministic Rust/Wasm/Android arcade hosts (`macroquad`/`ggez`) |
+| **`bevy_ecs` (`0.20.1`)**   | Rust / Archetype + SparseSet    | Parallel `Schedule` + change detection (`~0.08 ms` fixed cost) | Good (heavier dep graph)                             | Dynamic components supported                   | Large multi-system 3D/simulation games needing parallel schedules                 |
+| **`Flecs` (`v4.1`–`v4.2`)** | C99 / Archetype + Relationships | Built-in pipeline, observers, non-fragmenting hierarchies      | Good (C99 -> Wasm/FFI)                               | **Native** (runtime reflection & script shell) | Cross-language C-ABI / Roc-platform-host ECS with runtime schema                  |
+| **`shipyard` (`0.11.5`)**   | Rust / SparseSet                | Workload scheduler + views                                     | Good                                                 | Static Rust types                              | Frequent component add/remove workloads where archetype moves hurt                |
+| **Plain `Vec<T>` / SoA**    | Rust / Direct arrays            | None                                                           | **Zero deps**                                        | N/A                                            | Arcade games with `<10` fixed entity types (as `hecs` README itself recommends)   |
 
 ## Failure Modes & Limitations
 

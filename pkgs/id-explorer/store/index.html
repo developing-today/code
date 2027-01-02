@@ -22,6 +22,8 @@
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
         <a href="/try/super/">Super</a>
+        <a href="/try/leaderboards/">Leaderboards</a>
+        <a href="/try/player/replays/">Replays</a>
         <a class="home" href="/">Workspace ↗</a>
         <button type="button" data-activity-open aria-haspopup="dialog" hidden>
           Activity
@@ -141,8 +143,24 @@
         >Enable JavaScript and WebAssembly to use the launcher.</noscript
       >
       <div class="layout">
-        <aside>
+        <button
+          type="button"
+          id="store-sidebar-reopen"
+          class="sidebar-reopen-btn"
+          aria-label="Open catalog sidebar"
+          aria-expanded="true"
+          hidden
+        >Catalog ▸</button>
+        <aside id="store-sidebar">
           <div class="rail">
+            <button
+              type="button"
+              id="store-sidebar-close"
+              class="sidebar-close-btn"
+              aria-label="Close catalog sidebar"
+              aria-expanded="true"
+              title="Close sidebar"
+            >×</button>
             <button
               type="button"
               id="all-apps"

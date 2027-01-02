@@ -3,7 +3,7 @@
 // Each tool lists its jobs, one line each: a name, then the command it sends.
 //   {Label|42.50}         a field with its starting value
 //   {Label?|}             a field that may be left empty
-//   {Label|=a b c}        a choice; `a:Shown` gives it a nicer name, _ is a space
+//   {Label|=a b c}        a choice; `a:Shown` gives it a nicer name, _ is a space, \_ is _
 //   {Label*|text}         a large text box
 //   {Label**|text}        a large text box that sends its command once per line
 //   ¶                     starts the next command, for jobs that take several
@@ -62,7 +62,6 @@ export const tools = {
   "html-viewer": ["Open: open {Page|/sample}", "Clean up HTML: sanitize {HTML*|<b>Hi</b><script>bad()</script>}"],
   "http-request-craft": ["Request: method {Method|=GET POST PUT PATCH DELETE HEAD OPTIONS}¶url {Address|https://example.com/api}", "Query: param {Name|q} {Value|hello world}", "Header: header {Name|Accept} {Value|application/json}", "Body: body {Text*|{\"name\":\"Ana\"}}"],
   "http-status-ref": ["Status: status {Code|404}", "Class: codes {Class|=4xx 1xx 2xx 3xx 5xx}", "Header: header {Name|Cache-Control}"],
-  jira: ["New issue: create {Title|Plan a trip}"],
   "jwt-inspect": ["Decode: decode {Token*|eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0IiwibmFtZSI6IkFuYSJ9.c2ln}"],
   "laundry-symbols": ["Label: decode {Wash|=wash40 wash30 wash60 handwash nowash} {Bleach|=nobleach bleach} {Dry|=tumblelow tumble notumble} {Iron|=ironlow iron ironhigh noiron}"],
   "loan-debt-amortizer": ["Loan: loan {Amount|1000} {Yearly rate, %|12}% {Months|12}", "Add a debt: debt {Name|card} {Balance|5000} {Yearly rate, %|24.99}% {Smallest payment|150}", "Pay off debts: budget {Each month|600}¶debts"],
@@ -79,8 +78,6 @@ export const tools = {
   "paint-plan": ["Cans: paint {Wall area, sq ft|420} {Coats|2} {A can covers, sq ft|350} {Spare, %|10}"],
   "paper-size-ref": ["Paper: paper {Size|=A4 A0 A1 A2 A3 A5 A6 B4 B5 Letter Legal Tabloid}", "Photo print: photo {Inches|=4x6 5x7 8x10}", "Ring: ring {US size|7}"],
   "password-entropy": ["Check: check {Password to check|correct horse battery}", "Estimate: estimate {Length|12} {Letters used|=all lower upper digits symbols}", "Make a passphrase: phrase {Words|5}"],
-  pastebin: ["New paste: paste {Title|Shopping}¶{Text**|Milk\nEggs}¶.", "Find: find {Words|Milk}"],
-  "pastebin-snippet": ["New snippet: clear¶line {Text**|let x = 1;\nprint(x);}¶paste"],
   "paycheck-estimator": ["Salary: salary {A year|80000} {Paid|=biweekly weekly semimonthly monthly}", "Hourly: hourly {An hour|25} {Hours a week|40} {Paid|=biweekly weekly semimonthly monthly}", "Withhold: withhold {Name|federal} {Rate, %|12}"],
   "pet-feeding-calc": ["Food: feed {Weight, kg|10} {Food, kcal per 100 g|350} {Meals a day|2}", "Dose by weight: dose {Weight, kg|10} {mg for each kg|5}"],
   poll: ["Question: ask {Question|When should we meet?}", "Add a choice: option {Choice|Friday at noon}", "Vote: vote {Choice numbers|1}", "Counting: method {Count|=approval:Any_you_like plurality:One_vote_each ranked:Ranked}"],
@@ -125,7 +122,232 @@ export const tools = {
   "wallpaper-rolls": ["Rolls: roll {All walls, m|14} {Wall height, m|2.4} {Roll width, m|0.53} {Roll length, m|10.05} {Pattern repeat, m|0.53} {Doors and windows, m²|1.5}"],
   whiteboard: ["Note: note {Across|40} {Down|40} {Colour|=yellow blue green pink} {Text|Book the hall}", "Frame: frame {Across|10} {Down|10} {Width|300} {Height|200} {Title|To do}", "Edit: edit {Number|1.1} {Text|Book the big hall}", "Delete: delete {Number|1.1}"],
   "wireguard-planner": ["Network: subnet {Tunnel network|10.6.0.0/24}", "Add a device: peer {Name|laptop} {Address?|}", "Allow: allow {Device|laptop} {Networks|10.6.0.0/24}", "Endpoint: endpoint {Device|laptop} {Host and port|vpn.example.com:51820}"],
+  "forums": ["New board: board {Name|general}", "New topic: topic {Board|general} {Title|Welcome}", "Reply: reply {Topic id|1} {Text|Hello everyone}", "Hide post: hide {Topic id|1} {Post id|1}", "Theme: theme {Name|default}", "Action: {Do|=list challenge help}"],
+  "issue-board": ["New issue: create {Title|Plan a trip}", "Move issue: move {Issue id|1} {Status|=backlog todo in\\_progress:In_progress review done}", "Action: {Do|=list help}"],
+  "lounge": ["Action: {Do|=status play challenge example help}", "Save preset: preset save {Name|my-room}", "Export: export {Format|=json md csv graph}"],
+  "microblog": ["Post: post {Text*|Hello world!}", "Reply: reply {Post id|p1} {Text|Nice post!}", "Quote: quote {Post id|p1} {Text|Worth reading}", "Petname: petname {DID|did:example:123} {Name|sky}", "Verify DID: verify {DID|did:example:123} {Handle|sky.example}", "Action: {Do|=timeline challenge help}"],
+  "paste-vault": ["New paste: paste {Title|Shopping}¶{Text**|Milk\nEggs}¶.", "Find: find {Words|Milk}"],
+  "photo-feed": ["New album: album {Title|Travel}", "Caption: caption {Photo text|Sunset over the ridge}", "Like: like {Post id|1}", "Comment: comment {Post id|1} {Text|Great shot!}", "Action: {Do|=list challenge help}"],
+  "snippet-share": ["New snippet: clear¶line {Text**|let x = 1;\nprint(x);}¶paste"],
+  "sprite-studio": ["Open sprite: open {Name|hero/scout}", "Paint pixel: dot {X|3} {Y|4} {Ink 0-32|17}", "Select ink: ink {Ink 0-32|17}", "Frame or edit: {Do|=list dupe flip play stop undo redo export}"],
+  "vault": ["Save note: note {Name|inbox} {Body*|# Idea\nSee [[index]]}", "Open note: get {Name|inbox}", "Backlinks: backlinks {Name|index}", "Graph: graph {Export?|=:Summary export:Export_graph}", "Action: {Do|=list challenge help}"],
+  "workspace-pages": ["New page: page {Title|Planning}", "Open page: open {Page id|p1}", "Add block: block {Page id|p1} {Kind|=text heading todo bullet} {Text|First task}", "Add row: row {Title|Spec} {Status|=open doing done} {Points|3}", "Filter rows: filter {Status|=open doing done}", "Action: {Do|=list challenge help}"],
   "yarn-yardage-scaler": ["Swap yarn: scale {Metres needed|1000} {Pattern weight|=worsted lace fingering sport dk aran bulky} {Your weight|=dk lace fingering sport worsted aran bulky} {Skein, m|150} {Skein, g|50}"],
+  // Promoted from semantic-fallback.mjs + unadapted utilities (M10)
+  "aurora-reach": [
+    "Move: {Direction|=w:North s:South a:West d:East}",
+    "Sail: sail {X, 0-4095|100} {Y, 0-4095|100}",
+    "Voyage: {Action|=rescue reset}",
+  ],
+  "awg-wire-drop": [
+    "Wire & run: wire {Gauge|12}¶run {One-way run, m or ft|15}¶current {Amps|10}¶volts {Volts|12}",
+    "Wire size: wire {Gauge|12} {Metal|=copper aluminum}",
+  ],
+  battleship: [
+    "Fire: fire {Square|A1}",
+    "Auto place: auto {Seed|1}",
+    "Place ship: place {Ship|=carrier battleship cruiser submarine destroyer} {Square|A1} {Direction|=h:Across v:Down}",
+  ],
+  bridge: [
+    "Bid: bid {Call|1NT}",
+    "Play card: play {Card|AS}",
+    "View as: as {Seat|=s n e w spectator}",
+    "New deal: new {Seed|1}",
+    "Actions: {Action|=hint cpu next help}",
+  ],
+  "cal-shared": [
+    "Add event: add {Event id|ev1} {Date|2026-12-15} {Time|09:00} {Minutes|30} {Title|Sync}",
+    "Move event: move {Event id|ev1} {UTC date|2026-12-15} {UTC time|09:00} {Minutes|30}",
+    "Repeat event: repeat {Event id|ev1} {Frequency|=daily weekly} {Occurrences|3} {Interval|1}",
+    "Repeat in zone: repeat-wall {Event id|ev1} {Time zone|America/New_York} {Frequency|=daily weekly} {Occurrences|3} {Interval|1}",
+    "Stop repeating: repeat {Event id|ev1} off",
+    "Cancel instance: cancel-instance {Event id|ev1} {Original UTC date|2026-12-15} {Original UTC time|09:00}",
+    "Clear instance change: clear-instance {Event id|ev1} {Original UTC date|2026-12-15} {Original UTC time|09:00}",
+    "Move instance: move-instance {Event id|ev1} {Original UTC date|2026-12-15} {Original UTC time|09:00} {New UTC date|2026-12-16} {New UTC time|10:00} {Minutes|30}",
+    "Window: range {From UTC date|2026-12-15} {Days|7}",
+    "Write as: as {Writer|alice}",
+    "View as: viewer {Viewer|alice}",
+    "Access: grant {Viewer|bob} {Level|=freebusy details edit none}",
+    "Sync replica: sync {From|alice} {To|bob}",
+    "Commands: {Action|=syncall freebusy conflicts help}",
+  ],
+  checklist: [
+    "Add item: add {Id|item1} {Text|Review checklist}",
+    "Open list: list {Name|default}",
+    "Check item: check {Id|item1}",
+  ],
+  codenames: [
+    "Clue: clue {Word|river} {Count|2}",
+    "Guess: guess {Square 1-25|1}",
+    "View as: as {Role|=red-spymaster red-agent blue-spymaster blue-agent spectator}",
+    "Actions: {Action|=end hint solo hotseat next reveal status codebook help}",
+  ],
+  "core-graph": [
+    "Add object: object {Id|note1} {Body|Hello graph}",
+    "Set parent: parent {Child|note1} {Parent|root}",
+    "Commands: {Action|=help}",
+  ],
+  cribbage: [
+    "Play card: play {Card|5H}",
+    "Discard: discard {First card|7C} {Second card|8D}",
+    "New game: new {Seed|1}",
+  ],
+  "default-view": [
+    "Page: page {Page|1}",
+    "Breakpoint: bp {Size|=xl lg md sm}",
+    "Resize: resize {Width px|1440}",
+    "Actions: {Action|=drawer step quit}",
+  ],
+  "fifteen-puzzle": [
+    "Move: {Direction|=up down left right}",
+    "Slide tile: move {Tile|15}",
+    "New game: new {Seed|1}",
+  ],
+  freecell: [
+    "Move: move {From pile|1} {To pile|2} {Count?|}",
+    "Actions: {Action|=auto help}",
+  ],
+  futoshiki: [
+    "Set digit: set {Row|1} {Col|1} {Digit|1}",
+    "Clear cell: clear {Row|1} {Col|1}",
+    "Actions: {Action|=hint check help}",
+  ],
+  "gin-rummy": [
+    "Turn: {Action|=draw take pass help}",
+    "Discard: discard {Card|5H}",
+    "Knock: knock {Card|5H}",
+  ],
+  "graph-explorer": [
+    "Zoom: zoom {Level|=2:2x 1:1x 3:3x 4:4x}",
+    "Actions: {Action|=render back help}",
+  ],
+  hanabi: [
+    "Give hint: hint {Seat|p2} {Clue|=red yellow green blue white 1 2 3 4 5}",
+    "Seats: {Players|=seats_2:2_players seats_3:3_players seats_4:4_players seats_5:5_players}",
+  ],
+  hearts: [
+    "Play card: play {Card|2C}",
+    "Pass three: pass {First card|QS} {Second card|AS} {Third card|KS}",
+    "New game: new {Seed|1}",
+  ],
+  holdem: [
+    "Turn: {Action|=check call fold allin help}",
+    "Bet: bet {Amount|20}",
+    "Raise: raise {Total|40}",
+  ],
+  "image-viewer": [
+    "Zoom: zoom {Mode|=+:Zoom_in -:Zoom_out reset:Reset_100%}",
+  ],
+  irc: [
+    "Join channel: /join {Channel|#general}",
+    "Say: /say {Message|Hello everyone}",
+    "Nickname: /nick {Name|guest}",
+  ],
+  kakuro: [
+    "Set digit: set {Row|1} {Col|1} {Digit|1}",
+    "Clear cell: clear {Row|1} {Col|1}",
+    "Actions: {Action|=hint check help}",
+  ],
+  "koi-koi": [
+    "Play card: play {Card|1a} {Field card?|}",
+    "Decision: {Action|=koikoi stop help}",
+  ],
+  launchpad: [
+    "Workspace: {Action|=catalog presets history compare undo redo}",
+  ],
+  layout: [
+    "Inspect: {Action|=presets sessions step}",
+    "Page: page {Page index|0}",
+  ],
+  lending: [
+    "Checkout: checkout {Item|DRILL-01} {Borrower|BORROWER-ALICE}",
+    "Return: return {Item|DRILL-01} {Borrower|BORROWER-ALICE}",
+    "Desk: {Action|=list reset}",
+  ],
+  "liars-dice": [
+    "Bid: bid {Quantity|2} {Face|=4 1 2 3 5 6}",
+    "Actions: {Action|=liar reset help}",
+  ],
+  mastermind: [
+    "Guess: guess {Four colours (R O Y G B P)|R O Y G}",
+    "New game: new {Seed|1}",
+  ],
+  masyu: [
+    "Link edge: link {Row|1} {Col|1} {Direction|=right left up down}",
+    "Actions: {Action|=check hint next reset help}",
+  ],
+  "media-viewer": [
+    "Playback: {Action|=play pause mute unmute}",
+    "Open stream: stream_open {Ceiling bytes?|}",
+  ],
+  "mexican-train": [
+    "View table as: as {Seat|=p1 p2 p3 p4 spectator}",
+  ],
+  notebook: [
+    "Add note cell: add_md {Id|cell1} {Markdown*|# Notes}",
+    "Add code cell: add_code {Id|cell2} {Code*|1 + 2}",
+    "Actions: {Action|=run help}",
+  ],
+  "oh-hell": [
+    "Bid: bid {Tricks|2}",
+    "Play card: play {Card|AS}",
+    "Seats: seats {Players|=3 4 5}",
+  ],
+  "pentomino-tiling": [
+    "Show piece: show {Piece|=F I L P N T U V W X Y Z}",
+    "Place piece: place {Piece|=F I L P N T U V W X Y Z} {Orientation|0} {Row|0} {Col|0}",
+    "Actions: {Action|=hint help}",
+  ],
+  pinochle: [
+    "Bid: bid {Points|250}",
+    "Trump: {Suit|=trump_spades:Spades trump_hearts:Hearts trump_diamonds:Diamonds trump_clubs:Clubs}",
+    "Play card: play {Card|AS}",
+  ],
+  recommendations: [
+    "Search: search {Query|notes}",
+    "Recommend: add_rec {Object id|item1} {Reason|Useful}",
+    "Actions: {Action|=feed policy help}",
+  ],
+  "rummy-500": [
+    "Turn: {Action|=draw help}",
+    "Take discard: take {Card|7H}",
+    "Meld: meld {Cards|7H 7D 7C}",
+  ],
+  "set-daily": [
+    "Find set: set {Three cards (A-L)|A B C}",
+    "Actions: {Action|=hint new restart help}",
+  ],
+  sheets: [
+    "Set cell: SET {Cell|A1} {Value or formula|42}",
+    "Get cell: GET {Cell|A1}",
+    "Sheet: {Action|=LIST EVAL CLEAR}",
+  ],
+  skat: [
+    "Bid: bid {Value|18}",
+    "Turn: {Action|=hold pass pickup help}",
+    "Discard: discard {First card|7C} {Second card|8C}",
+  ],
+  spades: [
+    "Bid: bid {Tricks|=3 1 2 4 5 6 7 8 9 10 11 12 13 nil}",
+    "Play card: play {Card|2C}",
+    "New game: new {Seed|1}",
+  ],
+  "spider-solitaire": [
+    "Move: move {From pile|1} {To pile|2} {Count?|}",
+    "Actions: {Action|=deal restart help}",
+  ],
+  "ssh-viewer": [
+    "Connect: connect {Host|example.com} {Fingerprint|SHA256:demo}",
+    "Commands: {Action|=help}",
+  ],
+  study: [
+    "Add card: add {Front|What is 2+2?} | {Back|4}",
+    "Review: {Action|=next show remember miss deck progress}",
+  ],
+  "telnet-viewer": [
+    "Connect: connect {Host|example.com} {Port?|23}",
+    "Commands: {Action|=help}",
+  ],
 };
 
 /** Split one job line into its name, its commands and its fields. */
@@ -143,8 +365,10 @@ export function readJob(line) {
       do { depth += rest[end] === "{" ? 1 : rest[end] === "}" ? -1 : 0; end++; } while (depth && end < rest.length);
       const [, label, mark, start_] = /^([\s\S]+?)(\*\*|[*?#]?)\|([\s\S]*)$/.exec(rest.slice(start + 1, end - 1));
       const options = start_.startsWith("=") ? start_.slice(1).split(" ").map(option => {
-        const at = option.indexOf(":"), value = (at < 0 ? option : option.slice(0, at)).replaceAll("_", option.length > 1 ? " " : "_");
-        return { value, name: at < 0 ? value : option.slice(at + 1).replaceAll("_", " ") };
+        const at = option.indexOf(":");
+        const unesc = (text, space) => text.replaceAll("\\_", "\0").replaceAll("_", space).replaceAll("\0", "_");
+        const value = unesc(at < 0 ? option : option.slice(0, at), option.length > 1 ? " " : "_");
+        return { value, name: at < 0 ? value : unesc(option.slice(at + 1), " ") };
       }) : null;
       fields.push({ label, start: options ? options[0].value : start_, options, optional: mark === "?", colour: mark === "#", large: mark.startsWith("*"), lines: mark === "**" });
       pieces.push(fields.length - 1);

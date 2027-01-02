@@ -1,10 +1,12 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
 
-## Obsidian-style D5 Polar Radial Graph Explorer in pure Roc.
+## Vault-style D5 Polar Radial Graph Explorer.
 ##
 ## Features:
 ## - D5 polar radial layout (`0..65535` integer polar angles, `ring == hop`,
@@ -1943,8 +1945,8 @@ layout = |model, width, height| {
             Ui.data_cell(Str.join_with(n.badges, ",")),
         ])
     })
-    nodes_table = Ui.table(
-        "D5 Polar Frame",
+    nodes_table = Ui.table_with_caps(
+        "D5 Polar Frame", Ui.default_table_caps,
         List.concat(
             [
                 Ui.row([
@@ -2129,6 +2131,7 @@ records = |model| {
         RocJson.Object(List.concat([
             { key: "app_id", value: RocJson.String("graph-explorer") },
             { key: "purity", value: RocJson.String("pure") },
+            { key: "transclude_refs", value: RocJson.Array(List.map(graph_explorer_transclude_refs(model), |s| RocJson.String(s))) },
             { key: "viewer", value: RocJson.String(model.viewer) },
             { key: "focus", value: RocJson.String(model.focus) },
             { key: "radius", value: RocJson.Number(U64.to_str(model.radius)) },
@@ -2995,3 +2998,26 @@ expect {
         and Str.contains(rotated2.challenge.question, "visible edges")
         and update(rotated2, 1, "answer 5").challenge.score == 100
 }
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("graph-explorer", "node", id)
+
+expect {
+    u = canonical_item_uri("n-1")
+    u == "id.graph-explorer/v1:node:n-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+graph_explorer_transclude_refs : Model -> List(Str)
+graph_explorer_transclude_refs = |model|
+    List.fold(model.frame.nodes, [], |acc, n| {
+        match Transclude.parse_directives(n.id) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

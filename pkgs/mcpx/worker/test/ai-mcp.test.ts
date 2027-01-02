@@ -32,7 +32,10 @@ const ctx = (scopes: string[]) => ({
   grantedScopes: new Set(scopes),
 });
 
-function recordingEnv(response: () => Response): { env: AiAdapterEnv; calls: Array<{ url: string; method: string; auth: string | null; body: string }> } {
+function recordingEnv(response: () => Response): {
+  env: AiAdapterEnv;
+  calls: Array<{ url: string; method: string; auth: string | null; body: string }>;
+} {
   const calls: Array<{ url: string; method: string; auth: string | null; body: string }> = [];
   const env: AiAdapterEnv = {
     AI_ROUTER_TOKEN: "test-router-token-1234",
@@ -141,7 +144,9 @@ describe("ai-mcp adapter (#37170)", () => {
     );
     expect(badBase).toMatchObject({ ok: false, status: 503, error: "ai_unconfigured" });
 
-    const fetchSpy = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({ day: "today" }), { status: 200 }));
+    const fetchSpy = vi.fn(
+      async (_input: RequestInfo | URL) => new Response(JSON.stringify({ day: "today" }), { status: 200 }),
+    );
     vi.stubGlobal("fetch", fetchSpy);
     try {
       const res = await handleAiToolCall(

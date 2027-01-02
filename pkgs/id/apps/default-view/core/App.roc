@@ -3,6 +3,8 @@ import lib.Line
 import lib.RocJson
 import layout.Layout
 import lib.RocText
+import primitives.Primitives
+import qotd_api.QotdApi
 
 ## Default `id` Layout View (`id_default_home`).
 ##
@@ -127,11 +129,14 @@ init = |seed| {
             },
         ],
         next_session_num: 2,
-        qotd: "Simplicity is prerequisite for reliability. — Edsger Dijkstra",
+        qotd: {
+            q = QotdApi.quote_for_date(default_qotd_date)
+            "${q.text} — ${q.author}"
+        },
         stream_entries: [
             "[chat] alice: Welcome to the unified ID stream!",
-            "[phpbb] bob: Thread: Architecture notes for default view.",
-            "[tweet] carol: Deterministic polar radial graphs shipped!",
+            "[${Primitives.canonical_app_id("phpbb")}] bob: Thread: Architecture notes for default view.",
+            "[${Primitives.canonical_app_id("twitter")}] carol: Deterministic polar radial graphs shipped!",
             "[app_result] dave: chess match 1-0",
         ],
         steps: 0,
@@ -588,7 +593,7 @@ challenge_question = |idx| {
         {
             prompt: "You want the global all-id interactive stream. Which region?",
             answer: "stream",
-            hint: "Hint: chat, phpbb, tweet and app_result entries flow there.",
+            hint: "Hint: irc, forums, microblog and app_result entries flow there.",
         }
     } else if q == 4 {
         {
@@ -993,7 +998,7 @@ stdio_view = |model| {
         "PAGE: ${cur_name}",
         "[5:QOTD] ${Line.sanitize(model.qotd)}",
         "[1:Explore+Graph] D5 Polar Graph + File Explorer (obj-root ring=0 angle=0)",
-        "[2:Stream] entries=${U64.to_str(List.len(model.stream_entries))} (chat/phpbb/tweet/app_result)",
+        "[2:Stream] entries=${U64.to_str(List.len(model.stream_entries))} (irc/forums/microblog/app_result)",
         "[3:Discover] Recent + Recommendations + Live Activity",
         "[4:Apps/BG] Background (${bg_count_str}) mode=embed restarts=${restarts_str}",
         Line.sanitize(challenge_status_line(model.challenge)),
@@ -1040,9 +1045,14 @@ records = |model| {
             { key: "challenge_status", value: RocJson.String(model.challenge.status) },
             { key: "challenge_grade", value: RocJson.String(challenge_grade(model.challenge)) },
             { key: "challenge_hints_used", value: RocJson.Number(U64.to_str(model.challenge.hints_used)) },
+            { key: "qotd_uri", value: RocJson.String(QotdApi.to_uri(default_qotd_date)) },
+            { key: "qotd_ref", value: RocJson.String(QotdApi.to_transclude_ref(default_qotd_date)) },
         ]),
     "{}")
 }
+
+default_qotd_date : Str
+default_qotd_date = "2026-11-30"
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -1504,4 +1514,15 @@ expect {
     and Str.contains(view(lg), "simulated bp=lg slots=4")
     and Str.contains(view(update(lg, 1, "3")), "slots=1 (discover) drawer=open")
     and Str.contains(layout(init(0), 390, 800), "simulated bp=xl slots=5")
+}
+
+expect {
+    m0 = init(0)
+    Primitives.canonical_app_id("phpbb") == "forums"
+        and Primitives.canonical_app_id("twitter") == "microblog"
+        and Str.contains(m0.qotd, " — ")
+        and Str.contains(records(m0), "\"qotd_uri\":\"id.qotd/v1:daily:${default_qotd_date}\"")
+        and Str.contains(records(m0), "@ref(target=")
+        and List.any(m0.stream_entries, |e| Str.starts_with(e, "[forums]"))
+        and List.any(m0.stream_entries, |e| Str.starts_with(e, "[microblog]"))
 }

@@ -17,8 +17,16 @@ import unittest
 import enrich
 
 
-def answers(kind="code", kind_c=0.9, topic="fleet-repos", topic_c=0.8,
-            sens="internal", sens_c=0.9, secret=0.01, raise_p=0.01):
+def answers(
+    kind="code",
+    kind_c=0.9,
+    topic="fleet-repos",
+    topic_c=0.8,
+    sens="internal",
+    sens_c=0.9,
+    secret=0.01,
+    raise_p=0.01,
+):
     return {
         "kind": {"choice": kind, "confidence": kind_c},
         "topic": {"choice": topic, "confidence": topic_c},
@@ -32,16 +40,23 @@ class SensitivityOracle(unittest.TestCase):
     def test_only_lowest_two_tiers_eligible(self):
         for good in ("public", "internal", "shareable", "personal"):
             self.assertTrue(enrich.eligible(good), good)
-        for bad in ("private", "sensitive", "local-only", "secret-bearing",
-                    "excluded_personal_life", None, "", "unknown"):
+        for bad in (
+            "private",
+            "sensitive",
+            "local-only",
+            "secret-bearing",
+            "excluded_personal_life",
+            None,
+            "",
+            "unknown",
+        ):
             self.assertFalse(enrich.eligible(bad), bad)
 
     def test_canonical_tier_mapping(self):
         self.assertEqual(enrich.canonical_tier("shareable"), "public")
         self.assertEqual(enrich.canonical_tier("personal"), "internal")
         self.assertEqual(enrich.canonical_tier("local-only"), "private")
-        self.assertEqual(enrich.canonical_tier("secret-bearing"),
-                         "sensitive")
+        self.assertEqual(enrich.canonical_tier("secret-bearing"), "sensitive")
         self.assertIsNone(enrich.canonical_tier(None))
 
 
@@ -81,11 +96,9 @@ class ThresholdOracle(unittest.TestCase):
         v = enrich.assess(answers(sens="public"), "internal", 0.55, 0.5)
         self.assertEqual(v["sensitivity_effective"], "internal")
         self.assertEqual(v["review_reasons"], [])
-        v = enrich.assess(answers(sens="sensitive", secret=0.9),
-                          "shareable", 0.55, 0.5)
+        v = enrich.assess(answers(sens="sensitive", secret=0.9), "shareable", 0.55, 0.5)
         self.assertEqual(v["sensitivity_effective"], "sensitive")
-        self.assertIn("sensitivity-raise:public->sensitive",
-                      v["review_reasons"])
+        self.assertIn("sensitivity-raise:public->sensitive", v["review_reasons"])
         self.assertIn("secret-like", v["review_reasons"])
 
     def test_probabilities_shape_parsed(self):
@@ -106,8 +119,10 @@ class _Resp(io.BytesIO):
 
 class BatchOracle(unittest.TestCase):
     def test_submit_retrieve_maps_by_hash_and_isolates_errors(self):
-        rows = [{"content_hash": "h1", "text": "a"},
-                {"content_hash": "h2", "text": "b"}]
+        rows = [
+            {"content_hash": "h1", "text": "a"},
+            {"content_hash": "h2", "text": "b"},
+        ]
         calls = []
 
         def opener(req, timeout=60):
@@ -115,19 +130,17 @@ class BatchOracle(unittest.TestCase):
             if req.full_url.endswith("/batch/submit"):
                 body = json.loads(req.data)
                 self.assertEqual(len(body["items"]), 2)
-                self.assertTrue(all(i["kind"] == "decision"
-                                    for i in body["items"]))
+                self.assertTrue(all(i["kind"] == "decision" for i in body["items"]))
                 return _Resp(json.dumps({"job_id": "b1"}).encode())
             results = {
                 enrich.job_id("h1"): {"answers": answers()},
                 enrich.job_id("h2"): {"error": "provider down"},
             }
-            return _Resp(json.dumps(
-                {"state": "done", "results": results}).encode())
+            return _Resp(json.dumps({"state": "done", "results": results}).encode())
 
         out = enrich.router_batch_classify(
-            "https://router.example", "tok", rows,
-            opener=opener, sleep=lambda s: None)
+            "https://router.example", "tok", rows, opener=opener, sleep=lambda s: None
+        )
         self.assertEqual(out["h1"]["kind"]["choice"], "code")
         self.assertEqual(out["h2"], {"error": "provider down"})
         self.assertEqual(len(calls), 2)
@@ -135,3 +148,21 @@ class BatchOracle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StateBoundOracle(unittest.TestCase):
+    def test_short_text_unchanged(self):
+        self.assertEqual(enrich.state_text("abc"), "abc")
+        self.assertEqual(enrich.state_text(None), "")
+
+    def test_oversized_bounded_head_and_tail(self):
+        t = "H" * 5000 + "M" * 10000 + "T" * 5000
+        out = enrich.state_text(t)
+        self.assertLessEqual(len(out), enrich.MAX_STATE_CHARS)
+        self.assertTrue(out.startswith("H"))
+        self.assertTrue(out.endswith("T"))
+
+    def test_estimate_caps_at_bounded_state(self):
+        big = enrich.est_neurons(enrich.est_tokens("x" * 100_000))
+        at_cap = enrich.est_neurons(enrich.est_tokens("x" * enrich.MAX_STATE_CHARS))
+        self.assertEqual(big, at_cap)

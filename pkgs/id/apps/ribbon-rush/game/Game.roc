@@ -3,6 +3,8 @@ import lib.RocCap
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Ribbon Rush — 3-stage neon arcade ribbon runner.
 #
@@ -55,11 +57,11 @@ Model : {
     cues : List(Str),
     hints : U64,
     notice : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -102,7 +104,10 @@ tick_ms = |m|
     if m.difficulty == 1 { 600 } else if m.difficulty == 3 { 300 } else { 420 }
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     active = m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help
     RocCap.beat_subscription(active, tick_ms(m))
 }
@@ -161,6 +166,7 @@ init_stage = |seed, difficulty, stage, lives, prior_bonus| {
         cues: [],
         hints: 0,
         notice: "",
+        refused_caps: [],
     }
 }
 
@@ -253,7 +259,17 @@ push_cue = |cues, name|
     }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, ev), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
     clock_active = m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help
     if RocCap.is_beat(raw_key) and !clock_active {
@@ -299,7 +315,11 @@ update = |m, _pid, raw_key| {
             escalated = if next_diff > m.difficulty { "skill escalated to ${level_name(next_diff)}" } else { "still on Hard" }
             { ..init_stage(m.seed, next_diff, 1, 1, 0), notice: "New run, ${escalated} - Stage 1: Garden Grid. Steer to start the clock.", cues: ["start"] }
         } else if key == "n" or key == "next" {
-            reject(m, "Final stage clear - no next stage. enter starts a new run, r replays Stage 3.")
+            next_diff = clamp(m.difficulty + 1, 1, 3)
+            next_lives = clamp(m.lives + 1, 2, 3)
+            carry_bonus = score(m) + 500
+            next_m = init_stage(m.seed + 1, next_diff, 1, next_lives, carry_bonus)
+            { ..next_m, notice: "Endless loop! Stage 1: ${stage_name(1)} (${level_name(next_diff)}) - score carried (+500 loop bonus), +1 life. Steer to start.", cues: ["start"] }
         } else {
             reject(m, "Stage clear - press n for the next stage or r to replay this one.")
         }
@@ -964,7 +984,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     mml = music_mml(m)
     is_boss = m.stage >= 3
@@ -1208,6 +1231,7 @@ restore_json = |text| {
                     cues: decode_cues(doc),
                     hints: clamp(json_u64(doc, "hints", 0), 0, 3),
                     notice: sanitize_notice(json_str(doc, "notice", "")),
+                    refused_caps: [],
                 }
             }
     }
@@ -1395,7 +1419,7 @@ buttons = |m|
     } else if m.phase == "won" and m.stage < max_stage {
         "Buttons: n next enter space r reset h ? help"
     } else if m.phase == "won" {
-        "Buttons: enter space r reset h ? help"
+        "Buttons: n next enter space r reset h ? help"
     } else if m.phase == "lost" {
         "Buttons: enter space r reset v skill h ? help"
     } else {
@@ -1411,7 +1435,7 @@ goal_line = |m|
     if m.phase == "won" and m.stage < max_stage {
         "GOAL: Stage ${m.stage.to_str()}/3 clear (grade ${grade(m)}) - press n for Stage ${(m.stage + 1).to_str()}; clear all 3 stages to win the run."
     } else if m.phase == "won" {
-        "GOAL: Complete - all 3 stages clear (grade ${grade(m)}, ${score(m).to_str()} pts). enter starts a new run at escalated skill."
+        "GOAL: Complete - all 3 stages clear (grade ${grade(m)}, ${score(m).to_str()} pts). n loops endlessly (+500 bonus), enter starts fresh at escalated skill."
     } else if m.phase == "lost" {
         "GOAL: Eat ${fruit_target(m.stage).to_str()} fruits (*) on Stage ${m.stage.to_str()}/3 - run ended at ${m.fruit.to_str()}/${fruit_target(m.stage).to_str()} (grade ${grade(m)}). enter retries shielded; v re-picks skill."
     } else {
@@ -1745,9 +1769,11 @@ expect {
     pre = { ..init_stage(0, 2, 3, 3, 1946), pos: 61, tail: [63, 62], fruit: 6, turns: 40, heading_dir: "a", stalker: 86, invuln: 0 }
     won = update(pre, 1, "w")
     again = update(won, 1, "enter")
+    looped = update(won, 1, "n")
     won.phase == "won" and won.fruit == 7 and score(won) == 2831 and grade(won) == "S"
-    and Str.contains(view(won), "GRAND VICTORY") and Str.contains(view(won), "Buttons: enter space r reset h ? help")
-    and Str.contains(update(won, 1, "n").notice, "ERROR: Final stage clear")
+    and Str.contains(view(won), "GRAND VICTORY") and Str.contains(view(won), "Buttons: n next enter space r reset h ? help")
+    and looped.stage == 1 and looped.difficulty == 3 and looped.bonus_pts == 3331
+    and Str.contains(looped.notice, "Endless loop!")
     and again.stage == 1 and again.difficulty == 3 and again.turns == 0 and again.bonus_pts == 0
     and Str.contains(again.notice, "skill escalated to Hard")
 }
@@ -1982,4 +2008,27 @@ expect {
     hit = step({ ..init(2), lives: 1 }, "a")
     hit.phase == "lost" and List.contains(hit.tail, hit.pos)
     and snapshot(restore(snapshot(hit))) == snapshot(hit)
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = update(init(0), 1, "d")
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:420\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:420\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }

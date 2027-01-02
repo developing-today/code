@@ -36,6 +36,7 @@ use id_worlds::world::{JoinCapability, WorldCore, WorldHandle, WorldLimits, Worl
 use id_worlds::world_hub::{
     HubLimits, OpenFuture, WorldHub, WorldLease, WorldOpener, validate_world_name,
 };
+use id_worlds::world_native::graph_services::OwnedGraphHostServices;
 use id_worlds::world_session::{WorldService, module_hash};
 use iroh_blobs::api::Store;
 use iroh_blobs::store::mem::MemStore;
@@ -571,14 +572,19 @@ struct LocalPaneOpener {
     admin_token: String,
     blobs: Store,
     known: StdMutex<BTreeSet<String>>,
+    graph_services: Option<Arc<OwnedGraphHostServices>>,
 }
 
 impl LocalPaneOpener {
     fn new(admin_token: String) -> Self {
+        let graph_services = OwnedGraphHostServices::for_ephemeral_world("tui-root")
+            .ok()
+            .map(Arc::new);
         Self {
             admin_token,
             blobs: MemStore::new().into(),
             known: StdMutex::new(BTreeSet::new()),
+            graph_services,
         }
     }
 
@@ -602,6 +608,14 @@ impl WorldOpener for LocalPaneOpener {
                 ..WorldLimits::default()
             };
             let world = WorldHandle::spawn(WorldCore::new(name, limits)?);
+            let graph_services = match self.graph_services.as_ref() {
+                Some(shared) => Arc::clone(shared),
+                None => Arc::new(
+                    OwnedGraphHostServices::for_ephemeral_world(name)
+                        .with_context(|| format!("initializing graph services for pane `{name}`"))?,
+                ),
+            };
+            world.attach_graph_services(Some(graph_services)).await;
             let service = WorldService::new(world, Some(self.admin_token.clone()))
                 .with_blob_store(self.blobs.clone());
             self.lock_known().insert(name.to_owned());

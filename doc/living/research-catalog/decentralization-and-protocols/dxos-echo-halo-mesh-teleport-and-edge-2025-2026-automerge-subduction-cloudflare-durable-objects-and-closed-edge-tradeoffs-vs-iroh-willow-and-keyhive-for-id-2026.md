@@ -14,26 +14,29 @@ DXOS's late-2026 architecture ([`EDGE Architecture`](https://dxos.org/docs/edge/
 ## Layered Architecture: HALO, ECHO, MESH Teleport & EDGE
 
 ### 1. MESH & Teleport Multiplexed Sessions
+
 As specified in the [DXOS Teleport documentation](https://dxos.org/docs/mesh/concepts/teleport/), a **swarm** is the set of direct links a device maintains for one space, identity, or invitation. Over each direct link, both peers open a single **Teleport** session that multiplexes named byte channels (analogous to HTTP/2 streams) and attaches named protocol **extensions**. An extension activates only when both peers register the exact same version (unsupported extensions are skipped rather than downgraded):
 
-| Teleport Extension | Layer | Role & Auth Ordering |
-| :--- | :--- | :--- |
-| `dxos.mesh.teleport.auth` | ECHO, HALO | Proves each peer holds a key admitted to the space or identity (via `RpcExtension` on channel `rpc`). |
-| `dxos.mesh.teleport.replicator` | ECHO, HALO | Replicates append-only space feeds. **Opens alongside `auth` and does not wait for it**—feeds can begin replicating before authentication completes. |
-| `dxos.mesh.teleport.automerge` | ECHO | Replicates space Automerge documents. Added **only after** peer authentication succeeds. |
-| `dxos.mesh.teleport.gossip` | ECHO, HALO | Carries presence announcements (added post-auth). |
-| `dxos.mesh.teleport.notarization` | ECHO | Requests another member to write a credential to the space (post-auth, `RpcExtension`). |
-| `dxos.halo.invitations` | HALO | Runs host-to-guest invitation flow on invitation links (no `auth` extension; relies on invitation auth method, or `none`). |
+| Teleport Extension                | Layer      | Role & Auth Ordering                                                                                                                                 |
+| :-------------------------------- | :--------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dxos.mesh.teleport.auth`         | ECHO, HALO | Proves each peer holds a key admitted to the space or identity (via `RpcExtension` on channel `rpc`).                                                |
+| `dxos.mesh.teleport.replicator`   | ECHO, HALO | Replicates append-only space feeds. **Opens alongside `auth` and does not wait for it**—feeds can begin replicating before authentication completes. |
+| `dxos.mesh.teleport.automerge`    | ECHO       | Replicates space Automerge documents. Added **only after** peer authentication succeeds.                                                             |
+| `dxos.mesh.teleport.gossip`       | ECHO, HALO | Carries presence announcements (added post-auth).                                                                                                    |
+| `dxos.mesh.teleport.notarization` | ECHO       | Requests another member to write a credential to the space (post-auth, `RpcExtension`).                                                              |
+| `dxos.halo.invitations`           | HALO       | Runs host-to-guest invitation flow on invitation links (no `auth` extension; relies on invitation auth method, or `none`).                           |
 
 When a direct link drops, the session and extensions close; the swarm opens a fresh link and replication resumes from each peer's already-stored state.
 
 ### 2. ECHO Dual-Data Model & `Subduction` (`automerge-repo` 3)
+
 An ECHO **Space** stores two distinct data streams replicated identically over both MESH Teleport and EDGE ([`Replication and backup`](https://dxos.org/docs/edge/concepts/replication/)):
 
 - **Feeds (`FeedReplicator`):** Append-only block feeds carrying space membership, credentials, and control metadata (`SpaceStateMachine`).
 - **Automerge Documents (`SubductionAutomergeReplicator`):** Application graph objects stored in Automerge documents (with late-2026 PRs migrating `dxos/dxos` to **`automerge-repo` 3 and `Subduction` everywhere** per [`dxos/dxos` PRs](https://github.com/dxos/dxos/pulls) and adding `storage: 'space' | 'identity' | 'device'` scopes in [PR #13475](https://app.semanticdiff.com/gh/dxos/dxos/pull/13475/overview)). `Subduction` synchronizes Automerge documents by comparing compact summaries of their history.
 
 ### 3. EDGE: Cloudflare Workers + Durable Objects Always-Online Peer
+
 As detailed in [`EDGE Architecture`](https://dxos.org/docs/edge/concepts/architecture/), EDGE is implemented as a suite of **Cloudflare Workers** backed by single-writer **Durable Objects** keyed per space, identity, or agent:
 
 - **Entry points:** WebSockets terminate at the **Router** (routes messages between an identity's devices and runs MESH signaling); HTTP requests enter the edge Worker, authenticate via the caller's **HALO identity**, and dispatch to path-owned services (`/db`, `/identity`, `/compute`, `/kms`, `/hub`, `/ai`, `/blob`, `/registry`).
@@ -42,19 +45,19 @@ As detailed in [`EDGE Architecture`](https://dxos.org/docs/edge/concepts/archite
 
 ## Design Trade-Offs & Failure Modes
 
-1. **Closed-source EDGE & account lock-in:** Although client packages (`@dxos/automerge`, `@dxos/echo-*`, `@dxos/react-ui-editor`) are MIT-licensed, [DXOS's own documentation](https://dxos.org/docs/edge/concepts/architecture/) states explicitly: *"DXOS operates every environment. There is no self-hosted EDGE, and its source is not public,"* and EDGE only serves identities linked to a DXOS account. Without self-hostable EDGE, teams wanting always-online replication must either depend on DXOS's hosted Cloudflare infrastructure or disable EDGE and lose async offline convergence.
+1. **Closed-source EDGE & account lock-in:** Although client packages (`@dxos/automerge`, `@dxos/echo-*`, `@dxos/react-ui-editor`) are MIT-licensed, [DXOS's own documentation](https://dxos.org/docs/edge/concepts/architecture/) states explicitly: _"DXOS operates every environment. There is no self-hosted EDGE, and its source is not public,"_ and EDGE only serves identities linked to a DXOS account. Without self-hostable EDGE, teams wanting always-online replication must either depend on DXOS's hosted Cloudflare infrastructure or disable EDGE and lose async offline convergence.
 2. **Pre-auth feed replication surface:** Because `dxos.mesh.teleport.replicator` opens alongside `dxos.mesh.teleport.auth` without waiting for auth, feeds can start replicating before a peer proves space membership; on an already-open space, an auth failure logs and leaves the session open ([`Teleport`](https://dxos.org/docs/mesh/concepts/teleport/)).
 3. **No extension version negotiation:** Teleport skips mismatched extension versions rather than downgrading, requiring tightly synchronized protocol upgrades across peers.
 4. **TypeScript-first stack:** Unlike Rust-native Iroh/Willow/Keyhive stacks, DXOS's ECHO/HALO/MESH control planes are TypeScript-first (delegating only Automerge/CBOR hot paths to Rust/Wasm/native bindings), creating friction for native Rust/Roc/Android backends.
 
 ## Comparison Against Lane 2 Local-First & P2P Stacks
 
-| Stack | CRDT / Data Model | Identity & AuthZ | Transport / Always-Online Relay | Self-Hostable Relay | License |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **DXOS (`ECHO`/`HALO`/`MESH`/`EDGE`)** | Automerge (`Subduction`) + append-only Feeds | HALO device/space credentials (`SpaceStateMachine`) | MESH Teleport (direct P2P) + Cloudflare Workers/DO EDGE | **No** (EDGE is closed-source, DXOS-hosted only) | MIT (client SDKs); closed (EDGE) |
-| **Iroh + Willow + Meadowcap** | 3D namespace/subspace/path entries + BLAKE3/BAB slices | Meadowcap capability tokens (communal/owned namespaces) | Iroh QUIC/NAT traversal + self-hostable relays | **Yes** | Apache-2.0 / MIT |
-| **Automerge + Keyhive** | Automerge CRDT docs | Keyhive CGKA / BeeKEM capability-based E2EE | Agnostic (`automerge-repo` / `Subduction` / Iroh) | **Yes** | MIT / Apache-2.0 |
-| **WNFS `0.3.0`** | Private Forest HAMT + IPLD | RSA `NameAccumulator` + skip-ratchet capabilities | CAR mirror / IPFS / HTTP | **Yes** | Apache-2.0 / MIT |
+| Stack                                  | CRDT / Data Model                                      | Identity & AuthZ                                        | Transport / Always-Online Relay                         | Self-Hostable Relay                              | License                          |
+| :------------------------------------- | :----------------------------------------------------- | :------------------------------------------------------ | :------------------------------------------------------ | :----------------------------------------------- | :------------------------------- |
+| **DXOS (`ECHO`/`HALO`/`MESH`/`EDGE`)** | Automerge (`Subduction`) + append-only Feeds           | HALO device/space credentials (`SpaceStateMachine`)     | MESH Teleport (direct P2P) + Cloudflare Workers/DO EDGE | **No** (EDGE is closed-source, DXOS-hosted only) | MIT (client SDKs); closed (EDGE) |
+| **Iroh + Willow + Meadowcap**          | 3D namespace/subspace/path entries + BLAKE3/BAB slices | Meadowcap capability tokens (communal/owned namespaces) | Iroh QUIC/NAT traversal + self-hostable relays          | **Yes**                                          | Apache-2.0 / MIT                 |
+| **Automerge + Keyhive**                | Automerge CRDT docs                                    | Keyhive CGKA / BeeKEM capability-based E2EE             | Agnostic (`automerge-repo` / `Subduction` / Iroh)       | **Yes**                                          | MIT / Apache-2.0                 |
+| **WNFS `0.3.0`**                       | Private Forest HAMT + IPLD                             | RSA `NameAccumulator` + skip-ratchet capabilities       | CAR mirror / IPFS / HTTP                                | **Yes**                                          | Apache-2.0 / MIT                 |
 
 ## Concrete Relevance to `developing-today/code` (`id`, `fleet`, `super`, Cloudflare)
 

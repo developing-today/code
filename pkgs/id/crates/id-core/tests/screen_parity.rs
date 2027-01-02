@@ -24,6 +24,10 @@ fn cell(symbol: &str, fg: u8, bg: u8, bold: bool, columns: u8) -> ScreenCell {
         fg,
         bg,
         bold,
+        italic: false,
+        strike: false,
+        dim: false,
+        opacity: None,
         columns,
         token: None,
     }
@@ -35,6 +39,10 @@ fn token_cell(symbol: &str, fg: u8, bg: u8, bold: bool, token: StyleToken) -> Sc
         fg,
         bg,
         bold,
+        italic: false,
+        strike: false,
+        dim: false,
+        opacity: None,
         columns: 1,
         token: Some(token),
     }

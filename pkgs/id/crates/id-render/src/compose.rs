@@ -298,6 +298,398 @@ pub struct ConditionalExclusion {
     pub predicate: String,
 }
 
+/// One compile-time approved, repo-published JS module that may be referenced
+/// via `<raw kind="js" src="..." />` without emitting a `raw-js-impurity`
+/// warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApprovedJsLib {
+    /// Stable identifier for this repo-published JS module.
+    pub id: &'static str,
+    /// Exact root-relative URL permitted in `<raw kind="js" src="...">`.
+    pub canonical_src: &'static str,
+    /// Optional exact `blake3:<64-hex>` integrity digest for pinned verification.
+    pub integrity_blake3: Option<&'static str>,
+}
+
+/// Compile-time manifest of repo-published, validated JS enhancement modules
+/// allowed without emitting a `raw-js-impurity` warning.
+pub const ALLOWED_JS_MANIFEST: &[ApprovedJsLib] = &[
+    ApprovedJsLib {
+        id: "table-enhance",
+        canonical_src: "/try/tables/table-enhance.mjs",
+        integrity_blake3: Some(
+            "blake3:080a246873ff1cea839e0071487539a5717acfeab0002272d6c64546617f26f2",
+        ),
+    },
+    ApprovedJsLib {
+        id: "roc-web-wasm-embed",
+        canonical_src: "/static/roc-web-wasm/embed.mjs",
+        integrity_blake3: Some(
+            "blake3:6119b8b1ff8ca8cb9048cd88d81c65619a9cb673a9b828f6131ac51647b058df",
+        ),
+    },
+    ApprovedJsLib {
+        id: "roc-web-wasm-runtime",
+        canonical_src: "/static/roc-web-wasm/runtime.mjs",
+        integrity_blake3: Some(
+            "blake3:cbcdf3fc1b779feb4f678f09c939c4993c50ff2aac881ea500e1622490704bef",
+        ),
+    },
+    ApprovedJsLib {
+        id: "roc-web-wasm-renderer",
+        canonical_src: "/static/roc-web-wasm/renderer.mjs",
+        integrity_blake3: Some(
+            "blake3:2668c764927f0456069445b7b354aa75fcbffe34260f325235a2331697e41820",
+        ),
+    },
+];
+
+/// Looks up an [`ApprovedJsLib`] matching `src`, optional `integrity`, and an
+/// empty inline `body`.
+///
+/// Matches **iff**:
+/// 1. `body.trim().is_empty()` (inline JS bodies and comment prefixes are never
+///    allowlisted),
+/// 2. `src.trim()` equals an entry's exact root-relative `canonical_src`, and
+/// 3. when `integrity.trim()` is non-empty, it matches the entry's
+///    `integrity_blake3` exactly (case-insensitive hex).
+#[must_use]
+pub fn lookup_approved_js(src: &str, integrity: &str, body: &str) -> Option<&'static ApprovedJsLib> {
+    if !body.trim().is_empty() {
+        return None;
+    }
+    let trimmed_src = src.trim();
+    if trimmed_src.is_empty() {
+        return None;
+    }
+    let entry = ALLOWED_JS_MANIFEST
+        .iter()
+        .find(|entry| trimmed_src == entry.canonical_src)?;
+    let trimmed_integrity = integrity.trim();
+    if !trimmed_integrity.is_empty() {
+        let expected = entry.integrity_blake3?;
+        if !trimmed_integrity.eq_ignore_ascii_case(expected) {
+            return None;
+        }
+    }
+    Some(entry)
+}
+
+/// Returns `true` **iff** a `<raw kind="js">` reference matches an entry in
+/// [`ALLOWED_JS_MANIFEST`] with an empty inline body, exact `canonical_src`
+/// equality, and (when provided) exact `integrity` match.
+#[must_use]
+pub fn is_allowlisted_js(src: &str, integrity: &str, body: &str) -> bool {
+    lookup_approved_js(src, integrity, body).is_some()
+}
+
+/// Decodes common HTML numeric and named character references used to obfuscate
+/// dangerous URI schemes (e.g. `&#106;avascript:`, `javascript&colon;`) or
+/// `srcdoc` payloads.
+fn decode_html_entities_basic(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        if bytes[i] == b'&'
+            && let Some((ch, next_i)) = parse_html_entity(input, i)
+        {
+            out.push(ch);
+            i = next_i;
+            continue;
+        }
+        let Some(ch) = input[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn parse_html_entity(input: &str, amp_idx: usize) -> Option<(char, usize)> {
+    let bytes = input.as_bytes();
+    let n = bytes.len();
+    let start = amp_idx + 1;
+    if start >= n {
+        return None;
+    }
+    if bytes[start] == b'#' {
+        let mut idx = start + 1;
+        let radix = if idx < n && (bytes[idx] == b'x' || bytes[idx] == b'X') {
+            idx += 1;
+            16
+        } else {
+            10
+        };
+        let digits_start = idx;
+        while idx < n {
+            let b = bytes[idx];
+            let valid = if radix == 16 {
+                b.is_ascii_hexdigit()
+            } else {
+                b.is_ascii_digit()
+            };
+            if !valid {
+                break;
+            }
+            idx += 1;
+        }
+        if idx == digits_start {
+            return None;
+        }
+        let digits = &input[digits_start..idx];
+        let trimmed = digits.trim_start_matches('0');
+        let code = if trimmed.is_empty() {
+            0
+        } else {
+            u32::from_str_radix(trimmed, radix).unwrap_or(0x11_0000)
+        };
+        let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
+        let next_i = if idx < n && bytes[idx] == b';' {
+            idx + 1
+        } else {
+            idx
+        };
+        return Some((ch, next_i));
+    }
+    let mut idx = start;
+    while idx < n && (idx - start) < 12 && bytes[idx].is_ascii_alphabetic() {
+        idx += 1;
+    }
+    if idx < n && bytes[idx] == b';' {
+        let name = &input[start..idx];
+        let ch = if name.eq_ignore_ascii_case("colon") {
+            ':'
+        } else if name.eq_ignore_ascii_case("tab") {
+            '\t'
+        } else if name.eq_ignore_ascii_case("newline") {
+            '\n'
+        } else if name.eq_ignore_ascii_case("lt") {
+            '<'
+        } else if name.eq_ignore_ascii_case("gt") {
+            '>'
+        } else if name.eq_ignore_ascii_case("quot") {
+            '"'
+        } else if name.eq_ignore_ascii_case("apos") {
+            '\''
+        } else if name.eq_ignore_ascii_case("amp") {
+            '&'
+        } else if name.eq_ignore_ascii_case("sol") {
+            '/'
+        } else if name.eq_ignore_ascii_case("plus") {
+            '+'
+        } else if name.eq_ignore_ascii_case("semi") {
+            ';'
+        } else if name.eq_ignore_ascii_case("equals") {
+            '='
+        } else if name.eq_ignore_ascii_case("comma") {
+            ','
+        } else if name.eq_ignore_ascii_case("period") {
+            '.'
+        } else {
+            return None;
+        };
+        return Some((ch, idx + 1));
+    }
+    None
+}
+
+fn strip_ascii_ws_and_controls_lower(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !(c.is_ascii() && ((c as u8) <= 0x20 || (c as u8) == 0x7f)))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_dangerous_uri_scheme(normalized: &str) -> bool {
+    normalized.starts_with("javascript:")
+        || normalized.starts_with("vbscript:")
+        || normalized.starts_with("data:text/html")
+        || normalized.starts_with("data:image/svg+xml")
+        || normalized.starts_with("data:application/xhtml+xml")
+        || normalized.starts_with("data:text/xml")
+        || normalized.starts_with("data:application/xml")
+}
+
+/// Detects dangerous URI schemes inside `<meta http-equiv="refresh" content="...">`
+/// values, handling quoted (`url='...'`, `url="..."`), whitespace-padded,
+/// entity-encoded, and `url=`-omitted (`0; '...'`, `.5;...`, `.;...`) refresh targets.
+fn is_dangerous_meta_refresh_content(normalized: &str) -> bool {
+    let mut rest = normalized;
+    while let Some(pos) = rest.find("url=") {
+        let after = &rest[pos + 4..];
+        let target = after.trim_start_matches(['\'', '"']);
+        if is_dangerous_uri_scheme(target) {
+            return true;
+        }
+        rest = after;
+    }
+    // Also handle `url=`-omitted refresh syntax per WHATWG HTML5 §4.2.5.3:
+    // any sequence of ASCII digits or `.` followed by an optional `;` or `,`
+    // (ASCII whitespace separators were already stripped in `normalized`).
+    let bytes = normalized.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+        i += 1;
+    }
+    if i > 0 && i < bytes.len() {
+        let after = if bytes[i] == b';' || bytes[i] == b',' {
+            &normalized[i + 1..]
+        } else {
+            &normalized[i..]
+        };
+        let target = after.trim_start_matches(['\'', '"']);
+        if is_dangerous_uri_scheme(target) {
+            return true;
+        }
+    }
+    false
+}
+
+fn raw_html_contains_untrusted_js_inner(html: &str, depth: u8) -> bool {
+    if html.to_ascii_lowercase().contains("<script") {
+        return true;
+    }
+    let bytes = html.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    while i < n {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        // Skip HTML comments per HTML5 tokenization:
+        // - abrupt empty closers `<!-->` and `<!--->`
+        // - standard closer `-->` and HTML5 incorrectly-closed closer `--!>`
+        if html[i..].starts_with("<!--") {
+            let after_open = i + 4;
+            if html[after_open..].starts_with('>') {
+                i = after_open + 1;
+                continue;
+            }
+            if html[after_open..].starts_with("->") {
+                i = after_open + 2;
+                continue;
+            }
+            let rest = &html[after_open..];
+            let end_std = rest.find("-->").map(|pos| after_open + pos + 3);
+            let end_bang = rest.find("--!>").map(|pos| after_open + pos + 4);
+            match (end_std, end_bang) {
+                (Some(a), Some(b)) => i = a.min(b),
+                (Some(a), None) | (None, Some(a)) => i = a,
+                (None, None) => break,
+            }
+            continue;
+        }
+        if i + 1 >= n || !bytes[i + 1].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        // Advance past `<tag-name`.
+        i += 2;
+        while i < n && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b':') {
+            i += 1;
+        }
+        // Scan attributes inside the open tag up to `>` (or EOF for unclosed tags).
+        while i < n {
+            while i < n && (bytes[i] <= 0x20 || bytes[i] == b'/') {
+                i += 1;
+            }
+            if i >= n {
+                break;
+            }
+            if bytes[i] == b'>' {
+                i += 1;
+                break;
+            }
+            let attr_start = i;
+            while i < n
+                && bytes[i] > 0x20
+                && bytes[i] != b'='
+                && bytes[i] != b'>'
+                && bytes[i] != b'/'
+            {
+                i += 1;
+            }
+            if i == attr_start {
+                i += 1;
+                continue;
+            }
+            let attr_name = &html[attr_start..i];
+            while i < n && bytes[i] <= 0x20 {
+                i += 1;
+            }
+            if i < n && bytes[i] == b'=' {
+                // Inline HTML event-handler attribute (`on[a-z]+\s*=`).
+                let name_bytes = attr_name.as_bytes();
+                if name_bytes.len() >= 3
+                    && name_bytes[0].eq_ignore_ascii_case(&b'o')
+                    && name_bytes[1].eq_ignore_ascii_case(&b'n')
+                    && name_bytes[2..].iter().all(u8::is_ascii_alphabetic)
+                {
+                    return true;
+                }
+                i += 1;
+                while i < n && bytes[i] <= 0x20 {
+                    i += 1;
+                }
+                let raw_val = if i < n && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                    let quote = bytes[i];
+                    i += 1;
+                    let val_start = i;
+                    while i < n && bytes[i] != quote {
+                        i += 1;
+                    }
+                    let slice = &html[val_start..i];
+                    if i < n {
+                        i += 1;
+                    }
+                    slice
+                } else {
+                    let val_start = i;
+                    while i < n && bytes[i] > 0x20 && bytes[i] != b'>' {
+                        i += 1;
+                    }
+                    &html[val_start..i]
+                };
+                let decoded = decode_html_entities_basic(raw_val);
+                let normalized = strip_ascii_ws_and_controls_lower(&decoded);
+                if is_dangerous_uri_scheme(&normalized) {
+                    return true;
+                }
+                if attr_name.eq_ignore_ascii_case("content")
+                    && is_dangerous_meta_refresh_content(&normalized)
+                {
+                    return true;
+                }
+                if attr_name.eq_ignore_ascii_case("srcdoc")
+                    && (depth >= 2 || raw_html_contains_untrusted_js_inner(&decoded, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` when a `<raw kind="html">` fragment contains executable
+/// JavaScript vectors that bypass the validated JS allowlist: `<script` tags,
+/// inline `on[a-z]+\s*=` event-handler attributes inside HTML tags,
+/// `javascript:` / `vbscript:` / scriptable `data:` (`text/html`,
+/// `image/svg+xml`, `application/xhtml+xml`, `data:text/xml`,
+/// `data:application/xml`) URIs (after decoding numeric
+/// entities with arbitrary leading zeros and common named entities and
+/// stripping ASCII whitespace/control characters), quoted or obfuscated
+/// `<meta http-equiv="refresh" content="...">` URLs, or nested `srcdoc`
+/// payloads (failing closed at nesting depth >= 2).
+#[must_use]
+pub(crate) fn raw_html_contains_untrusted_js(html: &str) -> bool {
+    raw_html_contains_untrusted_js_inner(html, 0)
+}
+
 /// Whether the conditional block `el` is included on `target`
 /// (#5854 §5): every predicate attribute present must list a fact of
 /// the target — its name (`target`), its form-factor class
@@ -794,6 +1186,39 @@ impl ComposeCx<'_> {
                     // Consumed above as this element's layer-5
                     // input; not part of the resolved IR.
                 }
+                Node::Element(child_el)
+                    if child_el.name == "raw" && child_el.attr("kind") == Some("js") =>
+                {
+                    let mut body = String::new();
+                    for sub in &child_el.children {
+                        match sub {
+                            Node::Text(t) => body.push_str(t),
+                            Node::Raw(r) => body.push_str(&r.content),
+                            Node::Element(_) => {}
+                        }
+                    }
+                    let src = child_el.attr("src").unwrap_or("");
+                    let integrity = child_el.attr("integrity").unwrap_or("");
+                    if let Some(lib) = lookup_approved_js(src, integrity, &body) {
+                        if self.target.is_web() {
+                            children.push(ComposedNode::RawHtml(RawRegion {
+                                kind: "html".to_owned(),
+                                content: format!(
+                                    "<script type=\"module\" src=\"{}\"></script>",
+                                    lib.canonical_src
+                                ),
+                                span: child_el.span,
+                            }));
+                        }
+                    } else {
+                        self.report.warnings.push(CompositionWarning {
+                            message: format!(
+                                "raw-js-impurity: unvalidated <raw kind=\"js\"> on {path} will not translate cleanly across non-web targets; use semantic capabilities or an allowlisted repo JS lib"
+                            ),
+                            span: Some(child_el.span),
+                        });
+                    }
+                }
                 Node::Element(child_el) => {
                     let child_path = child_path.unwrap_or_default();
                     children.push(ComposedNode::Element(
@@ -802,7 +1227,16 @@ impl ComposeCx<'_> {
                 }
                 Node::Text(text) => children.push(ComposedNode::Text(text.clone())),
                 Node::Raw(raw) => {
-                    if raw.kind != "css" {
+                    let has_untrusted_script = raw.kind == "js"
+                        || (raw.kind == "html" && raw_html_contains_untrusted_js(&raw.content));
+                    if has_untrusted_script {
+                        self.report.warnings.push(CompositionWarning {
+                            message: format!(
+                                "raw-js-impurity: unvalidated raw script on {path} will not translate cleanly across non-web targets; use semantic capabilities or an allowlisted repo JS lib"
+                            ),
+                            span: Some(raw.span),
+                        });
+                    } else if raw.kind != "css" {
                         children.push(ComposedNode::RawHtml(raw.clone()));
                     }
                 }

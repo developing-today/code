@@ -23,14 +23,14 @@ Across its 2025–2026 CalVer releases (`2025.03` → `2026.07.04` → **`2026.0
 
 Per the [RecoilEngine repository](https://github.com/beyond-all-reason/RecoilEngine) and [subsystem taxonomy](https://github.com/beyond-all-reason/RecoilEngine/labels), the engine separates core C++ simulation and rendering from Lua-scripted game rules and UI:
 
-| Subsystem | Verified Implementation & Role |
-| :--- | :--- |
-| **Rendering Pipeline** | Modern **GL4 (OpenGL 4)** renderer with GPU-side terrain normals/shading, SSAA-aware minimap + 90° minimap rotation, skybox rotation, and **Custom Explosion Generators (CEG)** particle/VFX system. |
-| **Pathfinding** | Dual multi-threaded pathfinders: **HAPFS** (Hybrid A* Pathfinding) and **QTPFS** (Quadtree Pathfinding), tuned for large-scale RTS unit counts and deterministic lockstep simulation. |
-| **UI Framework** | **RmlUi** (HTML/CSS-based UI framework) with **SVG vector graphics support** (added in the 2025–2026 cycle) alongside legacy Lua UI widgets and a dedicated **Keybind Editor** supporting modifier keys and widget keybinds. |
+| Subsystem                  | Verified Implementation & Role                                                                                                                                                                                                    |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Rendering Pipeline**     | Modern **GL4 (OpenGL 4)** renderer with GPU-side terrain normals/shading, SSAA-aware minimap + 90° minimap rotation, skybox rotation, and **Custom Explosion Generators (CEG)** particle/VFX system.                              |
+| **Pathfinding**            | Dual multi-threaded pathfinders: **HAPFS** (Hybrid A* Pathfinding) and **QTPFS** (Quadtree Pathfinding), tuned for large-scale RTS unit counts and deterministic lockstep simulation.                                             |
+| **UI Framework**           | **RmlUi** (HTML/CSS-based UI framework) with **SVG vector graphics support** (added in the 2025–2026 cycle) alongside legacy Lua UI widgets and a dedicated **Keybind Editor** supporting modifier keys and widget keybinds.      |
 | **Scripting & Game Logic** | **Lua 5.1** API exposing engine bindings to game mods, widgets, and gadgets (`recoil-lua-library` submodule, `modinfo.lua`), paired with **Busted** unit tests and **EmmyLua** type checking via **Lux** (`lx test`, `lx check`). |
-| **Input & Platform Layer** | **SDL** input layer (keyboard, mouse, controller) on **Windows** and **Linux** (`amd64-linux.7z`, Flatpak), with an active **macOS** port push (`MacOS` issue label). |
-| **Packaging & Tooling** | **`.sdd`** directory-based live development archives (`devmode.txt` override), **`pr-downloader`** auxiliary asset/archive tool, and **`docker-build-v2/`** CMake/Docker reproducible engine builds. |
+| **Input & Platform Layer** | **SDL** input layer (keyboard, mouse, controller) on **Windows** and **Linux** (`amd64-linux.7z`, Flatpak), with an active **macOS** port push (`MacOS` issue label).                                                             |
+| **Packaging & Tooling**    | **`.sdd`** directory-based live development archives (`devmode.txt` override), **`pr-downloader`** auxiliary asset/archive tool, and **`docker-build-v2/`** CMake/Docker reproducible engine builds.                              |
 
 ## 2025–2026 Release Highlights & Evolution
 

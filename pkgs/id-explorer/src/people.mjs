@@ -6,6 +6,7 @@ import { readFeed } from "./graph.mjs";
 import { visiblePageActivity } from "./pages.mjs";
 import { defaultAlias, personID, trueColor, validAbout, validAvatar, validHue, validName } from "../player/club/identity.mjs";
 import { invalidateLeagueCache } from "./league.mjs";
+import { getUserUsage } from "./catalog.mjs";
 
 export const peoplePath="/try/community/profiles";
 export const MAX_NICKNAMES=12;
@@ -284,6 +285,8 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
     const defaultNickname=identity?.default_nickname||"";
     const showTrueNameByApp=identity?parseJsonField(identity.show_true_name_by_app,{}):{};
     const description=descriptions.get(id)||"";
+    const usage=getUserUsage(storage,id);
+    const hasUsage=usage.usageMs>0 || usage.totalOpens>0;
     return {
       id,alias:profiles.get(id)?.alias||"",hue:profiles.get(id)?.hue??null,
       ...(cards.get(id)?.avatar?{avatar:cards.get(id).avatar}:{}),
@@ -293,6 +296,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
       ...(defaultNickname?{defaultNickname}:{}),
       ...(Object.keys(showTrueNameByApp).length?{showTrueNameByApp}:{}),
       ...(privateNames.has(id)?{pet:privateNames.get(id)}:{}),
+      ...(hasUsage?{usageMs:usage.usageMs,usageHours:usage.usageHours,topApps:usage.topApps}:{}),
     };
   })});
 }

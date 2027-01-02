@@ -323,7 +323,18 @@ pub(crate) fn router() -> Router<AppState> {
         // IRC / ID Chat
         .route("/api/irc/command", post(api_irc_command))
         .route("/api/irc/view", get(api_irc_view))
-        // phpBB Forums
+        // Forums (canonical) + phpBB (compatibility alias)
+        .route("/forums/board/general", get(phpbb_board_general_html))
+        .route("/api/forums/board", post(api_phpbb_board))
+        .route(
+            "/api/forums/theme",
+            get(api_phpbb_theme_get).post(api_phpbb_theme_post),
+        )
+        .route("/api/forums/topic", post(api_phpbb_topic))
+        .route("/api/forums/post", post(api_phpbb_post))
+        .route("/api/forums/moderate", post(api_phpbb_moderate))
+        .route("/api/forums/view", get(api_phpbb_view))
+        .route("/api/forums/poll", post(api_phpbb_poll))
         .route("/phpbb/board/general", get(phpbb_board_general_html))
         .route("/api/phpbb/board", post(api_phpbb_board))
         .route(
@@ -1541,7 +1552,7 @@ async fn phpbb_board_general_html(State(state): State<AppState>) -> Response {
         let theme_attr = board.themes.first().map_or("default", String::as_str);
         let _ = writeln!(
             boards_nav,
-            "    <a href=\"/phpbb/board/{}\" data-parent=\"{}\" data-theme=\"{}\">{}</a>",
+            "    <a href=\"/forums/board/{}\" data-parent=\"{}\" data-theme=\"{}\">{}</a>",
             html_escape(&board.id),
             html_escape(parent_attr),
             html_escape(theme_attr),
@@ -1577,11 +1588,11 @@ async fn phpbb_board_general_html(State(state): State<AppState>) -> Response {
     <a href=\"/\">Default View</a>\n\
 {boards_nav}  </nav>\n\
   <main>\n\
-{topics_html}    <form method=\"post\" action=\"/api/phpbb/topic\">\n\
-      <label for=\"phpbb-title\">Title</label>\n\
-      <input id=\"phpbb-title\" name=\"title\" type=\"text\">\n\
-      <label for=\"phpbb-body\">Body</label>\n\
-      <input id=\"phpbb-body\" name=\"body\" type=\"text\">\n\
+{topics_html}    <form method=\"post\" action=\"/api/forums/topic\">\n\
+      <label for=\"forums-title\">Title</label>\n\
+      <input id=\"forums-title\" name=\"title\" type=\"text\">\n\
+      <label for=\"forums-body\">Body</label>\n\
+      <input id=\"forums-body\" name=\"body\" type=\"text\">\n\
       <button type=\"submit\">Create Topic</button>\n\
     </form>\n\
   </main>\n\
@@ -2140,7 +2151,7 @@ async fn api_phpbb_view(
         })
         .collect();
 
-    let view_name = format!("phpbb:{}", topic.object_id);
+    let view_name = format!("forums:{}", topic.object_id);
     let freshness_token = issue_freshness_token_json(
         &view_name,
         topic.version,
@@ -2213,7 +2224,10 @@ async fn api_phpbb_poll(State(state): State<AppState>, Json(req): Json<PhpbbPoll
             json!({ "ok": true, "status": "resync", "topics": topics_summary }),
         );
     };
-    let Some(topic_id) = view_name.strip_prefix("phpbb:") else {
+    let Some(topic_id) = view_name
+        .strip_prefix("forums:")
+        .or_else(|| view_name.strip_prefix("phpbb:"))
+    else {
         return json_nosniff(
             StatusCode::OK,
             json!({ "ok": true, "status": "resync", "topics": topics_summary }),

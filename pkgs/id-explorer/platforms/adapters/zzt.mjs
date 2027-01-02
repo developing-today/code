@@ -16,6 +16,8 @@ import {
   assertDescriptorForSystem,
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const ZZT_BOARD_W = 60;
@@ -58,7 +60,7 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Classic ZZT world file (.zzt)",
     scope:
-      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID/Roc app platform.",
+      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",
@@ -1113,6 +1115,8 @@ export function createZztAdapter(arg = ZZT_SYSTEM_DESCRIPTOR) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate(rawBytes) {
       const res = parseZztWorld(rawBytes, { maxRomBytes: descriptor.limits.maxRomBytes });
       if (!res.ok) return res;

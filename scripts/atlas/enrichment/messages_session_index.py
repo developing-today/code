@@ -109,8 +109,9 @@ def sample_session_id(db) -> str:
     return str(rows[0]["session_id"])
 
 
-def apply_index(db, attempts: int = 3, poll_seconds: float = 30.0,
-                sleep=time.sleep) -> str:
+def apply_index(
+    db, attempts: int = 3, poll_seconds: float = 30.0, sleep=time.sleep
+) -> str:
     """Create the index, tolerating hosted 502/timeout by polling for
     a server-side commit before any retry. Returns how it landed."""
     for attempt in range(1, attempts + 1):
@@ -137,15 +138,20 @@ def apply_index(db, attempts: int = 3, poll_seconds: float = 30.0,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", default=DEFAULT_DB)
-    ap.add_argument("--apply", action="store_true",
-                    help="execute the DDL (default: dry-run report only)")
+    ap.add_argument(
+        "--apply",
+        action="store_true",
+        help="execute the DDL (default: dry-run report only)",
+    )
     ap.add_argument("--timeout", type=float, default=900.0)
     args = ap.parse_args(argv)
 
     token = os.environ.get("ATLAS_TURSO_TOKEN", "")
     if not token:
-        print("ATLAS_TURSO_TOKEN is required (fetch by name, never log it)",
-              file=sys.stderr)
+        print(
+            "ATLAS_TURSO_TOKEN is required (fetch by name, never log it)",
+            file=sys.stderr,
+        )
         return 2
     db = LongTurso(shard_host(args.db), token, timeout=args.timeout)
     sid = sample_session_id(db)
@@ -163,8 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     after = plan_detail(db, sid)
     print(f"plan_after={after!r}")
     if not (index_present(db) and plan_uses_index(after)):
-        print("verification failed: index or plan not as expected",
-              file=sys.stderr)
+        print("verification failed: index or plan not as expected", file=sys.stderr)
         return 1
     print("verified: SEARCH via idx_messages_session_id")
     return 0

@@ -4,6 +4,8 @@ import lib.RocText
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Tower Defense: hold a grid against six waves of walkers.
 #
@@ -29,6 +31,7 @@ Model : {
     dist : List(U64), phase : Str, notice : Str, path : Str,
     paused : Bool, show_help : Bool, hints : U64, hint_cell : U64,
     debt : U64, penalty : U64,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -192,6 +195,7 @@ start_at = |seed, difficulty, campaign| {
         notice: "Build towers (X) beside the route (:), then F sends wave 1.${rematch}", path: "",
         paused: Bool.False, show_help: Bool.False, hints: 0, hint_cell: far,
         debt: 0, penalty: 0,
+        refused_caps: [],
     }
 }
 
@@ -588,7 +592,17 @@ known_command = |key|
 ## sends them while a wave runs, so one arriving paused or finished is
 ## protocol noise, not a typed command.
 update : Model, U64, Str -> Model
-update = |m, _pid, raw|
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, ev), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw|
     if RocCap.is_beat(raw) and Str.starts_with(raw, "{") {
         if m.running and m.phase == "in_progress" and !m.paused { capped(tick(m)) } else { m }
     } else {
@@ -643,7 +657,10 @@ update = |m, _pid, raw|
     }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -745,7 +762,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level_name(m)
     ar_pts = points(m).to_str()
     ar_elig_json = if m.hints == 0 and m.debt == 0 and m.penalty == 0 { "true" } else { "false" }
@@ -1116,6 +1136,29 @@ expect {
     capped_debt.debt == 90 and capped_debt.gold == 25
         and points(indebted_win) == 335 and grade(indebted_win) == "D"
         and finished_reset.debt == 10 and finished_reset.penalty == 10 and finished_reset.gold == 20
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = update(init(0), 1, "f")
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }
 
 expect {

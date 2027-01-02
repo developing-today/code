@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 
 #[cfg(test)]
 use super::stream_ui_graph::graph_full_href;
-use super::stream_ui_graph::{compute_graph_frame, parse_graph_view_params, render_graph_panel};
+use super::stream_ui_graph::{
+    compute_graph_frame, graph_full_style, parse_graph_view_params, render_graph_panel,
+};
 use super::{
     DefaultHomeState, RecommendationEdge, StreamEntry, blake3_bytes, blake3_hex,
     escape_json_for_script, persistence_error_response, truncate_ellipsis,
@@ -122,6 +124,7 @@ pub fn render_default_home_html_with_graph(
 ) -> String {
     let graph_params = parse_graph_view_params(graph, focus, radius);
     let graph_mode = if graph_params.full { "full" } else { "quick" };
+    let graph_full_css = graph_full_style(graph_params.full);
     let normalized_view = if graph_params.full {
         "explore_graph"
     } else {
@@ -742,23 +745,7 @@ window.__idWasmHost = Object.freeze({
     .stream-entry {{ border-bottom: 1px solid #e2e8f0; padding: 6px 0; }}
     .polar-svg {{ width: 100%; max-width: 280px; height: auto; border: 1px solid #e2e8f0; background: #f8fafc; }}
     .graph-panel-nav {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }}
-    .graph-full-layout {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 300px); gap: 12px; align-items: start; }}
-    .graph-full-main {{ min-width: 0; }}
-    .graph-full-svg {{ width: 100%; max-width: 720px; height: auto; border: 1px solid #e2e8f0; background: #f8fafc; }}
-    .graph-node-label {{ font-size: 11px; fill: #111827; pointer-events: none; }}
-    .graph-edge {{ stroke-width: 1.5; }}
-    .graph-detail-rail {{ border: 1px solid #cbd5e1; background: #f8fafc; padding: 10px; min-width: 0; }}
-    .graph-detail-rail dl {{ display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }}
-    .graph-detail-rail dt {{ font-weight: 600; }}
-    .graph-detail-rail dd {{ margin: 0; overflow-wrap: anywhere; }}
-    .graph-tree-floor {{ white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 1px solid #e2e8f0; padding: 8px; max-height: 320px; overflow: auto; }}
-    @media (max-width: 1023px) {{
-      .graph-full-layout {{ grid-template-columns: 1fr; }}
-    }}
-    @media (min-width: 1280px) {{
-      body[data-graph-mode="full"] .workspace-grid {{ grid-template-columns: minmax(180px, 1fr) minmax(560px, 3.2fr) minmax(180px, 1fr); }}
-    }}
-    @media (min-width: 1024px) and (max-width: 1279px) {{
+{graph_full_css}    @media (min-width: 1024px) and (max-width: 1279px) {{
       #lg-drawer-bar {{ display: block; }}
       .workspace-grid {{ grid-template-columns: minmax(220px, 1fr) minmax(420px, 2fr); }}
       #region-discover {{ display: none; }}
@@ -826,8 +813,8 @@ window.__idWasmHost = Object.freeze({
           <label for="stream-kind">Kind</label>
           <select id="stream-kind" name="kind">
             <option value="chat">chat</option>
-            <option value="phpbb">phpbb</option>
-            <option value="tweet">tweet</option>
+            <option value="forums">forums</option>
+            <option value="microblog">microblog</option>
             <option value="app_result">app_result</option>
           </select>
           <label for="stream-author">Author</label>
@@ -889,8 +876,8 @@ window.__idWasmHost = Object.freeze({
         <a href="/apps/docs-viewer">Docs</a>
         <a href="/apps/image-viewer">Images</a>
         <a href="/apps/decks">Decks</a>
-        <a href="/obsidian/editor">Notes</a>
-        <a href="/phpbb/board/general">Forum</a>
+        <a href="/vault/editor">Notes</a>
+        <a href="/forums/board/general">Forum</a>
         <a href="/hosting-console" id="link-hosting-console">LAN &amp; Persistence</a>
       </nav>
       <ul id="open-tabs-list">
@@ -1180,9 +1167,17 @@ async fn api_stream_post(
         "app_result".to_owned()
     } else {
         match parsed.kind.as_deref() {
-            Some("chat" | "phpbb" | "tweet" | "app_result") => {
-                parsed.kind.unwrap_or_else(|| "chat".to_owned())
-            }
+            Some(
+                "chat"
+                | "forums"
+                | "microblog"
+                | "vault"
+                | "photo-feed"
+                | "issue-board"
+                | "phpbb"
+                | "tweet"
+                | "app_result",
+            ) => parsed.kind.unwrap_or_else(|| "chat".to_owned()),
             _ => "chat".to_owned(),
         }
     };
@@ -2515,7 +2510,9 @@ mod tests {
         for candidate in 1..=4 {
             assert!(html.contains(&format!(r#"data-radius="{candidate}""#)));
         }
-        // Detail rail: focus kind/author/badges/more/cuts/treeFloor.
+        // Detail rail and full-graph stylesheet rules: focus kind/author/badges/more/cuts/treeFloor.
+        assert!(html.contains(".graph-detail-rail {"));
+        assert!(html.contains(".graph-edge {"));
         assert!(html.contains("graph-detail-rail"));
         assert!(html.contains("<dt>Kind</dt><dd>note</dd>"));
         assert!(html.contains("<dt>Author</dt><dd>alice</dd>"));

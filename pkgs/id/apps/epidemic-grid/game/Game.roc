@@ -25,12 +25,14 @@
 import rng.Rng
 import lib.RocList
 import kit.Tape
+import primitives.Cohort
 
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
 Model : {
     seed : U64, size : U64, people : List(Person), rng : U64, transmission : U64, recovery : U64, mobility : U64,
     cursor : U64, clock : U64, history : List(Count), phase : Str, path : Str,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -90,6 +92,7 @@ start = |seed, size| {
         seed: s, size, people: List.repeat({ status: susceptible, days: 0 }, width(size) * height(size)), rng: s + 1,
         transmission: 2, recovery: 3, mobility: 2, cursor: (height(size) / 2) * width(size) + width(size) / 2,
         clock: 0, history: [{ sick: 0, immune: 0 }], phase: "in_progress", path: "",
+        difficulty: "normal",
     }
 }
 
@@ -334,7 +337,20 @@ lower : Str -> Str
 lower = |text| Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) ?? text
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, size: if d == "easy" { 0 } else if d == "hard" or d == "insane" or d == "expert" { 2 } else { 1 } }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, raw_key| {
     lowered = lower(raw_key)
     key =
         if lowered == "up" or lowered == "^" or lowered == "north" { "w" }
@@ -490,7 +506,56 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     result = "{\"app_id\":\"epidemic-grid\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Epidemic Grid ${m.phase} on ${size_name(m)}, ${pts} points\"}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.size.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"untouched\":${untouched(m).to_str()},\"peak\":${peak(m).to_str()},\"ticks\":${m.clock.to_str()},\"goal\":${goal(m).to_str()},\"grade\":\"${grade(m)}\",\"win\":${if won(m) { "true" } else { "false" }},\"challenge\":${challenge(m).to_str()},\"app_result\":${result}}"
@@ -507,10 +572,99 @@ step_key = |m, key| update(m, 1, key)
 # The header holds the seed and the size; the tape holds every accepted
 # input, so restore rebuilds the knobs, patient zero and the outbreak.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("EG1", m.seed, m.size, m.path)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| Tape.write("EG1", m.seed, m.size, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "EG1", { seeds: seed_count, levels: 3, budget: max_path }, start, step_key, snapshot) ?? init(0)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| Tape.replay(text, "EG1", { seeds: seed_count, levels: 3, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -605,4 +759,139 @@ expect {
     and update(play(init(0), "ax"), 1, "reset") == init(0)
     and harder == play(start(1, 2), "xt") and harder.seed == 1 and harder.transmission == 3
     and sick_now(harder) == 1 and challenge(harder) == 8 and restore(snapshot(harder)) == harder
+}
+
+# Additional edge-case, alias, knob wrap, grading, hint, and snapshot/restore tests.
+expect update(init(0), 1, "north").cursor == init(0).cursor - 16
+    and update(init(0), 1, "^").cursor == init(0).cursor - 16
+    and update(init(0), 1, "south").cursor == init(0).cursor + 16
+    and update(init(0), 1, "west").cursor == init(0).cursor - 1
+    and update(init(0), 1, "<").cursor == init(0).cursor - 1
+    and update(init(0), 1, "east").cursor == init(0).cursor + 1
+    and update(init(0), 1, ">").cursor == init(0).cursor + 1
+    and update(play(init(0), "a"), 1, "v").cursor == init(0).cursor + 15
+expect update(init(0), 1, "enter") == play(init(0), "x")
+    and update(init(0), 1, "space") == play(init(0), "x")
+    and update(init(0), 1, "infect") == play(init(0), "x")
+    and update(play(init(0), "x"), 1, "tick").clock == 1
+    and update(play(init(0), "x"), 1, "go") == play(init(0), "xg")
+    and update(init(0), 1, "transmission").transmission == 3
+    and update(init(0), 1, "recovery").recovery == 4
+    and update(init(0), 1, "mobility").mobility == 3
+    and update(init(0), 1, "help").path == "h"
+    and update(init(0), 1, "?").path == "h"
+    and update(play(init(0), "xg"), 1, "restart") == play(init(0), "x")
+    and update(play(init(0), "xg"), 1, "rematch") == play(start(1, 2), "xt")
+expect {
+    corner = play(start(0, 1), "wwwwwwwaaaaaaa")
+    corner.cursor == 0 and corner.path == "wwwwbaaaaaab"
+}
+expect Str.contains(view(start(0, 1)), "Small")
+    and goal(start(0, 1)) == 72
+    and Str.contains(view(start(0, 2)), "Medium")
+    and goal(start(0, 2)) == 120
+    and Str.contains(view(start(0, 3)), "Large")
+    and goal(start(0, 3)) == 180
+expect play(init(0), "tttttttt").transmission == 0
+    and play(init(0), "mmmmmmmm").mobility == 0
+    and play(init(0), "rrrrrrr").recovery == 1
+expect {
+    # Next bumps mobility once transmission is capped at 9, then recovery, then stays capped.
+    max_t = play(init(0), "tttttttxg")
+    bumped_m = update(max_t, 1, "next")
+    max_tm = play(init(0), "tttttttmmmmmmmxg")
+    bumped_r = update(max_tm, 1, "next")
+    max_all = play(init(0), "tttttttmmmmmmmrrrrrrxg")
+    capped = update(max_all, 1, "next")
+    bumped_m.transmission == 9 and bumped_m.mobility == 3
+    and bumped_r.transmission == 9 and bumped_r.mobility == 9 and bumped_r.recovery == 4
+    and capped.transmission == 9 and capped.mobility == 9 and capped.recovery == 9
+}
+expect {
+    base = start(0, 1)
+    # 96 people: >= 87 untouched & challenge >= 7 -> S; 72..86 -> A; 48..71 -> B; < 48 or active sick -> C.
+    s_model = { ..base, phase: "ended", people: List.repeat({ status: susceptible, days: 0 }, 90) }
+    a_model = { ..base, phase: "ended", people: List.concat(List.repeat({ status: susceptible, days: 0 }, 75), List.repeat({ status: recovered, days: 0 }, 21)) }
+    b_model = { ..base, phase: "ended", people: List.concat(List.repeat({ status: susceptible, days: 0 }, 50), List.repeat({ status: recovered, days: 0 }, 46)) }
+    c_model = { ..base, phase: "ended", people: List.concat(List.repeat({ status: susceptible, days: 0 }, 20), List.repeat({ status: recovered, days: 0 }, 76)) }
+    active_end = { ..base, phase: "ended", people: List.repeat({ status: infected, days: 0 }, 1) }
+    grade(base) == "-" and grade(s_model) == "S" and grade(a_model) == "A"
+    and grade(b_model) == "B" and grade(c_model) == "C" and grade(active_end) == "C"
+}
+expect Str.contains(hint_text(init(0)), "corner patient zero")
+    and Str.contains(hint_text(play(init(0), "ttttttttx")), "challenge below 7")
+    and Str.contains(hint_text(play(init(0), "x")), "Undo takes back")
+    and Str.contains(hint_text(play(init(0), "xn")), "setup is locked")
+    and Str.contains(hint_text(play(start(4, 3), "xg")), "Next deals the next seed")
+    and Str.contains(hint_text(play(init(0), "xg")), "Reset retries this setup")
+expect {
+    m_p = update(init(0), 1, "n")
+    m_l = update(play(init(0), "xn"), 1, "t")
+    m_f = update(play(init(0), "xg"), 1, "x")
+    m_b = play(init(0), "wwwwww")
+    m_j = update(init(0), 1, "next")
+    m_u0 = update(init(0), 1, "undo")
+    m_u1 = update(play(init(0), "xn"), 1, "undo")
+    m_q = update(init(0), 1, "zzz")
+    m_k = update(play(init(0), "x"), 1, "size")
+    replaced = update(m_p, 1, "zzz")
+    Str.contains(code_notice(m_p), "place patient zero")
+    and Str.contains(code_notice(m_l), "Locked:")
+    and Str.contains(code_notice(m_f), "Finished:")
+    and Str.contains(code_notice(m_b), "Blocked:")
+    and Str.contains(code_notice(m_j), "Next unlocks")
+    and Str.contains(code_notice(m_u0), "Nothing to undo")
+    and Str.contains(code_notice(m_u1), "Undo is setup-only")
+    and Str.contains(code_notice(m_q), "Unknown command")
+    and Str.contains(code_notice(m_k), "Size is set")
+    and replaced.path == "q"
+}
+expect layout(init(0), 80, 24) == view(init(0))
+    and wants(init(0)) == "{}"
+    and Str.contains(records(start(0, 1)), "\"difficulty\":1")
+    and Str.contains(records(start(0, 1)), "\"goal\":72")
+    and Str.contains(records(start(0, 1)), "\"grade\":\"-\"")
+    and Str.contains(records(start(0, 1)), "\"win\":false")
+expect {
+    s1 = play(start(2, 1), "axhn")
+    s3 = play(start(4, 3), "dxm")
+    restore(snapshot(s1)) == s1 and restore(snapshot(s3)) == s3
+    and restore("EG1991:") == init(0) and restore("EG1004:") == init(0) and restore("EG1002:!") == init(0)
+}
+expect {
+    wild_mid = play(init(0), "tttttttrrrrrrmmmmmmmmxnnnnn")
+    Str.contains(view(wild_mid), "DANGER: outbreak out of control")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

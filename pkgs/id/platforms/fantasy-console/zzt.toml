@@ -79,3 +79,7 @@ optional = ["audio.tone"]
 [performance]
 class = "ecs-turn-based"
 iteration = "bounded-oop-cycle-budget-per-tick"
+
+[leaderboard]
+canonical_board_id = "system:zzt:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

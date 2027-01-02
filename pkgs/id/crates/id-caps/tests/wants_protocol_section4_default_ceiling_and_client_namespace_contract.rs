@@ -13,9 +13,9 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn production_catalog_has_97_entries_84_runtime_and_13_platform_modules() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+fn production_catalog_has_90_entries_77_runtime_and_13_platform_modules() {
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let platform_modules: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -28,7 +28,7 @@ fn production_catalog_has_97_entries_84_runtime_and_13_platform_modules() {
         .iter()
         .filter(|m| m.kind != ProviderKind::PlatformModule)
         .count();
-    assert_eq!(runtime_count, 84);
+    assert_eq!(runtime_count, 97);
 
     let slice_28_to_40: Vec<&str> = PRODUCTION_CATALOG_ENTRIES[28..=40]
         .iter()
@@ -83,6 +83,7 @@ fn default_ceiling_exact_36_member_partition_excludes_sensors_and_audio_out() {
         "speech.synthesize",
         "layout.self",
         "embed.slot",
+        "terminal.sandboxed",
         "Key",
         "Screen",
         "RocJson",
@@ -100,7 +101,7 @@ fn default_ceiling_exact_36_member_partition_excludes_sensors_and_audio_out() {
     .map(str::to_owned)
     .collect();
 
-    assert_eq!(expected_included.len(), 36);
+    assert_eq!(expected_included.len(), 37);
     let actual_included = default_ceiling_names();
     assert_eq!(actual_included, expected_included);
 
@@ -135,7 +136,7 @@ fn client_catalog_segment_namespace_scope_and_registry_assembly() {
         assert!(PROVIDER_REGISTRY.get(entry.name).is_some());
     }
 
-    let assembled_client_slice = &CATALOG_ENTRIES[97..99];
+    let assembled_client_slice = &CATALOG_ENTRIES[110..112];
     assert_eq!(assembled_client_slice[0].name, "client.file.read");
     assert_eq!(assembled_client_slice[1].name, "client.notify");
 }

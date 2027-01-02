@@ -1,3 +1,5 @@
+import primitives.Primitives
+import transclude.Transclude
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -909,6 +911,7 @@ records = |model| {
     RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("decks") },
+            { key: "transclude_refs", value: RocJson.Array(List.map(decks_transclude_refs(model.deck_md), |s| RocJson.String(s))) },
             { key: "clamped_index", value: RocJson.Number(U64.to_str(clamped)) },
             { key: "total_slides", value: RocJson.Number(U64.to_str(total)) },
             { key: "title", value: RocJson.String(cur.title) },
@@ -1561,3 +1564,24 @@ expect {
     and update(set4, 1, "answer 4").challenge_score == 100.I64
     and effective_goal(9) == 500.I64 and max_tries(9) == 2
 }
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("decks", "deck", id)
+
+expect {
+    u = canonical_item_uri("d-1")
+    u == "id.decks/v1:deck:d-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+decks_transclude_refs : Str -> List(Str)
+decks_transclude_refs = |md|
+    match Transclude.parse_directives(md) {
+        Ok(dirs) => List.map(dirs, |d| d.target)
+        Err(_) => []
+    }
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")

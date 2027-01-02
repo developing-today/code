@@ -1,3 +1,4 @@
+import primitives.Cohort
 # Harbor Hex is a pure connection-game model on a radius-two axial hex board.
 # X joins the west/east q shores; O joins the north/south r shores.
 #
@@ -29,6 +30,7 @@ Cell : {
 }
 
 Model : {
+    difficulty : Str,
     cells : List(Cell),
     turn : Str,
     ply_count : U64,
@@ -104,6 +106,7 @@ coordinates = [
 
 initial : Model
 initial = {
+    difficulty: "normal",
     cells: List.map(coordinates, |pt| { q: pt.q, r: pt.r, owner: "", axis: "" }),
     turn: "X",
     ply_count: 0,
@@ -125,8 +128,40 @@ initial = {
 init : U64 -> Model
 init = |_seed| initial
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _player, event| {
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(d) => { ..m, difficulty: d }
+        Err(_) => {
+            next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and next.difficulty == "normal" {
+                { ..next, difficulty: m.difficulty }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, event| {
     cmd = normalize(event)
     if cmd == "" {
         { ..model, note: "ERROR: Type a move like 10 q, or a word: solo hint undo next quit reset." }
@@ -625,7 +660,56 @@ layout = |model, _width, _height| view(model)
 # needs (-1 when blocked), danger, round, starter, hint/undo counters, and
 # grade are additive.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     mode_name = if model.cpu { "solo" } else { "hotseat" }
     cpu_json = if model.cpu { "true" } else { "false" }
     forfeited_json = if model.forfeited { "true" } else { "false" }
@@ -666,7 +750,89 @@ wants = |_model| "{}"
 # itself generates, so a forged snapshot cannot mint an unbounded series
 # tally (or overflow one), free hints, a fake forfeit win, or arbitrary text.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
     cpu_digit = if model.cpu { "1" } else { "0" }
     note_field = if model.note == "" { "-" } else { model.note }
     header_line = if model.hint_debt == 0 and !model.forfeited {
@@ -704,7 +870,14 @@ valid_tally : U64 -> Bool
 valid_tally = |value| value <= 9999
 
 restore : Str -> Model
-restore = |raw|
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw|
     if List.len(Str.to_utf8(raw)) > 256 {
         initial
     } else {
@@ -1679,6 +1852,158 @@ expect {
         and Str.contains(view(won), "GRADE: S")
         and Str.contains(records(won), "\"score\":100")
         and Str.contains(records(initial), "\"forfeited\":false")
+}
+
+# --- Additional edge-case, alias, geometry, scoring, and snapshot/restore tests ---
+
+expect List.len(coordinates) == 19 and init(0) == initial and init(42) == initial
+
+expect other("X") == "O" and other("O") == "X"
+
+expect valid_axis("q") and valid_axis("r") and valid_axis("s") and !valid_axis("x") and !valid_axis("")
+
+expect canonical_axis("Q") == "q" and canonical_axis("R") == "r" and canonical_axis("S") == "s" and canonical_axis("x") == ""
+
+expect valid_coordinate(0, 0) and valid_coordinate(2, -2) and valid_coordinate(-2, 2)
+    and !valid_coordinate(3, 0) and !valid_coordinate(0, -3) and !valid_coordinate(2, 2)
+
+expect hint_allowance({ ..initial, round_no: 1 }) == 3
+    and hint_allowance({ ..initial, round_no: 2 }) == 2
+    and hint_allowance({ ..initial, round_no: 3 }) == 1
+    and hint_allowance({ ..initial, round_no: 4 }) == 0
+    and hint_allowance({ ..initial, round_no: 9 }) == 0
+
+expect debt_cap == 9
+    and grade_from_penalty(0) == "S"
+    and grade_from_penalty(10) == "S"
+    and grade_from_penalty(11) == "A"
+    and grade_from_penalty(25) == "A"
+    and grade_from_penalty(26) == "B"
+    and grade_from_penalty(40) == "B"
+    and grade_from_penalty(41) == "C"
+
+expect score_points({ ..initial, hint_debt: 0 }) == 100
+    and score_points({ ..initial, hint_debt: 1 }) == 90
+    and score_points({ ..initial, hint_debt: 9 }) == 10
+    and score_points({ ..initial, forfeited: Bool.True }) == 0
+
+expect eq_ci("SoLo", "solo") and !eq_ci("sol", "solo")
+    and normalize("  [Next]  ") == "[Next]"
+
+expect is_reset_word("reset") and is_reset_word("[Reset]") and !is_reset_word("undo")
+    and is_solo_word("solo") and is_solo_word("[Solo]")
+    and is_hotseat_word("hotseat") and is_hotseat_word("[Hotseat]")
+    and is_hint_word("hint") and is_undo_word("undo")
+    and is_next_word("next") and is_next_word("rematch")
+    and is_quit_word("quit") and is_quit_word("forfeit")
+
+expect wants(initial) == "{}" and layout(initial, 100, 30) == view(initial)
+
+expect dist_label(0) == "0" and dist_label(5) == "5" and dist_label(99) == "blocked"
+    and dist_json(0) == "0" and dist_json(99) == "-1"
+
+expect valid_tally(0) and valid_tally(9999) and !valid_tally(10000)
+    and valid_note("") and valid_note("Solo: on") and !valid_note("You win")
+
+expect dock_axis("X") == "q" and dock_axis("O") == "r"
+    and tile_faces("q", "q") and tile_faces("q", "r") and !tile_faces("q", "s")
+
+expect step_axis({ dq: 1, dr: 0 }) == "q"
+    and step_axis({ dq: -1, dr: 0 }) == "q"
+    and step_axis({ dq: 0, dr: 1 }) == "r"
+    and step_axis({ dq: 0, dr: -1 }) == "r"
+    and step_axis({ dq: 1, dr: -1 }) == "s"
+
+expect !can_undo(initial)
+    and can_undo(update(initial, 1, "10 q"))
+    and !can_undo(update(initial, 1, "quit"))
+
+expect route_distance(initial, "X") == 5 and route_distance(initial, "O") == 5
+
+expect {
+    x_win = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    o_win = restore("HH1;1 q;8 r;2 q;9 r;3 q;11 r;19 q;12 r;6 s;10 r")
+    drawn = List.fold(
+        ["12 q", "3 s", "19 r", "18 q", "8 s", "7 q", "17 q", "4 s", "1 s", "10 s", "6 q", "15 s", "9 s", "14 r", "16 q", "2 q", "13 q", "5 s", "11 q"],
+        initial,
+        |acc, tok| update(acc, 1, tok),
+    )
+    live_wins(x_win, "X") == 1 and live_wins(x_win, "O") == 0
+    and live_wins(o_win, "O") == 1 and live_draws(drawn) == 1
+}
+
+expect {
+    m = update(update(initial, 1, "solo"), 1, "hint")
+    r = reset_board(m)
+    r.cpu and r.ply_count == 0 and r.moves == [] and r.result == ""
+    and r.round_no == m.round_no and r.starter == m.starter and r.hint_debt == m.hint_debt
+}
+
+expect restore("") == initial
+    and restore("XX1;1 q") == initial
+    and restore("HH1;99 q") == initial
+    and restore("HH2;0;0") == initial
+    and restore("HH4;0;0") == initial
+
+expect {
+    hot = update(update(initial, 1, "1 q"), 1, "2 s")
+    solo = update(update(initial, 1, "solo"), 1, "1 q")
+    quit = update(initial, 1, "quit")
+    restore(snapshot(hot)) == hot
+    and restore(snapshot(solo)) == solo
+    and restore(snapshot(quit)) == quit
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    h = give_hint(won)
+    h.hint_debt == won.hint_debt and h.hints_used == won.hints_used and Str.contains(h.note, "ERROR:")
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    u = undo(won)
+    u.result == "" and u.ply_count == 8 and u.undos == 1
+    and restore(snapshot(u)) == u
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    after = update(won, 1, "1 q")
+    after.result == "X" and after.ply_count == 9 and after.cells == won.cells
+}
+
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }
 
 expect {
