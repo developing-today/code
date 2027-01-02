@@ -31,8 +31,9 @@ import argparse
 import json
 import re
 import subprocess
+import sys
+import time
 import urllib.request
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -229,7 +230,23 @@ class Store:
             f"https://{HOST}/v2/pipeline", data=body, method="POST",
             headers={"Authorization": f"Bearer {self.token}",
                      "Content-Type": "application/json"})
-        out = json.loads(urllib.request.urlopen(req, timeout=180).read())
+        # Every statement this tool sends is idempotent (INSERT OR
+        # IGNORE / derived recompute / reads), so a timed-out pipeline
+        # is safe to retry whole. Observed 2027-01-02: DDL re-execution
+        # and contended writes can stall past 180s while reads answer
+        # in <1s; backoff, don't hammer.
+        last = None
+        for attempt in range(4):
+            try:
+                out = json.loads(urllib.request.urlopen(req, timeout=120).read())
+                break
+            except Exception as exc:  # timeout / transient 5xx
+                last = exc
+                if attempt == 3:
+                    raise
+                time.sleep(15 * (attempt + 1))
+        else:  # pragma: no cover
+            raise last
         results = []
         for res in out.get("results", []):
             if res.get("type") == "error":
@@ -256,9 +273,36 @@ class Store:
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
         return self.pipeline([(sql, args)])[0]
 
-    def batched(self, stmts: list[tuple[str, tuple]], size: int = 400) -> None:
+    def batched(self, stmts: list[tuple[str, tuple]], size: int = 50) -> None:
         for i in range(0, len(stmts), size):
             self.pipeline(stmts[i:i + size])
+
+    def bulk_insert(self, prefix: str, rows: list[tuple], width: int,
+                    per_stmt: int = 200) -> None:
+        """Multi-row VALUES inserts. One statement per row is minutes-
+        slow on this store (per-statement MVCC commit); 200-row VALUES
+        statements are the batch unit that makes this loop viable."""
+        stmts = []
+        for i in range(0, len(rows), per_stmt):
+            part = rows[i:i + per_stmt]
+            marks = ",".join("(" + ",".join("?" * width) + ")" for _ in part)
+            stmts.append((f"{prefix} VALUES {marks}",
+                          tuple(x for row in part for x in row)))
+        self.batched(stmts)
+
+
+def ensure_schema(store: Store) -> None:
+    """Create tables only when missing. Re-running CREATE ... IF NOT
+    EXISTS DDL against this MVCC store stalls for minutes (observed
+    2027-01-02) even though the objects exist; a sqlite_master read
+    answers in <1s, so check first and skip DDL entirely when present."""
+    have = {r["name"] for r in store.q(
+        "SELECT name FROM sqlite_master WHERE name IN "
+        "('entities','chunk_entity_links','entity_link_state','idx_cel_entity')")}
+    if len(have) == 4:
+        return
+    for stmt in DDL:
+        store.q(stmt)
 
 
 def coverage(store: Store) -> dict:
@@ -283,7 +327,7 @@ def coverage(store: Store) -> dict:
 
 
 def run_batch(store: Store, batch: int) -> dict:
-    store.batched([(d, ()) for d in DDL])
+    ensure_schema(store)
     # Cheap before-counts only (small tables); the one chunks scan
     # happens in the after-coverage below.
     before = {
@@ -312,20 +356,18 @@ def run_batch(store: Store, batch: int) -> dict:
 
     per_chunk: dict[int, dict] = {}
     entity_meta: dict[tuple[str, str], str] = {}
-    chunk_counts: Counter = Counter()
     for r in rows:
         ents = extract(r["text"] or "")
         per_chunk[r["id"]] = ents
         for key, meta in ents.items():
             entity_meta[key] = meta["canonical"]
-            chunk_counts[key] += 1
 
     now = datetime.now(timezone.utc).isoformat()
-    store.batched([
-        ("INSERT OR IGNORE INTO entities(entity_type,canonical,normalized,"
-         "first_seen_at,last_seen_at) VALUES (?,?,?,?,?)",
-         (etype, canon, norm, now, now))
-        for (etype, norm), canon in entity_meta.items()])
+    store.bulk_insert(
+        "INSERT OR IGNORE INTO entities(entity_type,canonical,normalized,"
+        "first_seen_at,last_seen_at)",
+        [(etype, canon, norm, now, now)
+         for (etype, norm), canon in entity_meta.items()], width=5)
 
     ids: dict[tuple[str, str], int] = {}
     keys = list(entity_meta)
@@ -338,25 +380,30 @@ def run_batch(store: Store, batch: int) -> dict:
                 f"WHERE (entity_type,normalized) IN ({marks})", args):
             ids[(row["entity_type"], row["normalized"])] = row["entity_id"]
 
-    link_stmts, state_stmts = [], []
+    link_rows, state_rows = [], []
     for chunk_id, ents in per_chunk.items():
         for key, meta in ents.items():
-            link_stmts.append((
-                "INSERT OR IGNORE INTO chunk_entity_links"
-                "(chunk_id,entity_id,surface,mentions,extractor) VALUES (?,?,?,?,?)",
-                (chunk_id, ids[key], meta["surface"][:200], meta["mentions"], EXTRACTOR)))
-        state_stmts.append((
-            "INSERT OR IGNORE INTO entity_link_state"
-            "(chunk_id,extractor,processed_at,entity_count) VALUES (?,?,?,?)",
-            (chunk_id, EXTRACTOR, now, len(ents))))
-    store.batched(link_stmts)
-    store.batched(state_stmts)
-    # Each chunk is stamped once per extractor, so incrementing by this
-    # batch's distinct-chunk counts cannot double-count on rerun.
-    store.batched([
-        ("UPDATE entities SET mention_chunks=mention_chunks+?, last_seen_at=? "
-         "WHERE entity_id=?", (chunk_counts[key], now, ids[key]))
-        for key in keys])
+            link_rows.append((chunk_id, ids[key], meta["surface"][:200],
+                              meta["mentions"], EXTRACTOR))
+        state_rows.append((chunk_id, EXTRACTOR, now, len(ents)))
+    store.bulk_insert(
+        "INSERT OR IGNORE INTO chunk_entity_links"
+        "(chunk_id,entity_id,surface,mentions,extractor)", link_rows, width=5)
+    store.bulk_insert(
+        "INSERT OR IGNORE INTO entity_link_state"
+        "(chunk_id,extractor,processed_at,entity_count)", state_rows, width=4)
+    # mention_chunks is derived from the links table (indexed by
+    # entity), recomputed for touched entities: exact after any
+    # partial/killed run, never double-counted on rerun.
+    touched = [ids[k] for k in keys]
+    for i in range(0, len(touched), 300):
+        part = touched[i:i + 300]
+        marks = ",".join("?" * len(part))
+        store.q(
+            f"""UPDATE entities SET last_seen_at=?,
+                  mention_chunks=(SELECT COUNT(*) FROM chunk_entity_links
+                                  WHERE entity_id=entities.entity_id)
+                WHERE entity_id IN ({marks})""", (now, *part))
 
     after = coverage(store)
     return {"extractor": EXTRACTOR, "batch_requested": batch,
@@ -375,7 +422,7 @@ def main() -> int:
     args = p.parse_args()
     store = Store()
     if args.report_only:
-        store.batched([(d, ()) for d in DDL])
+        ensure_schema(store)
         print(json.dumps({"extractor": EXTRACTOR, **coverage(store)}, indent=2))
         return 0
     print(json.dumps(run_batch(store, args.batch), indent=2))
