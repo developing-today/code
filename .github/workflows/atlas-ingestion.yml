@@ -3,7 +3,12 @@ name: atlas ingestion
 # CI tier policy: see .github/ci-policy.md
 #
 # #35226/#37138: hosted shard-landing writer, GitHub estate leg
-# first. Hourly, a bounded delta of issues/PRs/comments updated since
+# first. Twice-hourly schedule chances (GitHub drops most schedule
+# triggers in this repo — verified 2027-01-02 cycle 4: 0 firings of
+# the hourly cron in 3 chances, all six atlas workflows at 0, and a
+# */15 workflow firing 3x in 13h; runs are idempotent and a caught-up
+# run is ~1 min, so denser chances cost nothing and each firing that
+# lands drains up to the bound). A bounded delta of issues/PRs/comments updated since
 # the shard-held watermark lands in the scan shard + content store +
 # keyword store under one allocated chunk id (keyword-searchable
 # through the fan-out immediately; vectors stay vec_pending in
@@ -28,7 +33,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "17 * * * *"
+    - cron: "12,42 * * * *"
 
 permissions:
   contents: read
