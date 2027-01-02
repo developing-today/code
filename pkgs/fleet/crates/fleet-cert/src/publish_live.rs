@@ -356,7 +356,14 @@ pub fn publish_r2(bundle_dir: &Path, cfg: &LiveConfig) -> Result<LivePublishRepo
                 "R2 GET {key}: unexpected status {status}"
             )));
         }
-        let bytes = std::fs::read(bundle_dir.join(&art.source))?;
+        let bytes = match art.source.strip_prefix("layout:") {
+            Some(path) => crate::publish_layout::build_layout(bundle_dir, DEFAULT_LIVE_HOSTS[0])?
+                .into_iter()
+                .find(|la| la.path == path)
+                .map(|la| la.content)
+                .ok_or_else(|| CertError::engine(format!("layout artifact {path} vanished")))?,
+            None => std::fs::read(bundle_dir.join(&art.source))?,
+        };
         let (put_status, _) = r2_request(cfg, "PUT", &key, &bytes, Some(&art.media_type))?;
         if !(200..300).contains(&put_status) {
             return Err(CertError::engine(format!(

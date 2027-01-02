@@ -144,6 +144,9 @@ jobs:
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'
 
+      - name: Verify private compact dependency closure before fanout
+        run: python3 pkgs/id/scripts/test_compact_dependency_closure.py
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -171,7 +171,7 @@ fleet cert new-root-bundle [--name main] [--custody vault,drive] [--publish]
 fleet cert new-intermediate --set main --name Base
 fleet cert cycle-intermediate --set main --name Base [--rotate]
 fleet cert revoke-any --bundle <dir> [--reason key-compromise]
-fleet cert intermediate-for --set main --algorithm ml-dsa-44 [--fetch <dir>]
+fleet cert intermediate-for --set main --algorithm ml-dsa-65 [--fetch <dir>]
 fleet cert ssh new [--name id_ed25519] [--install user|machine|dir:<path>|this-dir|none]
 fleet cert make-bundle --kind http --issuer Base --name example.com --dns example.com
 fleet cert make-bundle --kind ssh --issuer Base --name laptop --install user

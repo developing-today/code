@@ -12,6 +12,14 @@
 // (RFC 3339). An expired or not-yet-valid published response is NOT
 // served: fail closed with a plain-text 503.
 //
+// Distribution paths (final PKI design): /ca/<issuer-id>.crt
+// (AIA caIssuers), /crl/<issuer-id>.crl (CDP), /roots/*, /cross/*,
+// /bundles/*, /cps/*, /manifest.json are served from the same R2
+// bucket at the identical key, with PKIX MIME types and bounded
+// cache. Absence is a plain 404 — never a listing, never a
+// synthesized artifact. Issuance is NOT a Worker: no signing key
+// is ever online.
+//
 // Fail-closed contract:
 //   - no published response (incl. bare GET /ocsp) -> 503 plain text
 //   - malformed / multi-request OCSP request       -> 400 plain text
@@ -166,6 +174,11 @@ async function servePublished(env, certId) {
   }
   const meta = obj.customMetadata || {};
   const now = Date.now();
+  // Metadata is required: without it a stale response would be
+  // served indefinitely. Publisher must set both timestamps.
+  if (!meta.next_update || !meta.this_update) {
+    return unavailable("published OCSP response lacks validity metadata");
+  }
   if (meta.next_update) {
     const next = Date.parse(meta.next_update);
     if (!Number.isFinite(next) || next <= now) {
@@ -190,6 +203,69 @@ async function servePublished(env, certId) {
   return new Response(obj.body, { status: 200, headers });
 }
 
+
+// --- distribution artifacts (AIA / CDP / trust bundles / CPS) ---
+const DISTRIBUTION_PREFIXES = ["/ca/", "/crl/", "/roots/", "/cross/", "/bundles/", "/cps/"];
+const DISTRIBUTION_FILES = new Set(["/manifest.json", "/index.json"]);
+
+export function distributionKey(path) {
+  if (!DISTRIBUTION_FILES.has(path) && !DISTRIBUTION_PREFIXES.some((p) => path.startsWith(p))) {
+    return null;
+  }
+  const key = path.slice(1);
+  const segments = key.split("/");
+  if (segments.some((seg) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(seg) || seg.includes(".."))) {
+    return null;
+  }
+  return key;
+}
+
+function distributionMediaType(key) {
+  const lower = key.toLowerCase();
+  if (lower.endsWith(".crl") || lower.endsWith(".crl.der") || lower.endsWith(".crl.pem")) {
+    return "application/pkix-crl";
+  }
+  if (lower.endsWith(".p7c") || lower.endsWith(".p7b")) return "application/pkcs7-mime";
+  if (lower.endsWith(".json")) return "application/json";
+  if (lower.endsWith(".md") || lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+  return "application/pkix-cert";
+}
+
+async function serveDistribution(request, env, key) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return plain(405, "method not allowed", { allow: "GET, HEAD" });
+  }
+  const bucket = env && env.PKI_ARTIFACTS;
+  if (!bucket || typeof bucket.get !== "function") {
+    return unavailable("artifact store is not configured");
+  }
+  let obj;
+  try {
+    obj = await bucket.get(key);
+  } catch {
+    return unavailable("artifact store error");
+  }
+  if (!obj) return plain(404, "not found");
+  const headers = {
+    "content-type": distributionMediaType(key),
+    // CRLs and the manifest rotate; certificates and bundles are
+    // immutable per URL (a new generation gets a new issuer-id).
+    "cache-control": key.startsWith("crl/") || key.endsWith(".json")
+      ? "public, max-age=3600, must-revalidate"
+      : "public, max-age=86400, must-revalidate",
+    "x-pki-source": "r2-distribution",
+  };
+  if (obj.httpEtag) {
+    headers.etag = obj.httpEtag;
+    if (request.headers.get("if-none-match") === obj.httpEtag) {
+      return new Response(null, { status: 304, headers });
+    }
+  }
+  if (typeof obj.size === "number") headers["content-length"] = String(obj.size);
+  return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+}
+
 export async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -197,6 +273,8 @@ export async function handle(request, env) {
     if (request.method !== "GET") return plain(405, "method not allowed", { allow: "GET" });
     return plain(200, "ok pki-ocsp (pre-signed responses only; no signing key online)");
   }
+  const distKey = distributionKey(path);
+  if (distKey) return serveDistribution(request, env, distKey);
   if (path !== "/ocsp" && !path.startsWith("/ocsp/")) {
     return plain(404, "not found");
   }
