@@ -70,7 +70,7 @@ test("due loop is dispatched and the read-back state names the fired run", async
   // Prior state exists (not bootstrap); latest run is 7h old.
   await kv.put(
     "atlas-scheduler:v1:atlas-dedup",
-    JSON.stringify({ checkedAt: "2027-01-02T15:20:00.000Z", lastDispatchAt: null }),
+    JSON.stringify({ checkedAt: "2027-01-02T15:20:00.000Z", lastDispatchAt: "2027-01-02T09:00:00.000Z" }),
   );
   const github = fakeGitHub([run(1, "completed", "2027-01-02T09:20:00.000Z")]);
   const report = await runAtlasScheduler(github, kv, NOW, "developing-today/code", [LOOP]);
@@ -88,7 +88,7 @@ test("active or fresh loops are never duplicated", async () => {
   const kv = new FakeKv();
   await kv.put(
     "atlas-scheduler:v1:atlas-dedup",
-    JSON.stringify({ checkedAt: "2027-01-02T15:20:00.000Z", lastDispatchAt: null }),
+    JSON.stringify({ checkedAt: "2027-01-02T15:20:00.000Z", lastDispatchAt: "2027-01-02T09:00:00.000Z" }),
   );
   const active = fakeGitHub([run(2, "queued", "2027-01-02T08:00:00.000Z")]);
   let report = await runAtlasScheduler(active, kv, NOW, "developing-today/code", [LOOP]);
@@ -101,7 +101,7 @@ test("active or fresh loops are never duplicated", async () => {
   assert.equal(fresh.dispatched.length, 0);
 });
 
-test("first tick issues the adoption proof dispatch; a just-created run suppresses it", async () => {
+test("adoption proof dispatch fires until this trigger has fired the loop; a just-created run suppresses it", async () => {
   const kv = new FakeKv();
   const stale = fakeGitHub([run(4, "completed", "2027-01-02T12:54:52.000Z")]);
   let report = await runAtlasScheduler(stale, kv, NOW, "developing-today/code", [LOOP]);
@@ -113,6 +113,14 @@ test("first tick issues the adoption proof dispatch; a just-created run suppress
   report = await runAtlasScheduler(recent, kv2, NOW, "developing-today/code", [LOOP]);
   assert.equal(report.loops[0].outcome, "skipped-fresh");
   assert.equal(recent.dispatched.length, 0);
+  // Suppression does not consume the proof: once that run is
+  // >=20 min old and complete, the next tick fires it even though
+  // the 6h cadence has not elapsed (manual lanes resetting the
+  // cadence clock cannot starve the proof).
+  const later = new Date(NOW.getTime() + 15 * 60_000);
+  report = await runAtlasScheduler(recent, kv2, later, "developing-today/code", [LOOP]);
+  assert.equal(report.loops[0].bootstrap, true);
+  assert.equal(report.loops[0].outcome, "dispatched");
 });
 
 test("recorded recent dispatch stands the tick down even if the run list is stale", async () => {
