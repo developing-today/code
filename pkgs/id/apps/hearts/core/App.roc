@@ -6,6 +6,7 @@ import lib.RocList
 import hash.Sha256
 import cards.Cards
 import kit.Panel
+import hidden.HiddenView
 
 ## hearts: four-seat Hearts with per-viewer hands, a committed shuffle and a
 ## post-hand reveal journal.
@@ -869,7 +870,9 @@ buttons_line = |model| {
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    counts = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
+    projected = if List.len(model.hands) == 4 { HiddenView.own_only(idx, model.hands) } else { HiddenView.concealed(model.hands) }
+    row = |s| List.get(projected, s) ?? Redacted(0)
+    counts = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(HiddenView.hand_len(row(s)))}"), " ")
     scores = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(at(model.scores, s))}+${U64.to_str(at(model.taken, s))}+${U64.to_str(at(model.debt, s))}"), " ")
     trick = if List.is_empty(model.trick) { "(empty)" } else { Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ") }
     # The last trick rides on the trick line: the table view keeps
@@ -909,10 +912,10 @@ projection = |model, viewer| {
     danger = "DANGER: QS ${qs_text}, hearts ${broken_text}, trick worth ${U64.to_str(trick_points)}${trick_winner_text}, ${seat_name(closest)} closest to target at ${U64.to_str(top)}/${U64.to_str(model.target)}, leader ${seat_name(leader)} (${U64.to_str(low)}), heat ${U64.to_str(heat(model))}${cpu_text}"
     table = "table: hand ${U64.to_str(model.hand_no)}, assist debt ${Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(at(model.debt, s))}"), " ")}"
     public = List.concat(banner, [goal, danger, grade_line({ ..model, viewer: viewer }), "scores (total+hand+debt): ${scores}", "cards held: ${counts}", "trick: ${trick}${last}", table, buttons_line({ ..model, viewer: viewer })])
-    if idx >= 4 {
+    if idx >= 4 or !HiddenView.is_visible(row(idx)) {
         public
     } else {
-        hand = hand_of(model, idx)
+        hand = HiddenView.visible_cards(row(idx))
         own = List.map([0, 1, 2, 3], |st| {
             cards = List.keep_if(hand, |c| suit(c) == st)
             "${suit_name(st)}: ${Str.join_with(List.map(cards, rank_name), " ")}"
@@ -1715,4 +1718,17 @@ expect {
     back = restore(legacy)
     back.hands == m.hands and back.phase == "pass" and back.seed == 7
     and back.debt == [0, 0, 0, 0] and back.assists == [0, 0, 0, 0] and !back.quit
+}
+
+# Swapping hidden opponents leaves the selected seat and spectator's
+# projection unchanged; the affected authorized seat sees its new hand.
+expect {
+    m = init(7)
+    swapped = { ..m, hands: [hand_of(m, 0), hand_of(m, 2), hand_of(m, 1), hand_of(m, 3)] }
+    malformed = { ..m, hands: List.take_first(m.hands, 3) }
+    projection(m, "n") == projection(swapped, "n")
+        and projection(m, "spectator") == projection(swapped, "spectator")
+        and projection(m, "e") != projection(swapped, "e")
+        and !Str.contains(Str.join_with(projection(m, "invalid"), "\n"), "clubs:")
+        and !Str.contains(Str.join_with(projection(malformed, "n"), "\n"), "clubs:")
 }
