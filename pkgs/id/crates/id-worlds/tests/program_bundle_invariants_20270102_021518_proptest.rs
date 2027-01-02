@@ -23,10 +23,9 @@ fn arb_viewer() -> impl Strategy<Value = Viewer> {
 }
 
 fn arb_program_name() -> impl Strategy<Value = String> {
-    "[a-zA-Z][a-zA-Z0-9_.-]{0,31}"
-        .prop_filter("non-empty within MAX_NAME_BYTES", |s| {
-            !s.is_empty() && s.len() <= MAX_NAME_BYTES && !s.chars().any(char::is_control)
-        })
+    "[a-zA-Z][a-zA-Z0-9_.-]{0,31}".prop_filter("non-empty within MAX_NAME_BYTES", |s| {
+        !s.is_empty() && s.len() <= MAX_NAME_BYTES && !s.chars().any(char::is_control)
+    })
 }
 
 fn arb_portable_category() -> impl Strategy<Value = String> {

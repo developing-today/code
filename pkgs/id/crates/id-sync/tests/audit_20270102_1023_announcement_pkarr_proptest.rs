@@ -8,8 +8,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::announcement_pkarr::{
     MAX_DNS_PACKET_BYTES, PkarrItem, RECORD_LABEL, announcement_records, bep44_signable,
-    dns_packet, dns_packet_len, max_signed_announcement_bytes, txt_packet, txt_records,
-    z32_encode,
+    dns_packet, dns_packet_len, max_signed_announcement_bytes, txt_packet, txt_records, z32_encode,
 };
 use proptest::prelude::*;
 
