@@ -151,3 +151,13 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) + `workflow_dispatch`.
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) + `workflow_dispatch`.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-000606z` (2027-01-02T00:06:06Z / 2027-01-01T18:06:06-06:00)
+- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
+- **Selection seed:** `Gemini|2027-01-02T00:06:06Z|2027-01-01T18:06:06-06:00`
+- **Base SHA:** `eeb891f7e24a7fb888bd1ecd81d0065652eba71b`
+- **Parity:** `id = "atc-sequencing"`, `version = "0.1.0"`, `purity = "impure"`, `permissions = ["time.tick"]`, `wants` at `game/Game.roc:479-485` (`time.tick:<speed>` 1000/800/600..300 ms while active, `{}` when paused/finished), `33` inline `expect` checks in `game/Game.roc`.
+- **Notes:** No semantic or schema drift found between app.toml and game/Game.roc.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

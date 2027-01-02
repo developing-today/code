@@ -67,9 +67,7 @@ fn request_args_reject_non_object_non_null_json_values_with_type_labels() -> Res
         ("true", "not a boolean"),
     ];
     for (bad_args, expected_phrase) in cases {
-        let doc = format!(
-            r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{bad_args}}}]}}"#
-        );
+        let doc = format!(r#"{{"requests":[{{"id":"r0","cap":"chat.say","args":{bad_args}}}]}}"#);
         expect_parse_err(&doc, expected_phrase)?;
     }
 

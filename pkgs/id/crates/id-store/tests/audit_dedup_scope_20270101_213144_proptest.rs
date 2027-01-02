@@ -45,7 +45,11 @@ fn arb_hex_digit() -> impl Strategy<Value = char> {
 }
 
 fn arb_ws_jurisdiction() -> impl Strategy<Value = String> {
-    prop_oneof![Just(" ".to_owned()), Just("  ".to_owned()), Just("\t".to_owned())]
+    prop_oneof![
+        Just(" ".to_owned()),
+        Just("  ".to_owned()),
+        Just("\t".to_owned())
+    ]
 }
 
 #[derive(Debug, Clone)]

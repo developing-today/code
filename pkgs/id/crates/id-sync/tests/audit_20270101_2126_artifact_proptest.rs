@@ -7,11 +7,8 @@ use id_sync::artifact::{
 use proptest::prelude::*;
 
 fn hex_string(len: usize) -> impl Strategy<Value = String> {
-    proptest::collection::vec(
-        prop_oneof![(b'0'..=b'9'), (b'a'..=b'f')],
-        len,
-    )
-    .prop_map(|bytes| String::from_utf8(bytes).unwrap_or_default())
+    proptest::collection::vec(prop_oneof![(b'0'..=b'9'), (b'a'..=b'f')], len)
+        .prop_map(|bytes| String::from_utf8(bytes).unwrap_or_default())
 }
 
 proptest! {

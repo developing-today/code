@@ -285,12 +285,18 @@ fn store_error_display_from_mapping_and_constants() {
     assert_eq!(format!("{}", StoreError::Retryable), "Retryable");
     assert_eq!(format!("{}", StoreError::Corrupt("bad")), "Corrupt: bad");
 
-    assert_eq!(StoreError::from(RecommendationError::NotFound), StoreError::NotFound);
+    assert_eq!(
+        StoreError::from(RecommendationError::NotFound),
+        StoreError::NotFound
+    );
     assert_eq!(
         StoreError::from(RecommendationError::Unauthorized),
         StoreError::Unauthorized
     );
-    assert_eq!(StoreError::from(RecommendationError::Conflict), StoreError::Conflict);
+    assert_eq!(
+        StoreError::from(RecommendationError::Conflict),
+        StoreError::Conflict
+    );
     assert_eq!(
         StoreError::from(RecommendationError::LegalHold),
         StoreError::Rejected(RecommendationError::LegalHold)
