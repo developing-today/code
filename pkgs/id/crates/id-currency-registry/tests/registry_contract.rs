@@ -54,3 +54,7 @@ fn registry_currency_registration_minter_and_status_lifecycle() {
     let invalid = reg.freeze_currency("gold", "issuer-1").unwrap_err();
     assert!(matches!(invalid, RegistryError::InvalidTransition { .. }));
 }
+
+// ABI.md drift audit (2027-01-02T18:27:06Z, base a12c9b0da6a7, model Gemini):
+// Re-verified pure-Rust id-currency-registry contract test (Registry, RegisterCurrency, CurrencyStatus, RegistryError, SupplyPolicy, InMemoryStore). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.
