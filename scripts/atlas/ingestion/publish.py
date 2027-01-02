@@ -27,7 +27,7 @@ embed lane backfills `vec_snowflake_m_v2_768_f32` from that ledger
 (the writer already accepts a per-chunk vector when one is supplied,
 and then records `vec_done`). Nothing here spends money: GitHub REST
 with the Actions token, Turso writes with the per-run OIDC-fetched
-token (name: turso.atlas-rw-token), counts-only output.
+token (name: turso.atlas-core-internal-token), counts-only output.
 
 Idempotence is by `content_hash` anti-join against the scan shard
 (the ledger of what is published lives in the shards, per #35226):
@@ -49,6 +49,7 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -146,8 +147,11 @@ class Turso:
             headers={"Authorization": f"Bearer {self.token}",
                      "Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            payload = json.loads(resp.read())
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                payload = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"turso HTTP {exc.code} for {self.url}") from exc
         result = payload["results"][0]
         if result["type"] == "error":
             raise RuntimeError(f"turso error: {result['error'].get('message')}")
