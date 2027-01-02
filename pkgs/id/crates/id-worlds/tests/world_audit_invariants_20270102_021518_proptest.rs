@@ -122,9 +122,9 @@ proptest! {
             prop_assert!(parsed.is_ok(), "every JSONL line must parse as AuditRecord");
             if let Ok(decoded) = parsed {
                 prop_assert_eq!(decoded.timestamp_ms, expected.timestamp_ms);
-                prop_assert_eq!(decoded.action, expected.action);
-                prop_assert_eq!(decoded.outcome, expected.outcome);
-                prop_assert_eq!(decoded.correlation_id, expected.correlation_id);
+                prop_assert_eq!(&decoded.action, &expected.action);
+                prop_assert_eq!(&decoded.outcome, &expected.outcome);
+                prop_assert_eq!(&decoded.correlation_id, &expected.correlation_id);
             }
         }
     }

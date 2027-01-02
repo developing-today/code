@@ -248,7 +248,10 @@ proptest! {
                     let decoded = ProgramBundle::decode(&grandchild_bundle.to_bytes());
                     prop_assert!(decoded.is_ok(), "grandchild bundle must decode cleanly");
                     if let Ok(verified) = decoded {
-                        prop_assert_eq!(verified.manifest().lineage, expected_lineage);
+                        prop_assert_eq!(
+                            verified.manifest().lineage.as_slice(),
+                            expected_lineage.as_slice()
+                        );
                     }
                 }
             }
@@ -274,7 +277,7 @@ proptest! {
         let ok_profile = export_with_profile(payload.clone(), spec, GuestProfile::plaza_v1(), &key);
         prop_assert!(ok_profile.is_ok(), "plaza_v1 profile must be admitted");
         if let Ok(bundle) = ok_profile {
-            prop_assert_eq!(bundle.manifest().profile, Some(GuestProfile::plaza_v1()));
+            prop_assert_eq!(bundle.manifest().profile.clone(), Some(GuestProfile::plaza_v1()));
             prop_assert!(ProgramBundle::decode(&bundle.to_bytes()).is_ok());
         }
 
