@@ -5,7 +5,9 @@
 # DNS by: (1) adding its zone + records to this root (import blocks
 # for anything already live), (2) flipping nameservers at Porkbun,
 # (3) adding it to var.cloudflare_managed_domains in the same PR.
-# Registrar stays Porkbun unless Drew rules otherwise per domain.
+# Registrar transfer to Cloudflare: Drew go 2027-01-02 (issue #37260).
+# 44 API-eligible, est $615.23 at-cost (+1yr each); blocked on
+# dashboard-only Porkbun unlock/auth codes (no API endpoint).
 # Source list: infra/dns/domains.txt (keep the two in sync).
 
 locals {
@@ -49,6 +51,14 @@ locals {
     "s0s.pw",
     "security.cab",
     "yak.pub",
+    "dezren39.com",
+    "dezren39.dev",
+    "drewpope.com",
+    "drewpope.dev",
+    "drewry.dev",
+    "drewrypope.com",
+    "drewrypope.dev",
+    "drewrypope.net",
   ]
 }
 
@@ -74,5 +84,26 @@ output "dns_migration_status" {
   value = {
     managed   = sort(var.cloudflare_managed_domains)
     remaining = sort(setsubtract(local.porkbun_domains, var.cloudflare_managed_domains))
+  }
+}
+
+locals {
+  # Cloudflare Registrar transfer state (2027-01-02, issue #37260).
+  # transfer-check: 44 eligible pending auth code; these stay Porkbun.
+  registrar_stays_porkbun = [
+    "1110x.de", # extension_not_supported
+    "s0s.pw",   # extension_not_supported
+    "hax.live", # premium: API transfer unsupported, dashboard-only
+  ]
+  registrar_transfer_eligible = sort(setsubtract(
+    local.porkbun_domains, local.registrar_stays_porkbun))
+}
+
+output "registrar_transfer_status" {
+  description = "Cloudflare Registrar transfer eligibility (Drew go 2027-01-02)."
+  value = {
+    eligible      = local.registrar_transfer_eligible
+    stays_porkbun = local.registrar_stays_porkbun
+    est_total_usd = 615.23
   }
 }
