@@ -4272,3 +4272,53 @@ assertion weakened.
   exact symmetric difference, one round for identical sets, leaf-size
   monotonicity, and the 255-bit shared-prefix case;
   `Fingerprint::EMPTY` is count 0 / zero xor (:158-162).
+
+## Drive fix-forward lane B round 45 — set fix12b45-id-sync-3 (PR #36904)
+
+Verify-1 POISON: the stripped-escape gate (#31894) failed on the carved
+`id-sync-xmod-132856-envelope-proptest-v2` series, which was removed from
+the set; the remaining stem `gemini_r246_meta_client_edges_proptest` has no
+verify result yet. Audited that stem against production; two provable
+compile mismatches fixed test-side only, no production code, no assertion
+weakened:
+
+- **Struct-pattern braces inside `prop_assert!`** (error round-trip):
+  `prop_assert!` stringifies its condition into a format string, so
+  `MetaResponse::Error { message: m }` in the condition is an "invalid
+  format string" compile error (the round-44 dominant class). Fix: add the
+  explicit `"assertion failed"` message argument, which stops the
+  stringification; the exact variant + message oracle is unchanged.
+  Production: `MetaResponse::Error { message }`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:1211`), `expect_ok` bails with
+  exactly that message and passes other variants through
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`), so
+  `err.to_string() == message` is exact, empty message included.
+- **Uninferred generic in the truncation check**:
+  `decode_meta_exact(&encoded[..cut]).is_err()` leaves the type parameter
+  of `decode_meta_exact<T: DeserializeOwned>`
+  (`pkgs/id/crates/id-sync/src/protocol.rs:519`) unconstrained — `is_err()`
+  does not pin `T`, so this does not compile. Fix:
+  `decode_meta_exact::<MetaResponse>(...)`, the sibling-suite pattern
+  (e.g. `audit_20261229_0621_meta_client_proptest.rs:80`). Oracle
+  unchanged: `decode_meta_exact` is `postcard::take_from_bytes` plus a
+  trailing-bytes rejection (protocol.rs:519-528), and every proper prefix
+  of an encoded `Error` frame (variant tag, length prefix, message bytes)
+  is incomplete, so it must error.
+
+Doc-only corrections, same file: the module doc claimed truncated `List`
+frames and the list test doc claimed an empty-vs-single comparison; only
+truncated `Error` frames and a single-entry `List` are exercised, so the
+docs now say exactly that.
+
+Remaining oracles audited unchanged against production:
+`capped_response_error(ReadToEndError::TooLong)` is exactly
+`"response too large: exceeds the {MAX_RESPONSE_BYTES}-byte limit"`
+(meta_client.rs:58-64, cap at :31), matching both substring assertions;
+`ListEntry { hash, name, origin, uploaded_at }` (protocol.rs:1118-1128)
+inside `MetaResponse::List { items }` (protocol.rs:1143-1146) round-trips
+through postcard/`decode_meta_exact`, including `uploaded_at` `None` /
+`Some(0)` / `Some(u64::MAX)`, and `expect_ok` passes `List` through
+(meta_client.rs:46-51). Own-path clippy audited against the crate lint set
+(pedantic/nursery warn, `-D warnings` in verify) plus the sibling-suite
+allow header already on the file; compile/runtime proof is the parent's
+verify dispatch (this stem has never executed).
