@@ -1490,7 +1490,10 @@ fn retry_reprioritize_sync(st: &State, t: &crate::turso_queue::TursoBackend) {
     // path must be a mutex check, not a D1 query through the gateway.
     let now = now_unix_seconds();
     {
-        let mut gate = st.reprioritize_retry.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gate = st
+            .reprioritize_retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if now < gate.0 {
             return;
         }
@@ -1502,7 +1505,10 @@ fn retry_reprioritize_sync(st: &State, t: &crate::turso_queue::TursoBackend) {
         crate::turso_queue::Arg::Text(crate::turso_queue::now_iso()),
     ], &[]) else { return };
     {
-        let mut gate = st.reprioritize_retry.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gate = st
+            .reprioritize_retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if rows.is_empty() {
             gate.1 = gate.1.saturating_add(1);
             gate.0 = now + reprioritize_retry_delay_secs(gate.1);

@@ -23,9 +23,9 @@ not.
 Catalog of record: `local.dual_account_services` in
 `dual_account.tf`.
 
-| Home | Services | Why |
-|---|---|---|
-| LLC | pm-service, mcpx, id-hosted, d1-gateway | Tightly coupled PM/MCP/ID data; d1-gateway fronts LLC D1 only |
+| Home     | Services                                                        | Why                                                                          |
+| -------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| LLC      | pm-service, mcpx, id-hosted, d1-gateway                         | Tightly coupled PM/MCP/ID data; d1-gateway fronts LLC D1 only                |
 | Personal | nix-cache, ai-router, atlas-search/enrichment, 8 personal zones | Separable, write-heavy; moves ≥10.7M D1 writes/mo, erasing the write overage |
 
 Quota model (second-plan lane): 1 account ≈ $23/mo, 2 ≈ $14,

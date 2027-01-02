@@ -163,11 +163,12 @@ DS output for the Porkbun registrar step), DMARC monitoring
 (`p=none`, strict alignment, aggregate reports to
 dmarc@developing.today; ramp only after reports + DKIM), and
 explicit CAA (issue/issuewild for the Cloudflare Universal SSL CAs
-+ iodef). Always-use-HTTPS and automatic HTTPS rewrites are on;
-the developing.today redirect target is HTTPS. Deliberately not
-here: TLSA/DANE (belongs in the MX host's zone, MXroute's),
-MTA-STS (needs a policy host first), HTTPS/SVCB records
-(Cloudflare generates them for proxied names).
+
+- iodef). Always-use-HTTPS and automatic HTTPS rewrites are on;
+  the developing.today redirect target is HTTPS. Deliberately not
+  here: TLSA/DANE (belongs in the MX host's zone, MXroute's),
+  MTA-STS (needs a policy host first), HTTPS/SVCB records
+  (Cloudflare generates them for proxied names).
 
 ## Dual accounts (#37268)
 

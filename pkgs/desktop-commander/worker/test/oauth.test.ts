@@ -514,14 +514,16 @@ describe("access token KV read reduction (#37270)", () => {
     const localKv = new MemoryKV();
     let gets = 0;
     const counting = {
-      get: async (k: string, t?: string) => { gets++; return localKv.get(k, t); },
+      get: async (k: string, t?: string) => {
+        gets++;
+        return localKv.get(k, t);
+      },
       put: (k: string, v: string, o?: { expirationTtl?: number }) => localKv.put(k, v, o),
       delete: (k: string) => localKv.delete(k),
     };
     const localEnv = { ...env, OAUTH_KV: counting as unknown as KVNamespace };
     const token = "cache-test-token-" + crypto.randomUUID();
-    await localKv.put(`at:${await sha256Hex(token)}`,
-      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+    await localKv.put(`at:${await sha256Hex(token)}`, JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
     expect(await isValidAccessToken(localEnv, token)).toBe(true);
     expect(await isValidAccessToken(localEnv, token)).toBe(true);
     expect(gets).toBe(1);

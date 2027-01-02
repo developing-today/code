@@ -23,6 +23,7 @@ production code, no API change, no assertion weakened.
   decoded-vs-expected comparisons now borrow both sides (`&decoded.action`
   vs `&expected.action`, etc.) — same form as the snapshot comparison loop
   directly above them in the same test.
+
 ## Drive fix-forward r48 child fix lane — set fix12b48-id-sync-1 (PR #37201)
 
 Verify-1 run 53281972408 (tag r48sync1v1): all 6 stems `TEST_RC=101`,
@@ -148,6 +149,7 @@ production code, no API change, no assertion weakened.
   does the same (seed record 0, disjoint from the malformed triple's
   `rec in 1..=200`) — the malformed-commit → `InvalidTermEncoding` oracle
   is unchanged.
+
 ## Drive divergent union — set fix12b47-divergent-id-sync-1 (r47)
 
 Evidence: `divergent-r47-under80.json` (round 47-divergent-under80, compared
@@ -4856,21 +4858,15 @@ only; no production code changed, no public API widened, no assertion
 weakened. No local cargo run (CI verifies).
 
 - **audit_grant_store_20270102_074942_proptest** (test :263):
-  `error: invalid format string: expected \`}\`, found \`.\`` — `prop_assert!`
-  stringifies its expression into a format string, so the struct-pattern
-  rest `ForeignRoot { .. }` inside it does not parse. Fix: hoist the
-  `matches!` into `let update_is_foreign_root = …;` (same pattern as the
-  `save_matches` / `is_duplicate_refusal` hoists already in this file)
-  and `prop_assert!(update_is_foreign_root)`. Production premise
-  unchanged: `ForeignRoot { owner, grant }`
-  (`pkgs/id/crates/id-store/src/grant_store.rs:64-70`, Display
-  grant_store.rs:85-88 naming owner and grant); `save` writes via
-  `write_set` in one transaction (grant_store.rs:166-171) and `update`
-  applies the change then `write_set` before commit, early return
-  dropping the transaction uncommitted (grant_store.rs:181-201);
-  `check_roots` refuses a root (`parent.is_none()`) whose issuer is not
-  the owner with exactly that variant (grant_store.rs:224-236), so a
-  foreign root inserted through `update` is refused and the stored row
+  `error: invalid format string: expected \`}\`, found \`.\``—`prop_assert!`stringifies its expression into a format string, so the struct-pattern
+rest`ForeignRoot { .. }`inside it does not parse. Fix: hoist the`matches!`into`let update_is_foreign_root = …;`(same pattern as the`save_matches`/`is_duplicate_refusal`hoists already in this file)
+and`prop_assert!(update_is_foreign_root)`. Production premise
+unchanged: `ForeignRoot { owner, grant }`
+(`pkgs/id/crates/id-store/src/grant_store.rs:64-70`, Display
+grant_store.rs:85-88 naming owner and grant); `save`writes via`write_set`in one transaction (grant_store.rs:166-171) and`update`applies the change then`write_set`before commit, early return
+dropping the transaction uncommitted (grant_store.rs:181-201);`check_roots` refuses a root (`parent.is_none()`) whose issuer is not
+the owner with exactly that variant (grant_store.rs:224-236), so a
+foreign root inserted through `update` is refused and the stored row
   is left as it was.
 - **audit_removal_visibility_20270102_064752_proptest** (test :97):
   `error[E0382]: borrow of partially moved value: rec` —

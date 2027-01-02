@@ -20,10 +20,25 @@ set -euo pipefail
 REGION="${GCP_REGION:-us-central1}"
 KIND="${1:-decision}"
 case "$KIND" in
-  decision) SERVICE=ai-router-gpu; MODEL="${GCP_GPU_MODEL:-Qwen/Qwen3-4B-Instruct-2507}"; EXTRA="" ;;
-  embed)    SERVICE=ai-router-gpu-embed; MODEL="${GCP_GPU_EMBED_MODEL:-Snowflake/snowflake-arctic-embed-m-v2.0}"; EXTRA="--task embed" ;;
-  rerank)   SERVICE=ai-router-gpu-rerank; MODEL="${GCP_GPU_RERANK_MODEL:-BAAI/bge-reranker-base}"; EXTRA="--task score" ;;
-  *) echo "kind must be decision|embed|rerank" >&2; exit 2 ;;
+decision)
+  SERVICE=ai-router-gpu
+  MODEL="${GCP_GPU_MODEL:-Qwen/Qwen3-4B-Instruct-2507}"
+  EXTRA=""
+  ;;
+embed)
+  SERVICE=ai-router-gpu-embed
+  MODEL="${GCP_GPU_EMBED_MODEL:-Snowflake/snowflake-arctic-embed-m-v2.0}"
+  EXTRA="--task embed"
+  ;;
+rerank)
+  SERVICE=ai-router-gpu-rerank
+  MODEL="${GCP_GPU_RERANK_MODEL:-BAAI/bge-reranker-base}"
+  EXTRA="--task score"
+  ;;
+*)
+  echo "kind must be decision|embed|rerank" >&2
+  exit 2
+  ;;
 esac
 gcloud services enable run.googleapis.com artifactregistry.googleapis.com \
   --project "$GCP_PROJECT"
