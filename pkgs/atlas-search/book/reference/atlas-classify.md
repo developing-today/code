@@ -152,7 +152,17 @@ stores (content, keyword, and topic shards), using a deterministic local
 TF-IDF centroid classifier trained on the corpus's own labelled
 sessions (title, source path, client/kind, first messages). No hosted model
 is called: no record text leaves the machine, there is no model spend, and
-secret-tier stores are never enumerated or written. Existing labels, kind,
+secret-tier stores are never enumerated or written. Training and batch
+rows are sensitivity-gated to public/internal (legacy shareable/personal);
+private/sensitive (legacy local-only/secret-bearing) and unknown tiers are
+refused in SQL, re-checked in Python, and counted in the report. The
+deterministic classifier uses 0 neurons, inside the classification lane's
+1,000-neuron/day cap (`--neuron-budget`, default 1000) of the 10,000/day
+Workers AI free allocation; stamps record `neurons_used: 0` and preserve
+per-field stamp history when both fields fill on one session. Training
+uses a deterministic hash sample plus a per-rare-label supplement
+(`--rare-per-label`, default 300): rare-label centroids from a plain
+sample were unstable enough to flip hundreds of batch fills. Existing labels, kind,
 and sensitivity are never modified; a label is written only above a
 cosine threshold (default 0.08), guarded on the field still being empty
 so reruns are idempotent, and stamped in the confidence JSON with method
