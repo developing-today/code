@@ -635,3 +635,128 @@ describe("search preprocess/rerank (Luna)", () => {
     }
   });
 });
+
+// Oracle: DESIGN.md secret-trace rules (Drew 2027-01-02 11:57) — secret
+// traces never carry plaintext to the normal table/queue; Drive drain gets
+// the only full payload; fail closed with no secret sink; clearance pre-
+// filter hides secret traces below secret clearance.
+describe("search traces (secret routing)", () => {
+  type TursoCall = { sql: string; args: any[] };
+  function traceEnv(over: Partial<Env> = {}) {
+    const kv = new Map<string, string>();
+    const waits: Promise<unknown>[] = [];
+    const calls: TursoCall[] = [];
+    const e = env({
+      METER: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => {
+          kv.set(k, v);
+        },
+        list: async ({ prefix }: any) => ({
+          keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+        }),
+      } as unknown as KVNamespace,
+      ...over,
+    });
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => {
+        waits.push(p);
+      },
+    } as unknown as ExecutionContext;
+    return { e, kv, ctx, waits, calls };
+  }
+
+  it("normal rec -> normal table with payload; secret rec -> secret table without plaintext + Drive queue", async () => {
+    const orig = globalThis.fetch;
+    const { e, kv, calls } = traceEnv({ TURSO_ATLAS_TOKEN: "t" });
+    globalThis.fetch = async (_url: any, init: any) => {
+      const stmt = JSON.parse(init.body).requests[0].stmt;
+      calls.push({ sql: stmt.sql, args: stmt.args.map((a: any) => a.value ?? null) });
+      return new Response(JSON.stringify({ results: [{ type: "ok" }] }), { status: 200 });
+    };
+    try {
+      const { storeSearchTrace } = await import("../src/index");
+      const normal = await storeSearchTrace(e, {
+        kind: "preprocess-luna",
+        sensitivity: "internal",
+        model: "gpt-6-luna",
+        effort: "low",
+        input: { text: "login files" },
+        output: { terms: ["login"], kind: "file", labels: ["auth"] },
+      });
+      expect(normal.bucket).toBe("normal");
+      expect(normal.stored).toBe(1);
+      const normalInsert = calls.find((c) => c.sql.includes("INSERT OR REPLACE INTO search_traces VALUES"));
+      expect(normalInsert?.args).toContain(JSON.stringify({ text: "login files" }));
+
+      const secret = await storeSearchTrace(e, {
+        kind: "rerank-luna",
+        sensitivity: "secret",
+        input: { query: "secret q" },
+        output: { order: ["a"] },
+      });
+      expect(secret.bucket).toBe("secret");
+      const secretInsert = calls.find((c) => c.sql.includes("INSERT OR REPLACE INTO search_traces_secret VALUES"));
+      expect(secretInsert).toBeTruthy();
+      // metadata + payload hash + embedding only: no input/output plaintext
+      expect(secretInsert!.args.join("|")).not.toContain("secret q");
+      expect(secretInsert!.args[7]).toMatch(/^[0-9a-f]{64}$/); // payload_hash, no plaintext
+      // full payload, marked secret, only in the Drive drain queue
+      const driveKey = `trace-secret-drive:${secretInsert!.args[0]}`;
+      const drive = JSON.parse(kv.get(driveKey)!);
+      expect(drive.bucket).toBe("secret");
+      expect(drive.drive).toBe(true);
+      expect(drive.input).toEqual({ query: "secret q" });
+      expect([...kv.keys()].some((k) => k.startsWith("search-trace:"))).toBe(false);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("fails closed when no secret sink exists, never plaintext to normal keys", async () => {
+    const orig = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response("{}", { status: 200 });
+      const { storeSearchTrace } = await import("../src/index");
+      const bare = env(); // no METER, no Turso
+      const r = await storeSearchTrace(bare, {
+        kind: "preprocess-luna",
+        sensitivity: "local-only",
+        input: { text: "local q" },
+        output: { terms: ["local"] },
+      });
+      expect(r.bucket).toBe("secret");
+      expect(r.stored).toBe(0);
+      expect(r.queued).toBe(0);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("search handlers queue traces without blocking; secret bodies use only the secret keys", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () => new Response("nope", { status: 401 });
+    try {
+      const { e, kv, ctx, waits } = traceEnv();
+      await worker.fetch(post("/search/preprocess", { text: "login files" }), e, ctx);
+      await Promise.all(waits);
+      const traces = [...kv.entries()].filter(([k]) => k.startsWith("search-trace:"));
+      expect(traces.length).toBe(1);
+      expect(JSON.parse(traces[0][1]).bucket).toBe("normal");
+
+      const secretEnv = traceEnv();
+      await worker.fetch(
+        post("/search/rerank", { query: "q", documents: ["a"], sensitivity: "secret" }),
+        secretEnv.e,
+        secretEnv.ctx,
+      );
+      await Promise.all(secretEnv.waits);
+      const drive = [...secretEnv.kv.entries()].filter(([k]) => k.startsWith("trace-secret-drive:"));
+      expect(drive.length).toBe(1);
+      expect(JSON.parse(drive[0][1]).sensitivity).toBe("secret");
+      expect([...secretEnv.kv.keys()].some((k) => k.startsWith("search-trace:"))).toBe(false);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});

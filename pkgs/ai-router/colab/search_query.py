@@ -490,9 +490,20 @@ def review_label_suggestions(
 # --- Trace storage: embed + store ALL preprocess/rerank I/O ---
 # Every deterministic and Luna preprocess/rerank call records input,
 # output, model/effort, cache status, sensitivity. Embeddings via
-# caller embed_fn (Atlas Snowflake 768d pinned upstream); sink is
-# caller-owned (JSONL file, Atlas/Turso, Drive). Secret/local-only
-# traces are refused, mirroring ai-router cache policy.
+# caller embed_fn (Atlas Snowflake 768d pinned upstream).
+#
+# Secret traces (Drew 2027-01-02 11:57): stored too, but NEVER in the
+# normal bucket. Chosen design = Drive + Atlas, split by payload:
+#   * Drive secret folder/bucket (marked secret, access-gated):
+#     full payload JSONL archive — the only place plaintext lives.
+#   * Atlas secret partition (separate table/bucket, marked secret):
+#     metadata + embedding + payload hash/Drive pointer ONLY, no
+#     plaintext input/output. Queryable only with secret clearance;
+#     clearance pre-filter runs BEFORE vector search, so secret
+#     traces never surface, rank, or count below clearance.
+#   * local-only: same secret route, never leaves via normal sink.
+# Fail closed: secret trace with no secret sink configured is refused
+# rather than leaking into the normal sink.
 import hashlib, json as _json, time as _time
 from dataclasses import asdict as _asdict
 
@@ -517,16 +528,83 @@ class Trace:
         return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
+SECRET_SENSITIVITIES = ("secret", "local-only")
+# Clearance ladder; secret/local-only sit above sensitive.
+CLEARANCE = {
+    "public": 0,
+    "internal": 1,
+    "private": 2,
+    "sensitive": 3,
+    "secret": 4,
+    "local-only": 4,
+}
+
+
+def trace_visible(sensitivity: str, clearance: str) -> bool:
+    """Pre-filter predicate: apply BEFORE any vector/text search."""
+    return CLEARANCE.get(sensitivity, 4) <= CLEARANCE.get(clearance, 0)
+
+
+def filter_traces(records: list, clearance: str) -> list:
+    return [
+        r for r in records if trace_visible(r.get("sensitivity", "secret"), clearance)
+    ]
+
+
+class TraceRouter:
+    """Routes by sensitivity. Normal sink: full record. Secret:
+    drive_sink(full payload, bucket='secret') + atlas_sink(metadata+
+    embedding+hash, bucket='secret', NO plaintext). Either secret
+    sink may be omitted, but at least one is required (fail closed)."""
+
+    def __init__(self, sink=None, drive_secret_sink=None, atlas_secret_sink=None):
+        self.sink = sink
+        self.drive = drive_secret_sink
+        self.atlas = atlas_secret_sink
+
+    def __call__(self, rec):
+        if rec.get("sensitivity") not in SECRET_SENSITIVITIES:
+            if self.sink:
+                self.sink(rec)
+            return
+        if not (self.drive or self.atlas):
+            raise ValueError("secret trace: no secret sink configured")
+        payload_hash = hashlib.sha256(
+            _json.dumps(
+                [rec.get("input"), rec.get("output")],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
+        if self.drive:
+            self.drive(dict(rec, bucket="secret", payload_hash=payload_hash))
+        if self.atlas:
+            meta = {k: v for k, v in rec.items() if k not in ("input", "output")}
+            self.atlas(
+                dict(
+                    meta,
+                    bucket="secret",
+                    payload_hash=payload_hash,
+                    drive_pointer=rec["id"],
+                )
+            )
+
+
 def record_trace(sink, kind, inp, out, embed_fn=None, **kw):
-    """Embed (input+output text) and store one trace. sink(trace_dict).
-    Returns trace id, or None if refused (secret/local-only)."""
-    if kw.get("sensitivity") in ("secret", "local-only"):
+    """Embed (input+output text) and store one trace via sink/router.
+    Secret/local-only: sink must be a TraceRouter with a secret sink,
+    else refused (None) — never written to a plain normal sink."""
+    secret = kw.get("sensitivity") in SECRET_SENSITIVITIES
+    if secret and not isinstance(sink, TraceRouter):
         return None
     emb = None
     if embed_fn is not None:
         emb = embed_fn(_json.dumps({"input": inp, "output": out}, default=str)[:8000])
     t = Trace(kind=kind, input=inp, output=out, embedding=emb, **kw)
-    sink(dict(_asdict(t), id=t.id))
+    try:
+        sink(dict(_asdict(t), id=t.id))
+    except ValueError:
+        return None
     return t.id
 
 
@@ -539,10 +617,18 @@ class JsonlTraceSink:
             f.write(_json.dumps(rec, default=str) + "\n")
 
 
-def preprocess_traced(text, sink, embed_fn=None, model_fn=None):
-    """Deterministic always recorded; Luna recorded too when used."""
+def preprocess_traced(text, sink, embed_fn=None, model_fn=None, sensitivity="internal"):
+    """Deterministic always recorded; Luna recorded too when used.
+    sensitivity='secret' routes both traces to the secret bucket."""
     det = preprocess_nl(text)
-    record_trace(sink, "preprocess-deterministic", text, _asdict(det), embed_fn)
+    record_trace(
+        sink,
+        "preprocess-deterministic",
+        text,
+        _asdict(det),
+        embed_fn,
+        sensitivity=sensitivity,
+    )
     if model_fn is None:
         return det
     q = preprocess_nl_luna(text, model_fn)
@@ -552,6 +638,7 @@ def preprocess_traced(text, sink, embed_fn=None, model_fn=None):
         {"original": text, "deterministic": _asdict(det)},
         _asdict(q),
         embed_fn,
+        sensitivity=sensitivity,
         model=LUNA_MODEL,
         effort=LUNA_EFFORT,
     )
@@ -559,7 +646,14 @@ def preprocess_traced(text, sink, embed_fn=None, model_fn=None):
 
 
 def rerank_traced(
-    ranked, docs, query_text, sink, embed_fn=None, model_fn=None, top_n=20
+    ranked,
+    docs,
+    query_text,
+    sink,
+    embed_fn=None,
+    model_fn=None,
+    top_n=20,
+    sensitivity="internal",
 ):
     out = rerank(ranked, docs, query_text, model_fn, top_n)
     if model_fn is not None:
@@ -574,6 +668,7 @@ def rerank_traced(
             },
             [d for d, _ in out[:top_n]],
             embed_fn,
+            sensitivity=sensitivity,
             model=LUNA_MODEL,
             effort=LUNA_EFFORT,
         )

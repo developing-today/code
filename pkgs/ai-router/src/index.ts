@@ -840,6 +840,202 @@ export async function storeNodeSummaries(
   return { stored, queued, embeds_stored };
 }
 
+// --- search traces (Drew 2027-01-02 11:57) -----------------------------------
+// Every deterministic/Luna preprocess+rerank I/O is stored with its
+// sensitivity. Normal tiers land in the Atlas `search_traces` table (KV
+// queue fallback `search-trace:<id>`). Secret tiers (secret, local-only,
+// secret-bearing) never carry plaintext into the normal table or normal
+// queue: Atlas keeps metadata + payload hash + embedding in
+// `search_traces_secret`, and the full payload queues for the Drive drain
+// under `trace-secret-drive:<id>` (bucket marked secret). The Worker holds
+// no Drive credentials; the drain lane pushes to the secret Drive folder.
+// Fail closed: with neither Atlas nor KV for a secret trace, the trace
+// is refused (event only), never written to a normal key. Traces are
+// uncacheable for secret tiers via BLOCKED_TIERS; embedding uses the
+// in-account Workers AI leg only (`@cf/baai/bge-m3`, the same leg the
+// embed pool already lists), null if that is unavailable — secret trace
+// text never reaches an external embed provider. NOTE: that leg is a
+// separate vector space from the Atlas Snowflake 768d space, so trace
+// similarity search must embed queries with bge-m3 too, never Atlas.
+export const SECRET_TRACE_TIERS = new Set(["secret", "local-only", "secret-bearing"]);
+
+export interface SearchTraceInput {
+  id?: string;
+  kind: string;
+  sensitivity?: string;
+  model?: string | null;
+  effort?: string | null;
+  cache?: string | null;
+  input: unknown;
+  output: unknown;
+  embedding?: number[] | null;
+}
+export interface SearchTraceStored {
+  id: string;
+  kind: string;
+  sensitivity: string;
+  bucket: "normal" | "secret";
+  model: string | null;
+  effort: string | null;
+  cache: string | null;
+  payload_hash: string;
+  input: unknown;
+  output: unknown;
+  embedding: number[] | null;
+  created_at: string;
+}
+async function traceEmbedding(env: Env, text: string): Promise<number[] | null> {
+  try {
+    const r = await embedWorkersAi(env, [text.slice(0, 8000)]);
+    return r.value[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+export async function storeSearchTrace(
+  env: Env,
+  rec: SearchTraceInput,
+): Promise<{ bucket: "normal" | "secret"; stored: number; queued: number; embedded: boolean }> {
+  const kind = String(rec.kind);
+  const sensitivity = String(rec.sensitivity ?? "internal") || "internal";
+  const secret = SECRET_TRACE_TIERS.has(sensitivity);
+  const bucket = secret ? "secret" : "normal";
+  const payload_hash = await sha256hex(canonical([rec.input, rec.output]));
+  const id = rec.id || (await sha256hex(canonical([kind, rec.input, rec.output]))).slice(0, 32);
+  const embedding = rec.embedding ?? (await traceEmbedding(env, canonical([rec.input, rec.output])));
+  const stored: SearchTraceStored = {
+    id,
+    kind,
+    sensitivity,
+    bucket,
+    model: rec.model ?? null,
+    effort: rec.effort ?? null,
+    cache: rec.cache ?? null,
+    payload_hash,
+    input: rec.input,
+    output: rec.output,
+    embedding,
+    created_at: new Date().toISOString(),
+  };
+
+  if (secret) {
+    if (!env.TURSO_ATLAS_TOKEN && !env.METER) {
+      await emitEvent(
+        env,
+        "search_trace.refused",
+        "secret search trace refused: no secret sink (Atlas shard and KV both absent)",
+        { kind, sensitivity },
+      );
+      return { bucket, stored: 0, queued: 0, embedded: Boolean(embedding) };
+    }
+    let secretStored = false;
+    if (env.TURSO_ATLAS_TOKEN) {
+      try {
+        await tursoExecute(
+          env,
+          `CREATE TABLE IF NOT EXISTS search_traces_secret (
+          id TEXT NOT NULL, kind TEXT NOT NULL, sensitivity TEXT NOT NULL,
+          bucket TEXT NOT NULL, model TEXT, effort TEXT, cache TEXT,
+          payload_hash TEXT NOT NULL, embedding_json TEXT,
+          drive_pointer TEXT NOT NULL, created_at TEXT NOT NULL,
+          PRIMARY KEY (id))`,
+          [],
+        );
+        await tursoExecute(env, `INSERT OR REPLACE INTO search_traces_secret VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [
+          stored.id,
+          stored.kind,
+          stored.sensitivity,
+          stored.bucket,
+          stored.model,
+          stored.effort,
+          stored.cache,
+          stored.payload_hash,
+          stored.embedding === null ? null : JSON.stringify(stored.embedding),
+          stored.id,
+          stored.created_at,
+        ]);
+        secretStored = true;
+      } catch (e) {
+        await emitEvent(
+          env,
+          "search_trace.store_failed",
+          `Atlas secret search-trace store failed: ${(e as Error).message}`,
+          { kind, sensitivity },
+        );
+      }
+    }
+    // Full payload, only here: the Drive drain owns the plaintext archive.
+    // Metadata (search_traces_secret) never carries input/output.
+    await kvPut(env, `trace-secret-drive:${stored.id}`, JSON.stringify({ ...stored, drive: true }), 60 * 60 * 24 * 90);
+    if (!env.METER) {
+      // Atlas-only: the archive has no queue to ride; say so, never reroute.
+      await emitEvent(
+        env,
+        "search_trace.drive_queue_unavailable",
+        "secret search trace stored in Atlas only: KV absent, Drive drain cannot take the payload",
+        { kind, sensitivity },
+      );
+    }
+    await meterAdd(env, `search_traces:secret:${today()}`, 1);
+    return { bucket, stored: secretStored ? 1 : 0, queued: env.METER ? 1 : 0, embedded: Boolean(embedding) };
+  }
+
+  if (env.TURSO_ATLAS_TOKEN) {
+    try {
+      await tursoExecute(
+        env,
+        `CREATE TABLE IF NOT EXISTS search_traces (
+        id TEXT NOT NULL, kind TEXT NOT NULL, sensitivity TEXT NOT NULL,
+        bucket TEXT NOT NULL, model TEXT, effort TEXT, cache TEXT,
+        payload_hash TEXT NOT NULL, input_json TEXT NOT NULL,
+        output_json TEXT NOT NULL, embedding_json TEXT, created_at TEXT NOT NULL,
+        PRIMARY KEY (id))`,
+        [],
+      );
+      await tursoExecute(env, `INSERT OR REPLACE INTO search_traces VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [
+        stored.id,
+        stored.kind,
+        stored.sensitivity,
+        stored.bucket,
+        stored.model,
+        stored.effort,
+        stored.cache,
+        stored.payload_hash,
+        JSON.stringify(stored.input),
+        JSON.stringify(stored.output),
+        stored.embedding === null ? null : JSON.stringify(stored.embedding),
+        stored.created_at,
+      ]);
+      await meterAdd(env, `search_traces:stored:${today()}`, 1);
+      return { bucket, stored: 1, queued: 0, embedded: Boolean(embedding) };
+    } catch (e) {
+      // Never lose a normal trace: fall through to the KV queue + event.
+      await emitEvent(
+        env,
+        "search_trace.store_failed",
+        `Atlas Turso search-trace store failed, queued in KV: ${(e as Error).message}`,
+        {
+          kind,
+          sensitivity,
+        },
+      );
+    }
+  }
+  await kvPut(env, `search-trace:${stored.id}`, JSON.stringify(stored), 60 * 60 * 24 * 90);
+  await meterAdd(env, `search_traces:queued:${today()}`, 1);
+  return { bucket, stored: 0, queued: env.METER ? 1 : 0, embedded: Boolean(embedding) };
+}
+/** Never block or fail a response on trace storage. */
+function queueSearchTrace(env: Env, ctx: ExecutionContext | undefined, rec: SearchTraceInput): void {
+  const p = storeSearchTrace(env, rec).catch(async (e) => {
+    await emitEvent(env, "search_trace.store_failed", `search trace store failed: ${(e as Error).message}`, {
+      kind: rec.kind,
+    });
+  });
+  if (ctx) ctx.waitUntil(p);
+  else void p;
+}
+
 class ProviderError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -2166,7 +2362,7 @@ const worker = {
             { keyParams: { search: "preprocess", text, labels }, cacheable: isCacheable(b) },
             scopes,
           );
-          return json({
+          const out = {
             ...value,
             label_boosts: value.labels.map((label) => ({ label, factor: 2.0 })),
             provider,
@@ -2176,10 +2372,20 @@ const worker = {
             routing: tried,
             estimated_cost_usd: cost,
             query_id,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "preprocess-luna",
+            sensitivity: sensitivityOf(b) || "internal",
+            model,
+            effort: LUNA_EFFORT,
+            cache: isCacheable(b) ? "MISS" : "BYPASS",
+            input: { text, labels },
+            output: { terms: value.terms, kind: value.kind, labels: value.labels },
           });
+          return json(out);
         } catch (e) {
           const intent = deterministicPreprocess(text);
-          return json({
+          const out = {
             ...intent,
             label_boosts: intent.labels.map((label) => ({ label, factor: 2.0 })),
             provider: "deterministic-fallback",
@@ -2188,7 +2394,16 @@ const worker = {
             fallback: true,
             routing: [`openai:failed(${(e as Error).message.slice(0, 120)})`, "deterministic:ok"],
             estimated_cost_usd: 0,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "preprocess-deterministic",
+            sensitivity: sensitivityOf(b) || "internal",
+            model: "rules",
+            effort: null,
+            input: { text, labels },
+            output: { terms: intent.terms, kind: intent.kind, labels: intent.labels },
           });
+          return json(out);
         }
       }
 
@@ -2219,7 +2434,7 @@ const worker = {
             scopes,
           );
           const order = [...value, ...tail.map((d) => d.id)];
-          return json({
+          const out = {
             order,
             results: order.map((id, index) => ({ id, index })),
             provider,
@@ -2229,10 +2444,20 @@ const worker = {
             routing: tried,
             estimated_cost_usd: cost,
             query_id,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "rerank-luna",
+            sensitivity: sensitivityOf(b) || "internal",
+            model,
+            effort: LUNA_EFFORT,
+            cache: isCacheable(b) ? "MISS" : "BYPASS",
+            input: { query, documents: head },
+            output: { order },
           });
+          return json(out);
         } catch (e) {
           const order = docs.map((d) => d.id);
-          return json({
+          const out = {
             order,
             results: order.map((id, index) => ({ id, index })),
             provider: "deterministic-fallback",
@@ -2241,7 +2466,16 @@ const worker = {
             fallback: true,
             routing: [`openai:failed(${(e as Error).message.slice(0, 120)})`, "identity:ok"],
             estimated_cost_usd: 0,
+          };
+          queueSearchTrace(env, ctx, {
+            kind: "rerank-deterministic",
+            sensitivity: sensitivityOf(b) || "internal",
+            model: "identity",
+            effort: null,
+            input: { query, documents: head },
+            output: { order },
           });
+          return json(out);
         }
       }
 
