@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "f1ae7e8edda29c86f94b679154db375f24b21fd6"
+      "lastDeployedCommit": "0fb384322c304bccf24bcf815e2aa95bcec8bddb"
     },
     {
       "name": "github-ci",
@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "3bf30452ff91e09b427ba319443f967b09c2d792"
+      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "3bf30452ff91e09b427ba319443f967b09c2d792"
+      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
     },
     {
       "name": "fleet-hosted",
@@ -326,7 +326,7 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "5f16c1ac8a34b56e6d49352e97c23b6b9225ae5f"
+      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
     },
     {
       "name": "id-hosted-worker",
@@ -352,7 +352,7 @@
       "workflow": "id-nav-auto-release.yml",
       "address": "https://id-nav.developing-today.workers.dev",
       "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with ID_NAV_SERVICE_TOKEN from Fleet Secrets Door, verify secret and SNAPSHOTS bindings at 0%, promote after /version matches, and record the deployed commit. First deploy bootstraps via workflow; manual deploy/rollback uses id-nav-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "3bf30452ff91e09b427ba319443f967b09c2d792"
+      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
     },
     {
       "name": "id-mail",
