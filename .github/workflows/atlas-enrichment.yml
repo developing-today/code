@@ -94,7 +94,7 @@ jobs:
             --max-jobs "$MAX_JOBS" \
             --max-neurons-per-run 300 \
             --max-usd-per-run 0 \
-            --min-confidence 0.55 \
+            --min-confidence 0.30 \
             --raise-threshold 0.5 \
             $extra
       - name: Census after
