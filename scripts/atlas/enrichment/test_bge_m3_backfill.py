@@ -90,5 +90,11 @@ class TestShardMap(unittest.TestCase):
             self.assertNotIn(blocked, b.ELIGIBLE)
 
 
+class TestNeuronBudgetSlice(unittest.TestCase):
+    def test_shadow_slice_is_1000(self):
+        # Census F: shadow sample slice, not the old 3,000/day.
+        self.assertEqual(b.MAX_NEURON_BUDGET, 1000.0)
+
+
 if __name__ == "__main__":
     unittest.main()

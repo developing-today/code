@@ -6,4 +6,6 @@
 # `../../../examples/roc-web-wasm/ABI.md` (`web_*`), and
 # `../../../examples/roc-stdio/platform.roc` live in sibling platform
 # entrypoint modules.
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
+package [Game] { lib: "../../../examples/roc-world/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
+}

@@ -2113,6 +2113,10 @@ mod tests {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: None,
                 });
@@ -2124,6 +2128,10 @@ mod tests {
                     fg: 0,
                     bg: 0,
                     bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: false,
+                    opacity: None,
                     columns: 1,
                     token: None,
                 });

@@ -40,6 +40,7 @@ const ALLOWED_COMBAT_KEYS = new Set(["wins", "losses", "draws", "kills", "deaths
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const DESCRIPTOR_ID_RE = /^[a-z0-9][a-z0-9:._/-]{0,127}$/i;
 const BOARD_ID_RE = /^[a-z0-9][a-z0-9:._-]{0,127}$/i;
+const CANONICAL_BOARD_ID_RE = /^system:[a-z0-9-]+:cart:[a-z0-9-]+$/;
 const SYSTEM_ID_RE = /^(\*|[a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
 const VALID_DOMAINS = new Set(["ram", "storage", "register", "variable", "text"]);
@@ -3175,6 +3176,48 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
     (typeof adapter?.describe === "function" ? adapter.describe()?.display?.refreshHz : null);
   const targetHz = typeof descHz === "number" && Number.isFinite(descHz) && descHz > 0 ? descHz : 60;
 
+  let canonicalBoardId = null;
+  if (typeof adapter?.getCanonicalBoardId === "function") {
+    const rawCart =
+      typeof options.cartSlug === "string" && options.cartSlug.trim()
+        ? options.cartSlug.trim()
+        : typeof resolved.cartridgeId === "string" && resolved.cartridgeId.trim()
+          ? resolved.cartridgeId.trim()
+          : null;
+    if (rawCart) {
+      const slashIdx = rawCart.lastIndexOf("/");
+      const slug = slashIdx >= 0 ? rawCart.slice(slashIdx + 1) : rawCart;
+      if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+        try {
+          const resolvedBoard = adapter.getCanonicalBoardId(slug);
+          if (
+            typeof resolvedBoard === "string" &&
+            resolvedBoard.length > 0 &&
+            resolvedBoard.length <= 64 &&
+            CANONICAL_BOARD_ID_RE.test(resolvedBoard) &&
+            BOARD_ID_RE.test(resolvedBoard)
+          ) {
+            canonicalBoardId = resolvedBoard;
+          }
+        } catch {
+          canonicalBoardId = null;
+        }
+      }
+    }
+  }
+
+  let replayMetadata = null;
+  if (typeof adapter?.getReplayMetadata === "function") {
+    try {
+      const meta = adapter.getReplayMetadata();
+      if (isPlainObject(meta)) {
+        replayMetadata = deepFreezeValue(clonePlain(meta));
+      }
+    } catch {
+      replayMetadata = null;
+    }
+  }
+
   const lifecycle = resolved.lifecycle || {};
   const invariants = resolved.invariants || [];
   const fieldEntries = Object.entries(resolved.fields || {});
@@ -3525,6 +3568,7 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
       : null;
     return deepFreezeValue({
       descriptorId: resolved.descriptorId,
+      ...(canonicalBoardId ? { canonicalBoardId } : {}),
       valid,
       terminal,
       started,
@@ -3551,6 +3595,8 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
       descriptorId: resolved.descriptorId,
       descriptorSha256: resolved.descriptorSha256,
       systemId: resolved.systemId,
+      ...(canonicalBoardId ? { canonicalBoardId } : {}),
+      ...(replayMetadata ? { replayMetadata } : {}),
       valid,
       invariantViolations: invariantViolations.slice(),
       terminal,
@@ -3897,6 +3943,8 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
 
   return Object.freeze({
     descriptor: resolved,
+    canonicalBoardId,
+    replayMetadata,
     sample,
     finalize,
     getLiveHud,

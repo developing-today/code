@@ -15,4 +15,6 @@
 # `pkgs/id/apps/paper-comet/web/main.roc`, and
 # `pkgs/id/apps/paper-comet/stdio/main.roc`.
 
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
+package [Game] { lib: "../../../examples/roc-world/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
+}

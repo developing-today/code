@@ -779,8 +779,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
                 `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
               );
               assertCondition(
-                /Not an ID\/Roc app platform/i.test(cls.text),
-                `${url}: missing 'Not an ID/Roc app platform' disclosure in '${cls.text}'`,
+                /Not an ID(?:\/Roc)? app platform/i.test(cls.text),
+                `${url}: missing 'Not an ID app platform' disclosure in '${cls.text}'`,
               );
               assertCondition(
                 !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),

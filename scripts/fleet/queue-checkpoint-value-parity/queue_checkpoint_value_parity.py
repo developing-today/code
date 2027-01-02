@@ -210,7 +210,9 @@ def build_report(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    argparse.ArgumentParser(prog="queue_checkpoint_value_parity.py").parse_args(argv)
+    argparse.ArgumentParser(
+        prog="queue_checkpoint_value_parity.py", allow_abbrev=False
+    ).parse_args(argv)
     return argparse.Namespace()
 
 

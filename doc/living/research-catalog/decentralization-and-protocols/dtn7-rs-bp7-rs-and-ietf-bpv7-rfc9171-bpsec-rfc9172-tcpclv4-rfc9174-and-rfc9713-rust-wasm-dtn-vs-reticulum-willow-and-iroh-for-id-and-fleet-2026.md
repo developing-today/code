@@ -22,15 +22,16 @@ Within the Rust ecosystem, **`dtn7-rs`** ([`dtn7/dtn7-rs`](https://github.com/dt
 
 ## Standards Landscape (`RFC 9171`–`9174`, `RFC 9713` & EID Patterns)
 
-| Standard / Draft | Publication | Scope & Wire Contract |
-| --- | --- | --- |
-| **`RFC 9171`** (BPv7) | Jan 2022 | Standards Track CBOR-encoded bundle structure; immutable primary block (`source EID`, `destination EID`, creation timestamp, lifetime, control flags, CRC-16/CRC-32); `dtn://` and `ipn:` URI Endpoint IDs; bundle retention constraints & administrative status reports |
-| **`RFC 9172` & `RFC 9173`** (BPSec) | Jan 2022 | Per-block integrity (BIB) and confidentiality (BCB) security blocks with EID security-source identity and default cryptographic contexts |
-| **`RFC 9174`** (TCPCLv4) | Jan 2022 | Bidirectional TCP Convergence Layer with EID peer identity, session negotiation, and TLS support |
-| **`RFC 9713`** | Jan 2025 | IETF Standards Track update to `RFC 9171` |
-| **`draft-ietf-dtn-eid-pattern-04`** | Nov 2025 | Standardized Endpoint ID pattern matching for routing, ACLs, and BPSec policy rules across `dtn:` and `ipn:` schemes |
+| Standard / Draft                    | Publication | Scope & Wire Contract                                                                                                                                                                                                                                                    |
+| ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`RFC 9171`** (BPv7)               | Jan 2022    | Standards Track CBOR-encoded bundle structure; immutable primary block (`source EID`, `destination EID`, creation timestamp, lifetime, control flags, CRC-16/CRC-32); `dtn://` and `ipn:` URI Endpoint IDs; bundle retention constraints & administrative status reports |
+| **`RFC 9172` & `RFC 9173`** (BPSec) | Jan 2022    | Per-block integrity (BIB) and confidentiality (BCB) security blocks with EID security-source identity and default cryptographic contexts                                                                                                                                 |
+| **`RFC 9174`** (TCPCLv4)            | Jan 2022    | Bidirectional TCP Convergence Layer with EID peer identity, session negotiation, and TLS support                                                                                                                                                                         |
+| **`RFC 9713`**                      | Jan 2025    | IETF Standards Track update to `RFC 9171`                                                                                                                                                                                                                                |
+| **`draft-ietf-dtn-eid-pattern-04`** | Nov 2025    | Standardized Endpoint ID pattern matching for routing, ACLs, and BPSec policy rules across `dtn:` and `ipn:` schemes                                                                                                                                                     |
 
 ### Core BPv7 Wire Properties (`RFC 9171`)
+
 - **Immutable primary block**: Every bundle's primary block CBOR bytes MUST remain unchanged from creation to final delivery, enabling cryptographic verification across untrusted store-and-forward hops.
 - **Retention constraints & lifetime**: A bundle node cannot discard a bundle while any retention constraint is active; explicit deletion strips all retention constraints, and bundle lifetime bounds stale queue growth.
 - **Fragmentation & administrative records**: Control flags govern fragmentation (`is fragment`, `must not be fragmented`), user-app acknowledgment requests, and optional status reports (reception, forwarding, delivery, deletion).
@@ -38,12 +39,16 @@ Within the Rust ecosystem, **`dtn7-rs`** ([`dtn7/dtn7-rs`](https://github.com/dt
 ## Architecture of `dtn7-rs` & `bp7-rs`
 
 ### 1. `bp7-rs` — Pure-Rust CBOR Codec, FFI & WebAssembly
+
 [`dtn7/bp7-rs`](https://github.com/dtn7/bp7-rs) decouples `RFC 9171` CBOR serialization/deserialization from daemon networking so applications can embed BPv7 framing without running `dtnd`:
+
 - **Cross-language FFI**: Exposes C/C++, Node.js, and Flutter bindings alongside a CLI debug helper (`bp7`) for hex/raw encode/decode, payload export, and DTN time conversion.
 - **First-class `wasm32-*` (`wasm-pack`)**: Automatically builds JS/Wasm bindings (`--target web` or `--target nodejs`) exporting `new_std_bundle_now`, `encode_to_cbor`, `decode_from_cbor`, `bid_from_cbor`, `valid_cbor`, and metadata extractors (`sender`, `recipient`, `timestamp`, `payload`, `is_administrative_record`), enabling browser-native DTN agents (originating from the `B-DTN7` ICT-DM 2019 research lineage).
 
 ### 2. `dtn7-rs` (`dtnd`) — Modular Bundle Protocol Agent
+
 [`dtn7/dtn7-rs`](https://github.com/dtn7/dtn7-rs) implements the full Bundle Protocol Agent (`dtnd`) plus Unix-composable helper binaries (`dtnquery`, `dtnrecv`, `dtnsend`, `dtntrigger` for invoking external scripts on bundle arrival, plus `dtnecho2`/`dtnping` examples):
+
 - **Addressing**: Supports both human-readable `dtn://node1/incoming` and compact numeric `ipn:23.42` EIDs.
 - **Convergence Layer Adapters (CLAs)**: Ships **TCPCLv4 (`RFC 9174`)**, **Minimal TCP (`mtcp`)**, **HTTP push & HTTP pull** CLAs, **minimal UDP** (without extensions), and **IP neighborhood discovery**, plus an **external-process CLA interface** for custom transports (e.g., LoRa, BLE, or Iroh streams).
 - **Routing & Security**: Supports pluggable routing strategies (including **`epidemic`** flooding via `-r epidemic` and external-process routing plugins) and configurable **BPSec (`RFC 9172`)** integrity/confidentiality policies.
@@ -52,13 +57,13 @@ Within the Rust ecosystem, **`dtn7-rs`** ([`dtn7/dtn7-rs`](https://github.com/dt
 
 ## Comparison Against Cataloged Offline / P2P Protocols
 
-| Dimension | BPv7 + `dtn7-rs` / `bp7-rs` | Reticulum (`RNS 1.6.2`) + `LXMF` | Willow '25 + Meadowcap | Iroh + Automerge / Subduction |
-| --- | --- | --- | --- | --- |
-| **Primary model** | Store-and-forward message bundles (`RFC 9171`) | Delay-tolerant crypto mesh + propagation nodes | 3D range-based set reconciliation + capability ACLs | Direct QUIC P2P + CRDT document sync |
-| **Wire format & crypto** | CBOR + optional BPSec (`RFC 9172`) | Compact binary + mandatory E2E crypto & stamps | Verifiable slices (`BAB` / `Meadowcap`) | QUIC/TLS 1.3 + `BLAKE3` / `Keyhive` |
-| **Transport independence** | Pluggable CLAs (TCPCLv4, HTTP-pull, UDP, external) | Link-agnostic (LoRa, packet radio, serial, IP) | Transport-agnostic (`LCMUX`, drop format, Iroh) | QUIC + HTTP/relay fallback |
-| **Rust / Wasm / Android** | Rust (`MIT`/`Apache-2.0`), Wasm (`bp7-rs`), `dtn7-kotlin` | Python reference (+ Rust ports); Android via Sideband | Rust (`willow-rs`) + Go (`gomobile`) | Native Rust, Wasm, Android UniFFI |
-| **Maturity / Governance** | IETF Standards Track (`RFC 9171`/`9713`); `dtn7-rs` WIP | Active community OSS; non-IETF spec | Spec-first OSS (`Codeberg`) | Production Rust OSS (`n0` / Ink & Switch) |
+| Dimension                  | BPv7 + `dtn7-rs` / `bp7-rs`                               | Reticulum (`RNS 1.6.2`) + `LXMF`                      | Willow '25 + Meadowcap                              | Iroh + Automerge / Subduction             |
+| -------------------------- | --------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------- | ----------------------------------------- |
+| **Primary model**          | Store-and-forward message bundles (`RFC 9171`)            | Delay-tolerant crypto mesh + propagation nodes        | 3D range-based set reconciliation + capability ACLs | Direct QUIC P2P + CRDT document sync      |
+| **Wire format & crypto**   | CBOR + optional BPSec (`RFC 9172`)                        | Compact binary + mandatory E2E crypto & stamps        | Verifiable slices (`BAB` / `Meadowcap`)             | QUIC/TLS 1.3 + `BLAKE3` / `Keyhive`       |
+| **Transport independence** | Pluggable CLAs (TCPCLv4, HTTP-pull, UDP, external)        | Link-agnostic (LoRa, packet radio, serial, IP)        | Transport-agnostic (`LCMUX`, drop format, Iroh)     | QUIC + HTTP/relay fallback                |
+| **Rust / Wasm / Android**  | Rust (`MIT`/`Apache-2.0`), Wasm (`bp7-rs`), `dtn7-kotlin` | Python reference (+ Rust ports); Android via Sideband | Rust (`willow-rs`) + Go (`gomobile`)                | Native Rust, Wasm, Android UniFFI         |
+| **Maturity / Governance**  | IETF Standards Track (`RFC 9171`/`9713`); `dtn7-rs` WIP   | Active community OSS; non-IETF spec                   | Spec-first OSS (`Codeberg`)                         | Production Rust OSS (`n0` / Ink & Switch) |
 
 ## Failure Modes, Operational Risks & Limitations
 

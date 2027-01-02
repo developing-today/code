@@ -38,7 +38,7 @@ export function commandPad(id) {
   }
   switch (id) {
     case "tunnel-digger": return {
-      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["pump","Pump"],["wait","Wait"],["restart","Restart"]],
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["pump","Pump"],["wait","Wait"],["hint","Hint"],["undo","Undo"],["next","Next"],["restart","Restart"]],
       hint:"Move to dig. Use Pump when facing a burrower. (Keyboard: WASD, arrows, Space or P, period to wait.)",
     };
     case "chomper-maze": return {
@@ -46,11 +46,11 @@ export function commandPad(id) {
       hint:"Gather every crystal and dodge the sentry. (Keyboard: WASD, arrows, Space waits, R retries, Enter advances.)",
     };
     case "mind-map": return {
-      keys:[],
+      keys:[["add","Add"],["link","Link"],["rename","Rename"],["focus","Focus"],["undo","Undo"],["reset","Reset"],["help","Help"]],
       hint:"Try add trip R Plan a trip, then link trip Q. Rename and reparent use the node ID.",
     };
     case "sketch": return {
-      keys:[],
+      keys:[["rect","Rect"],["line","Line"],["circle","Circle"],["text","Text"],["undo","Undo"],["clear","Clear"],["help","Help"]],
       hint:"Try rect box 20 30, then undo box or copy new box. Other shapes are line, circle and text.",
     };
     case "chip8": return {
@@ -68,6 +68,7 @@ export function commandPad(id) {
     case "signal-circuit": return {
       keys:[["up","Up"],["left","Left"],["down","Down"],["right","Right"],
         ["wire","Wire"],["not","NOT"],["and","AND"],["or","OR"],["xor","XOR"],
+        ["split","Split"],["cross","Cross"],["nand","NAND"],["delay","Delay"],
         ["rot","Rotate"],["del","Delete"],["run","Run"]],
       hint:"Move with arrows or WASD. Place a wire or gate, then Run to check the truth table.",
     };

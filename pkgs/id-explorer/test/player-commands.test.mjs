@@ -238,7 +238,7 @@ test("Signal Circuit arrows and pad use guest commands and preserve typed placem
     }
   }
   const keys = commandPad(id).keys.map(([key]) => key);
-  assert.deepEqual(keys, ["up","left","down","right","wire","not","and","or","xor","rot","del","run"]);
+  assert.deepEqual(keys, ["up","left","down","right","wire","not","and","or","xor","split","cross","nand","delay","rot","del","run"]);
   for (const key of [...keys, "put 3 2 NOT e", "truth"]) assert.deepEqual(commands(id,key), [key]);
 });
 

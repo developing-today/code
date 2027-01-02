@@ -511,8 +511,8 @@ package [Consumer] {
         self.assertEqual(by_id["eights"]["run_replay_support"]["result_kind"], "match")
         self.assertFalse(by_id["default-view"]["run_replay_support"]["has_app_result"])
         self.assertIsNone(by_id["default-view"]["run_replay_support"]["result_kind"])
-        self.assertFalse(by_id["phpbb"]["run_replay_support"]["has_app_result"])
-        self.assertIsNone(by_id["phpbb"]["run_replay_support"]["result_kind"])
+        self.assertFalse(by_id["forums"]["run_replay_support"]["has_app_result"])
+        self.assertIsNone(by_id["forums"]["run_replay_support"]["result_kind"])
 
         # Oracle: missing receipts remain unverified rather than fabricated passes,
         # and native rows count only host:native receipts (never borrowed host:roc-world receipts).

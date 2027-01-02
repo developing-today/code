@@ -25,7 +25,7 @@
 //!   each named by sequence and by the participant's display name from
 //!   the snapshot.
 
-use id::world_presentation::WorldSurface;
+use id::world_presentation::{SemanticElement, SemanticNode, SemanticSurface, WorldSurface};
 use serde_json::Value;
 
 use crate::form;
@@ -77,12 +77,316 @@ impl Panels {
     }
 }
 
+/// Interactive native table view extracted from a `semantic/1` or `semantic/2`
+/// `<table>` element, supporting column sorting (`s`), filtering (`/`), and
+/// text search in the TUI document panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SemanticTableView {
+    /// Optional table title from `attrs.title`.
+    pub title: Option<String>,
+    /// Column header labels.
+    pub headers: Vec<String>,
+    /// Data rows (each aligned to `headers` where present).
+    pub rows: Vec<Vec<String>>,
+    /// Currently sorted column index, if any.
+    pub sort_col: Option<usize>,
+    /// Sort direction (`true` = ascending, `false` = descending).
+    pub sort_asc: bool,
+    /// Active case-insensitive substring filter query (toggled via `/`).
+    pub filter_query: String,
+    /// Active case-insensitive substring search query.
+    pub search_query: String,
+}
+
+impl SemanticTableView {
+    /// Extract the first `table` element from `surface`, if one exists.
+    #[must_use]
+    pub fn from_semantic(surface: &SemanticSurface) -> Option<Self> {
+        let table = find_first_table(&surface.root)?;
+        let title = table
+            .attrs
+            .get("title")
+            .and_then(Value::as_str)
+            .map(escape_free);
+        let mut headers = Vec::new();
+        let mut rows = Vec::new();
+
+        for child in &table.children {
+            let SemanticNode::Element(row_el) = child else {
+                continue;
+            };
+            if row_el.kind != "row" {
+                continue;
+            }
+            let mut is_header = false;
+            let mut cells = Vec::new();
+            for cell_node in &row_el.children {
+                let SemanticNode::Element(cell_el) = cell_node else {
+                    continue;
+                };
+                if cell_el.kind != "cell" {
+                    continue;
+                }
+                if cell_el.attrs.get("kind").and_then(Value::as_str) == Some("header") {
+                    is_header = true;
+                }
+                cells.push(escape_free(&collect_semantic_text(cell_el)));
+            }
+            if is_header && headers.is_empty() {
+                headers = cells;
+            } else if !cells.is_empty() {
+                rows.push(cells);
+            }
+        }
+
+        if headers.is_empty() && rows.is_empty() {
+            return None;
+        }
+        Some(Self {
+            title,
+            headers,
+            rows,
+            sort_col: None,
+            sort_asc: true,
+            filter_query: String::new(),
+            search_query: String::new(),
+        })
+    }
+
+    /// Cycle sort state across columns (`None` -> col 0 asc -> col 0 desc -> col 1 asc ...).
+    pub fn cycle_sort(&mut self) {
+        let col_count = self
+            .headers
+            .len()
+            .max(self.rows.iter().map(Vec::len).max().unwrap_or(0));
+        if col_count == 0 {
+            self.sort_col = None;
+            return;
+        }
+        match self.sort_col {
+            None => {
+                self.sort_col = Some(0);
+                self.sort_asc = true;
+            }
+            Some(col) if self.sort_asc => {
+                self.sort_col = Some(col);
+                self.sort_asc = false;
+            }
+            Some(col) if col + 1 < col_count => {
+                self.sort_col = Some(col + 1);
+                self.sort_asc = true;
+            }
+            Some(_) => {
+                self.sort_col = None;
+                self.sort_asc = true;
+            }
+        }
+    }
+
+    /// Set the active row filter query (case-insensitive substring match).
+    pub fn set_filter(&mut self, query: impl Into<String>) {
+        self.filter_query = escape_free(&query.into());
+    }
+
+    /// Set the active row search query (case-insensitive substring match).
+    pub fn set_search(&mut self, query: impl Into<String>) {
+        self.search_query = escape_free(&query.into());
+    }
+
+    /// Return rows matching both filter and search queries, ordered by `sort_col`.
+    #[must_use]
+    pub fn visible_rows(&self) -> Vec<&[String]> {
+        let filter_needle = self.filter_query.trim().to_lowercase();
+        let search_needle = self.search_query.trim().to_lowercase();
+        let mut matched: Vec<&[String]> = self
+            .rows
+            .iter()
+            .map(Vec::as_slice)
+            .filter(|row| {
+                let matches_filter = filter_needle.is_empty()
+                    || row
+                        .iter()
+                        .any(|cell| cell.to_lowercase().contains(&filter_needle));
+                let matches_search = search_needle.is_empty()
+                    || row
+                        .iter()
+                        .any(|cell| cell.to_lowercase().contains(&search_needle));
+                matches_filter && matches_search
+            })
+            .collect();
+
+        if let Some(col) = self.sort_col {
+            matched.sort_by(|a, b| {
+                let lhs = a.get(col).map_or("", String::as_str);
+                let rhs = b.get(col).map_or("", String::as_str);
+                let cmp = compare_table_cells(lhs, rhs);
+                if self.sort_asc { cmp } else { cmp.reverse() }
+            });
+        }
+        matched
+    }
+
+    /// Render the table into escape-free terminal lines honoring `unicode`.
+    #[must_use]
+    pub fn render_lines(&self, unicode: bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        let (h, v, corner) = if unicode {
+            ("─", "│", "┼")
+        } else {
+            ("-", "|", "+")
+        };
+        let (asc_mark, desc_mark) = if unicode { (" ▲", " ▼") } else { (" ^", " v") };
+        if let Some(title) = &self.title {
+            lines.push(format!("[Table: {title}]"));
+        }
+        let rows = self.visible_rows();
+        let col_count = self
+            .headers
+            .len()
+            .max(rows.iter().map(|r| r.len()).max().unwrap_or(0));
+        if col_count == 0 {
+            lines.push("(empty table)".to_owned());
+            return lines;
+        }
+        let mut header_labels: Vec<String> = (0..col_count)
+            .map(|idx| {
+                let base = self.headers.get(idx).cloned().unwrap_or_default();
+                if self.sort_col == Some(idx) {
+                    format!("{base}{}", if self.sort_asc { asc_mark } else { desc_mark })
+                } else {
+                    base
+                }
+            })
+            .collect();
+        let mut widths: Vec<usize> = header_labels
+            .iter()
+            .map(|lbl| lbl.chars().count().max(1))
+            .collect();
+        for row in &rows {
+            for (idx, cell) in row.iter().enumerate() {
+                if let Some(w) = widths.get_mut(idx) {
+                    *w = (*w).max(cell.chars().count());
+                }
+            }
+        }
+        if !self.headers.is_empty() {
+            let header_line: Vec<String> = header_labels
+                .drain(..)
+                .enumerate()
+                .map(|(idx, lbl)| format!("{lbl:width$}", width = widths[idx]))
+                .collect();
+            lines.push(header_line.join(&format!(" {v} ")));
+            let rule: Vec<String> = widths.iter().map(|&w| h.repeat(w)).collect();
+            lines.push(rule.join(&format!("{h}{corner}{h}")));
+        }
+        for row in &rows {
+            let row_line: Vec<String> = (0..col_count)
+                .map(|idx| {
+                    let cell = row.get(idx).map_or("", String::as_str);
+                    format!("{cell:width$}", width = widths[idx])
+                })
+                .collect();
+            lines.push(row_line.join(&format!(" {v} ")));
+        }
+        let mut status = format!(
+            "Table ({}/{} rows) [s:sort /:filter]",
+            rows.len(),
+            self.rows.len()
+        );
+        if !self.filter_query.is_empty() {
+            status.push_str(&format!(" filter=\"{}\"", self.filter_query));
+        }
+        if !self.search_query.is_empty() {
+            status.push_str(&format!(" search=\"{}\"", self.search_query));
+        }
+        lines.push(status);
+        lines
+    }
+}
+
+fn find_first_table(node: &SemanticNode) -> Option<&SemanticElement> {
+    let SemanticNode::Element(el) = node else {
+        return None;
+    };
+    if el.kind == "table" {
+        return Some(el);
+    }
+    for child in &el.children {
+        if let Some(found) = find_first_table(child) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn collect_semantic_text(el: &SemanticElement) -> String {
+    let mut parts = Vec::new();
+    if let Some(t) = &el.text
+        && !t.trim().is_empty()
+    {
+        parts.push(t.trim().to_owned());
+    }
+    for child in &el.children {
+        match child {
+            SemanticNode::TextFragment(t) if !t.trim().is_empty() => {
+                parts.push(t.trim().to_owned());
+            }
+            SemanticNode::Element(sub) => {
+                let sub_text = collect_semantic_text(sub);
+                if !sub_text.is_empty() {
+                    parts.push(sub_text);
+                }
+            }
+            SemanticNode::TextFragment(_) => {}
+        }
+    }
+    parts.join(" ")
+}
+
+/// Lower a [`SemanticSurface`] to escape-free terminal lines honoring
+/// `unicode` (`─`/`•` vs `-`/`*`).
+#[must_use]
+pub fn lower_semantic_terminal(surface: &SemanticSurface, unicode: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let rule_char = if unicode { "─" } else { "-" };
+    let bullet = if unicode { "•" } else { "*" };
+    if !surface.title.trim().is_empty() {
+        let title = escape_free(surface.title.trim());
+        let width = title.chars().count().clamp(4, 60);
+        lines.push(title);
+        lines.push(rule_char.repeat(width));
+    }
+    for raw_line in surface.text_projection().lines() {
+        let clean = escape_free(raw_line);
+        if lines.first().is_some_and(|first| first == &clean) {
+            continue;
+        }
+        if let Some(rest) = clean.strip_prefix("- ") {
+            lines.push(format!("{bullet} {rest}"));
+        } else {
+            lines.push(clean);
+        }
+    }
+    lines
+}
+
 /// Project a folded session onto the three panels.
 #[must_use]
 pub fn project(session: &Session) -> Panels {
+    project_with_caps(session, true, None)
+}
+
+/// Project a folded session onto the three panels honoring terminal `unicode`
+/// capability and any active [`SemanticTableView`].
+#[must_use]
+pub fn project_with_caps(
+    session: &Session,
+    unicode: bool,
+    table_view: Option<&SemanticTableView>,
+) -> Panels {
     Panels {
         selector: selector_lines(session),
-        document: document_lines(session),
+        document: document_lines_with_caps(session, unicode, table_view),
         chat: chat_lines(session),
         form_field_count: form::active(session).map_or(0, |form| form.fields.len()),
     }
@@ -162,6 +466,14 @@ pub fn selector_lines(session: &Session) -> Vec<String> {
 /// The room/document's lines.
 #[must_use]
 pub fn document_lines(session: &Session) -> Vec<String> {
+    document_lines_with_caps(session, true, None)
+}
+
+fn document_lines_with_caps(
+    session: &Session,
+    unicode: bool,
+    table_view: Option<&SemanticTableView>,
+) -> Vec<String> {
     let mut lines: Vec<String> = match session.view() {
         Some(view) => {
             let surface = view
@@ -169,6 +481,14 @@ pub fn document_lines(session: &Session) -> Vec<String> {
                 .filter(|surface| !surface.is_null())
                 .and_then(|surface| serde_json::from_value::<WorldSurface>(surface.clone()).ok());
             match surface {
+                Some(WorldSurface::Semantic(semantic)) => {
+                    let mut out = lower_semantic_terminal(&semantic, unicode);
+                    if let Some(table) = table_view {
+                        out.push(String::new());
+                        out.extend(table.render_lines(unicode));
+                    }
+                    out
+                }
                 Some(surface) => lines_of(&surface.text_projection()).collect(),
                 None => lines_of(view["data"].as_str().unwrap_or_default()).collect(),
             }
@@ -295,5 +615,146 @@ mod tests {
         assert_eq!(value_text(&serde_json::json!(42)), "42");
         let lines: Vec<String> = lines_of("first\nsecond\x07").collect();
         assert_eq!(lines, vec!["first".to_owned(), "second\u{FFFD}".to_owned()]);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn semantic_table_view_supports_sort_filter_search_and_ascii_fallback() {
+        let surface: SemanticSurface = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "title": "Leaderboard",
+            "root": {
+                "kind": "page",
+                "children": [
+                    {
+                        "kind": "table",
+                        "attrs": { "title": "Scores" },
+                        "children": [
+                            {
+                                "kind": "row",
+                                "children": [
+                                    { "kind": "cell", "attrs": { "kind": "header" }, "text": "Player" },
+                                    { "kind": "cell", "attrs": { "kind": "header" }, "text": "Score" }
+                                ]
+                            },
+                            {
+                                "kind": "row",
+                                "children": [
+                                    { "kind": "cell", "text": "Charlie" },
+                                    { "kind": "cell", "text": "100" }
+                                ]
+                            },
+                            {
+                                "kind": "row",
+                                "children": [
+                                    { "kind": "cell", "text": "Alice" },
+                                    { "kind": "cell", "text": "250" }
+                                ]
+                            },
+                            {
+                                "kind": "row",
+                                "children": [
+                                    { "kind": "cell", "text": "Bob" },
+                                    { "kind": "cell", "text": "50" }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            },
+            "actions": []
+        }))
+        .unwrap();
+
+        let mut table = SemanticTableView::from_semantic(&surface).unwrap();
+        assert_eq!(table.visible_rows().len(), 3);
+
+        // Sort col 0 ascending (Alice, Bob, Charlie).
+        table.cycle_sort();
+        assert_eq!(table.visible_rows()[0][0], "Alice");
+        assert_eq!(table.visible_rows()[2][0], "Charlie");
+
+        // Sort col 0 descending (Charlie, Bob, Alice).
+        table.cycle_sort();
+        assert_eq!(table.visible_rows()[0][0], "Charlie");
+
+        // Sort col 1 ascending numerically (50, 100, 250).
+        table.cycle_sort();
+        assert_eq!(table.visible_rows()[0][1], "50");
+        assert_eq!(table.visible_rows()[2][1], "250");
+
+        // Filter + search narrow rows cleanly.
+        table.set_filter("li");
+        assert_eq!(table.visible_rows().len(), 2); // Alice, Charlie
+        table.set_search("250");
+        assert_eq!(table.visible_rows().len(), 1);
+        assert_eq!(table.visible_rows()[0][0], "Alice");
+
+        let unicode_rendered = table.render_lines(true).join("\n");
+        assert!(unicode_rendered.contains('│'));
+        assert!(unicode_rendered.contains('▲'));
+
+        let ascii_rendered = table.render_lines(false).join("\n");
+        assert!(!ascii_rendered.contains('│'));
+        assert!(ascii_rendered.contains('|'));
+        assert!(ascii_rendered.contains('^'));
+
+        let lowered_ascii = lower_semantic_terminal(&surface, false).join("\n");
+        assert!(lowered_ascii.contains("-----------"));
+        assert!(!lowered_ascii.contains('─'));
+    }
+
+    #[test]
+    fn semantic_table_view_mixed_numeric_text_total_order_and_unicode_filter() {
+        let mut table = SemanticTableView {
+            title: Some("Mixed".to_owned()),
+            headers: vec!["Key".to_owned(), "Name".to_owned()],
+            rows: vec![
+                vec!["2".to_owned(), "Éclair".to_owned()],
+                vec!["10".to_owned(), "Café".to_owned()],
+                vec!["1a".to_owned(), "Brioche".to_owned()],
+                vec!["2".to_owned(), "Crème".to_owned()],
+                vec!["NaN".to_owned(), "Tart".to_owned()],
+                vec!["inf".to_owned(), "Flan".to_owned()],
+            ],
+            sort_col: Some(0),
+            sort_asc: true,
+            filter_query: String::new(),
+            search_query: String::new(),
+        };
+
+        // Strict total order: finite numbers first (2, 2, 10), then non-numeric text (1a, inf, NaN).
+        let asc: Vec<&str> = table.visible_rows().iter().map(|r| r[0].as_str()).collect();
+        assert_eq!(asc, vec!["2", "2", "10", "1a", "inf", "NaN"]);
+
+        table.sort_asc = false;
+        let desc: Vec<&str> = table.visible_rows().iter().map(|r| r[0].as_str()).collect();
+        assert_eq!(desc, vec!["NaN", "inf", "1a", "10", "2", "2"]);
+
+        // Unicode case-insensitive filter & search.
+        table.set_filter("éclair");
+        let filtered: Vec<&str> = table.visible_rows().iter().map(|r| r[1].as_str()).collect();
+        assert_eq!(filtered, vec!["Éclair"]);
+
+        table.set_filter("");
+        table.set_search("CAFÉ");
+        let searched: Vec<&str> = table.visible_rows().iter().map(|r| r[1].as_str()).collect();
+        assert_eq!(searched, vec!["Café"]);
+    }
+}
+
+fn compare_table_cells(lhs: &str, rhs: &str) -> std::cmp::Ordering {
+    let parse_finite = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    match (parse_finite(lhs), parse_finite(rhs)) {
+        (Some(l), Some(r)) => l
+            .total_cmp(&r)
+            .then_with(|| lhs.to_lowercase().cmp(&rhs.to_lowercase()))
+            .then_with(|| lhs.cmp(rhs)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => lhs
+            .to_lowercase()
+            .cmp(&rhs.to_lowercase())
+            .then_with(|| lhs.cmp(rhs)),
     }
 }

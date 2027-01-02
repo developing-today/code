@@ -84,3 +84,19 @@ expect match WallSeries.date_set({ ..rule, zone:"UTC", count:366 }, [minute(2028
     Err(TooManyDates) => Bool.True
     _ => Bool.False
 }
+
+# Half-hour spring gap: generated invalid local time is skipped before
+# COUNT, while the explicit gap uses the old standard offset.
+lord_howe = { ..rule, zone: "Australia/Lord_Howe", local_start: minute(2026,10,3,2,15) }
+expect match WallSeries.occurrences(lord_howe) {
+    Ok(rows) => List.map(rows, |r| r.start) == [minute(2026,10,2,15,45),minute(2026,10,4,15,15),minute(2026,10,5,15,15)]
+    Err(_) => Bool.False
+}
+expect match WallSeries.date_set(lord_howe, [minute(2026,10,4,2,15)], [lord_howe.local_start]) {
+    Ok(rows) => List.map(rows, |r| r.start) == [minute(2026,10,3,15,45),minute(2026,10,4,15,15),minute(2026,10,5,15,15)]
+    Err(_) => Bool.False
+}
+expect match WallSeries.occurrences({ ..lord_howe, local_start:minute(2026,4,4,1,45) }) {
+    Ok(rows) => List.map(rows, |r| r.start) == [minute(2026,4,3,14,45),minute(2026,4,4,14,45),minute(2026,4,5,15,15)]
+    Err(_) => Bool.False
+}

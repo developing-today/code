@@ -17,7 +17,7 @@ import time
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("measurement requires a dispatched GitHub Actions job")
     marker = "fleet-b5-noop-ok"

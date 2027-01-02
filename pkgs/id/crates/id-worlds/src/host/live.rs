@@ -247,7 +247,16 @@ pub(crate) async fn open_in_root_with_jurisdiction(
         }
         None => open_world(&dir, name, world_limits, runtime_limits, service).await,
     };
-    opened.with_context(|| format!("replaying world {name:?}"))
+    let (service, report) = opened.with_context(|| format!("replaying world {name:?}"))?;
+    let graph_services = std::sync::Arc::new(
+        crate::world_native::graph_services::OwnedGraphHostServices::for_world_dir(&dir, name)
+            .with_context(|| format!("opening graph index for world {name:?}"))?,
+    );
+    service
+        .world()
+        .attach_graph_services(Some(graph_services))
+        .await;
+    Ok((service, report))
 }
 
 /// Inspect `name` in the data root `root` that `file` describes, reading

@@ -2,6 +2,8 @@ import lib.RocNum
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # A chain is the ordered list of fresh blooms since the last deposit.
 # Three shifts: cumulative honey targets 10/24/40, tick limits 48/44/40.
@@ -15,6 +17,8 @@ import kit.Tape
 # Courses are seeds 0-9 (0/1 keep their exact legacy patrol/hive
 # phases); Next advances to the following course, Reset replays this one.
 Model : {
+    difficulty : Str,
+    refused_caps : List(Str),
     seed : U64,
     stage : U64,
     hearts : U64,
@@ -30,6 +34,8 @@ Model : {
     notice : Str,
     alert : Str,
     hints : U64,
+    paused : Bool,
+    endless_mode : Bool,
 }
 
 Game := {}.{
@@ -50,6 +56,8 @@ Game := {}.{
 
 init : U64 -> Model
 init = |seed| {
+    difficulty: "normal",
+    refused_caps: [],
     seed: seed % 10,
     stage: 1,
     hearts: 3,
@@ -65,16 +73,34 @@ init = |seed| {
     notice: "Fly B to * then meet H above",
     alert: ".",
     hints: 0,
+    paused: Bool.False,
+    endless_mode: Bool.False,
 }
 
 target : U64 -> U64
-target = |stage| if stage == 2 { 24 } else if stage == 3 { 40 } else { 10 }
+target = |stage|
+    if stage <= 1 { 10 }
+    else if stage == 2 { 24 }
+    else if stage == 3 { 40 }
+    else { 40 + (stage - 3) * 18 }
 
 limit : U64 -> U64
-limit = |stage| if stage == 2 { 44 } else if stage == 3 { 40 } else { 48 }
+limit = |stage|
+    if stage <= 1 { 48 }
+    else if stage == 2 { 44 }
+    else if stage == 3 { 40 }
+    else if stage < 8 { 40 - (stage - 3) * 2 }
+    else { 30 }
 
 beat_ms : U64 -> U64
-beat_ms = |stage| if stage == 2 { 400 } else if stage == 3 { 340 } else { 460 }
+beat_ms = |stage|
+    if stage <= 1 { 460 }
+    else if stage == 2 { 400 }
+    else if stage == 3 { 340 }
+    else {
+        drop = (stage - 3) * 20
+        if drop >= 140 { 200 } else { 340 - drop }
+    }
 
 flower : U64, U64 -> Bool
 flower = |x, y|
@@ -87,12 +113,12 @@ flowers : List(U64)
 flowers = [27, 30, 32, 34, 36, 54, 58, 60, 63, 69, 74]
 
 # The hive ping-pongs along row 0, x in 4..8: every 2 ticks on shifts
-# 1-2, every tick on shift 3. Odd seeds mirror its travel; courses
+# 1-2, every tick on shift 3+. Odd seeds mirror its travel; courses
 # 2-9 also phase-shift it (0/1 keep the legacy phase exactly).
 hive : U64, U64, U64 -> U64
 hive = |seed, stage, ticks| {
     offset = if seed < 2 { 0 } else { seed }
-    p = if stage == 3 { (ticks + offset) % 8 } else { (ticks / 2 + offset) % 8 }
+    p = if stage >= 3 { (ticks + offset) % 8 } else { (ticks / 2 + offset) % 8 }
     x = if p <= 4 { 4 + p } else { 12 - p }
     if seed % 2 == 0 { x } else { 12 - x }
 }
@@ -291,7 +317,7 @@ hint_key = |m| {
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") {
+    if m.phase != "in_progress" or m.paused or (m.ticks == 0 and m.pending == ".") {
         m
     } else {
         ticks = m.ticks + 1
@@ -316,10 +342,10 @@ tick = |m| {
         bonus =
             if cleared and ticks <= limit(m.stage) { m.bonus + 2 * (limit(m.stage) - ticks) }
             else { m.bonus }
-        advance = cleared and m.stage < 3
+        advance = cleared and (m.stage < 3 or m.endless_mode)
         phase =
             if sting and hearts == 0 { "stung" }
-            else if cleared and m.stage == 3 { "harvested" }
+            else if cleared and m.stage == 3 and !m.endless_mode { "harvested" }
             else if ticks == limit(m.stage) and !cleared { "dusk" }
             else { "in_progress" }
         alert_code =
@@ -371,6 +397,8 @@ canonical_exact = |key|
     else if key == "next" or key == "Next" or key == "NEXT" or key == "[next]" or key == "[Next]" or key == "new" or key == "New" or key == "NEW" or key == "[new]" or key == "[New]" or key == "[NEW]" or key == "[NEXT]" { "next" }
     else if key == "reset" or key == "Reset" or key == "RESET" or key == "[reset]" or key == "[Reset]" or key == "restart" or key == "Restart" or key == "RESTART" or key == "[restart]" or key == "[Restart]" or key == "[RESTART]" or key == "[RESET]" { "reset" }
     else if key == "tick" or key == "Tick" or key == "TICK" or key == "[tick]" or key == "[Tick]" or key == "step" or key == "Step" or key == "STEP" or key == "[step]" or key == "[Step]" or key == "[STEP]" or key == "[TICK]" { "tick" }
+    else if key == "p" or key == "P" or key == "pause" or key == "Pause" or key == "PAUSE" or key == "[pause]" or key == "[Pause]" { "pause" }
+    else if key == "resume" or key == "Resume" or key == "RESUME" or key == "[resume]" or key == "[Resume]" { "resume" }
     else { "" }
 
 # Surrounding whitespace from a text box is not a different command.
@@ -431,6 +459,7 @@ danger_lines = |m| {
 button_row : Model -> Str
 button_row = |m|
     if m.phase != "in_progress" { "[Hint] [Next] [Reset]" }
+    else if m.paused { "[Resume] [Reset]" }
     else if m.hints >= hint_budget { "[W] [A] [S] [D] [Hover] [Tick] [Reset]" }
     else { "[W] [A] [S] [D] [Hover] [Hint] [Tick] [Reset]" }
 
@@ -453,22 +482,74 @@ view = |m| {
     goal = "GOAL: bank ${target(m.stage).to_str()} honey before dusk (shifts 10/24/40); chain fresh blooms (*) and dock at H; unused beats bank bonus"
     shift_note =
         if m.stage == 2 { "Shift 2: a second wasp pair joins; dusk comes sooner" }
-        else if m.stage == 3 { "Shift 3: H steps every beat; dusk comes soonest" }
+        else if m.stage >= 3 { "Shift ${m.stage.to_str()}: H steps every beat; dusk comes soonest (${beat_ms(m.stage).to_str()}ms)" }
         else { "Shift 1: one wasp pair patrols; H steps every 2 beats" }
     danger_text = danger_lines(m)
     # A fresh shift (start, or just cleared) is paused: the clock will
     # not move until a move is queued or [Tick] starts it hovering.
     queued =
-        if m.phase == "in_progress" and m.ticks == 0 and m.pending == "." { "Paused - queue a direction/[Hover] or press [Tick] to start the beat" }
+        if m.paused { "PAUSED - press [p] or resume to continue" }
+        else if m.phase == "in_progress" and m.ticks == 0 and m.pending == "." { "Paused - queue a direction/[Hover] or press [Tick] to start the beat" }
         else if m.pending == "." { "Hover (default)" }
         else { dir_word(m.pending) }
     buttons_text = button_row(m)
     hints_left = if m.hints < hint_budget { hint_budget - m.hints } else { 0 }
-    "HONEY RUN  Course ${m.seed.to_str()}  Shift ${m.stage.to_str()}/3  Honey ${m.honey.to_str()}/${target(m.stage).to_str()}  ${score(m).to_str()} pts  Grade ${grade(m)}\n${goal}\n${shift_note}\n${grid}\nB bee  H hive  h hive next beat  @ docked  * fresh  - spent  ! wasp  = hive path\nChain ${chain.to_str()}  Pollen ${load.to_str()}  Dusk in ${left.to_str()}  Hearts ${m.hearts.to_str()}  Hints ${hints_left.to_str()} left (-${hint_cost.to_str()} pts each)\n${danger_text}${feedback_label(m)}: ${m.notice}\nQueued: ${queued}\nButtons: ${buttons_text}"
+    shift_label = if m.endless_mode { "Wave ${m.stage.to_str()} [ENDLESS]" } else { "Shift ${m.stage.to_str()}/3" }
+    pause_tag = if m.paused { "  [PAUSED]" } else { "" }
+    "HONEY RUN  Course ${m.seed.to_str()}  ${shift_label}  Honey ${m.honey.to_str()}/${target(m.stage).to_str()}  ${score(m).to_str()} pts  Grade ${grade(m)}${pause_tag}\n${goal}\n${shift_note}\n${grid}\nB bee  H hive  h hive next beat  @ docked  * fresh  - spent  ! wasp  = hive path\nChain ${chain.to_str()}  Pollen ${load.to_str()}  Dusk in ${left.to_str()}  Hearts ${m.hearts.to_str()}  Hints ${hints_left.to_str()} left (-${hint_cost.to_str()} pts each)\n${danger_text}${feedback_label(m)}: ${m.notice}\nQueued: ${queued}\nButtons: ${buttons_text}"
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.stage)
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = score(m).to_str()
     honey = m.honey.to_str()
     stage = m.stage.to_str()
@@ -502,16 +583,64 @@ next_course = |m| (m.seed + 1) % 10
 # hint past the budget are refused with no charge and no state change
 # beyond the ERROR line. Terminal Hint guidance is free. A manual
 # Tick steps the queued beat and starts a paused shift by hovering; a clock tick leaves a paused shift idle.
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps, difficulty: m0.difficulty }
+        }
+    } else {
+        match id_parse_diff_cmd(ev) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps, difficulty: m.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| {
     trimmed = Str.trim(key)
     canon = canonical(trimmed)
     # The clock is checked before the size cap: a time.tick payload
     # carrying extra host metadata is still the clock, not an unknown
     # command, however long it is.
-    if trimmed == "time.tick" or clock(trimmed) { tick(m) }
+    if trimmed == "time.tick" or clock(trimmed) { if m.paused { m } else { tick(m) } }
     else if List.len(Str.to_utf8(trimmed)) > 512 { with_alert(m, "i") }
     else if canon == "reset" { init(m.seed) }
+    else if Cohort.is_endless_cmd(trimmed) {
+        { ..m, endless_mode: Bool.True, notice: "Endless mode active: shifts escalate forever!" }
+    }
+    else if canon == "pause" or canon == "resume" {
+        if m.phase != "in_progress" { with_alert(m, "t") }
+        else if canon == "resume" or m.paused { { ..m, paused: Bool.False, notice: "Resumed" } }
+        else { { ..m, paused: Bool.True, notice: "PAUSED - press [p] or resume to continue" } }
+    }
+    else if m.paused { { ..m, notice: "PAUSED - press [p] or resume to continue" } }
     else if canon == "next" {
         if m.phase == "in_progress" { with_alert(m, "n") } else { init(next_course(m)) }
     }
@@ -537,8 +666,11 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
+    if m.phase != "in_progress" or m.paused or (m.ticks == 0 and m.pending == ".") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${beat_ms(m.stage).to_str()}\"],\"requests\":[]}" }
 
 # Canonical replay has a version tag, course digit, queued key, the
@@ -551,8 +683,97 @@ wants = |m|
 # against their own formats, and re-snapshot as H3. Legacy
 # single-shift tapes replay under the three-shift rules: the old
 # harvest route now clears shift 1 and continues into shift 2.
+base_snapshot : Model -> Str
+base_snapshot = |m| "H3${m.seed.to_str()}${m.pending}${m.alert}${m.hints.to_str()}${m.tape}"
+
 snapshot : Model -> Str
-snapshot = |m| "H3${m.seed.to_str()}${m.pending}${m.alert}${m.hints.to_str()}${m.tape}"
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| {
+    s0 = base_snapshot(m)
+    s1 = if m.endless_mode { "${s0}|endless" } else { s0 }
+    if m.paused { "${s1}|paused" } else { s1 }
+}
 
 h2_snapshot : Model -> Str
 h2_snapshot = |m| "H2${m.seed.to_str()}${m.pending}${m.alert}${m.tape}"
@@ -637,8 +858,19 @@ code_ok = |m, code|
     else { Bool.False }
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
+    was_paused = Str.ends_with(text, "|paused")
+    no_pause = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    was_endless = Str.ends_with(no_pause, "|endless")
+    core = if was_endless { Str.drop_suffix(no_pause, "|endless") } else { no_pause }
+    bytes = Str.to_utf8(core)
     if List.len(bytes) < 4 or List.len(bytes) > 140 {
         init(0)
     } else {
@@ -655,12 +887,12 @@ restore = |text| {
         if version == "H1" {
             played = play(init(seed), RocText.text_of(List.drop_first(bytes, 4)))
             candidate = queue(played, pending_key)
-            if legacy_snapshot(candidate) == text { candidate } else { fallback }
+            if legacy_snapshot(candidate) == core { candidate } else { fallback }
         } else if version == "H2" and List.len(bytes) >= 5 {
             alert_code = RocText.text_of(List.sublist(bytes, { start: 4, len: 1 }))
             played2 = play(init(seed), RocText.text_of(List.drop_first(bytes, 5)))
             candidate2 = with_alert(queue(played2, pending_key), alert_code)
-            if code_ok(candidate2, alert_code) and h2_snapshot(candidate2) == text { candidate2 }
+            if code_ok(candidate2, alert_code) and h2_snapshot(candidate2) == core { candidate2 }
             else { fallback }
         } else if version == "H3" and List.len(bytes) >= 6 {
             alert3 = RocText.text_of(List.sublist(bytes, { start: 4, len: 1 }))
@@ -668,9 +900,10 @@ restore = |text| {
                 Ok(n) => n
                 Err(_) => 0
             }
-            played3 = play(init(seed), RocText.text_of(List.drop_first(bytes, 6)))
-            candidate3 = with_alert({ ..queue(played3, pending_key), hints: hints_used }, alert3)
-            if code_ok(candidate3, alert3) and snapshot(candidate3) == text { candidate3 }
+            base_init = { ..init(seed), endless_mode: was_endless }
+            played3 = play(base_init, RocText.text_of(List.drop_first(bytes, 6)))
+            candidate3 = with_alert({ ..queue(played3, pending_key), hints: hints_used, paused: was_paused and played3.phase == "in_progress" }, alert3)
+            if code_ok(candidate3, alert3) and base_snapshot(candidate3) == core { candidate3 }
             else { fallback }
         } else if version == "H1" or version == "H2" or version == "H3" {
             fallback
@@ -912,4 +1145,76 @@ expect {
     and update(course9_dusk, 0, "[Next]") == init(0)
     and update(course9_dusk, 0, "[Reset]") == init(9)
     and restore(snapshot(course9_dusk)) == course9_dusk
+}
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started_m = update(update(init(0), 1, "w"), 0, "time.tick")
+    paused = update(started_m, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":460,\"now\":460}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":460,\"now\":920}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.ticks == paused.ticks
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).ticks == paused.ticks
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.ticks == resumed.ticks + 1
+}
+
+# Endless mode escalates past shift 3 into wave 4+ preserving honey, bonus, and hearts while tightening limits & beat_ms.
+expect {
+    em = update(init(0), 1, "endless")
+    at_shift3 = { ..em, stage: 3, honey: 38, bonus: 120, hearts: 3, x: 5, y: 1, blooms: [27, 30], ticks: 10, pending: "w" }
+    # Dock on hive at tick 11: hive(0, 3, 11) = 7, so place bee at x=7, y=1 moving up.
+    ready = { ..at_shift3, x: hive(0, 3, 11), y: 1 }
+    next_wave = tick(ready)
+    next_wave.phase == "in_progress"
+    and next_wave.stage == 4
+    and next_wave.honey > ready.honey
+    and score(next_wave) > score(ready)
+    and next_wave.hearts == 3
+    and beat_ms(next_wave.stage) < beat_ms(3)
+    and limit(next_wave.stage) < limit(3)
+    and target(next_wave.stage) > target(3)
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:300 in wants without crashing,
+# and selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:300\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

@@ -12,10 +12,22 @@ import { setup, sha } from "./release-fixture.mjs";
 
 test("built-in form demos contain only the publisher's examples for browser apps", async () => {
   const registry = JSON.parse(await readFile("src/packaged.json"));
+  const localPresets = new Set([
+    "issue-board",
+    "sticky-didit",
+    "irc",
+    "lounge",
+    "vault",
+    "workspace-pages",
+    "forums",
+    "microblog",
+    "photo-feed",
+    "guildhall-frontier",
+  ]);
   for (const id of Object.keys(tools)) {
     assert.equal(registry.filter(x => x.id === id && !x.service).length, 1, id);
     const { seed, actions } = formDemo(id);
-    assert.equal(seed, ["jira", "sticky-didit"].includes(id) ? "18446744073709551615" : "13", id);
+    assert.equal(seed, localPresets.has(id) ? "18446744073709551615" : "13", id);
     assert.ok(actions.length > 0 && actions.length <= 1024, id);
     for (const action of actions) {
       assert.equal(action.op, "input");
@@ -32,7 +44,8 @@ test("built-in form demos contain only the publisher's examples for browser apps
   assert.deepEqual(words("laundry-symbols"), ["decode wash40 nobleach tumblelow ironlow"]);
   assert.deepEqual(words("mind-map").map(x => JSON.parse(x).kind), ["AddCrossLink", "Rename"]);
   assert.deepEqual(words("sketch").map(x => JSON.parse(x).kind), ["AddShape", "CopyOwnStroke"]);
-  assert.deepEqual(words("jira").map(x => JSON.parse(x).title), ["Plan a trip"]);
+  assert.equal(JSON.parse(words("issue-board")[0]).title, "Plan a trip");
+  assert.deepEqual(words("issue-board").slice(1), ["move 1 backlog", "list"]);
 });
 
 test("catalog metadata cannot replace admission or the selected artifact", async t => {

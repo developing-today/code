@@ -75,7 +75,7 @@ horde-vanguard 3080192 # measured 2759178 bytes, 2026-12-25
 html-viewer 655360 # measured 541558 bytes, 2026-12-25
 http-request-craft 720896 # measured 624120 bytes, 2026-12-25
 image-viewer 524288 # measured 437144 bytes, 2026-12-25
-jira 851968 # measured 719200 bytes, 2026-12-28
+issue-board 851968 # measured 719200 bytes, 2026-12-28
 jwt-inspect 786432 # measured 637266 bytes, 2026-12-25
 kakuro 524288 # measured 432846 bytes, 2026-12-25
 killer-sudoku 524288 # measured 460389 bytes, 2026-12-25
@@ -99,7 +99,7 @@ pacifism 1441792 # measured 1275653 bytes, 2026-12-25
 paint-plan 655360 # measured 540095 bytes, 2026-12-25
 password-entropy 524288 # measured 429591 bytes, 2026-12-25
 pet-feeding-calc 851968 # measured 740798 bytes, 2026-12-25
-phpbb 851968 # measured 759495 bytes, 2026-12-25
+forums 851968 # measured 759495 bytes, 2026-12-25
 pipe-puzzle 524288 # measured 428359 bytes, 2026-12-25
 pool-chemistry 589824 # measured 488990 bytes, 2026-12-25
 power-cost 655360 # measured 556819 bytes, 2026-12-25
@@ -137,7 +137,7 @@ tetromino-well 524288 # measured 417781 bytes, 2026-12-25
 tile-grout-calc 786432 # measured 660217 bytes, 2026-12-25
 timers 524288 # measured 449367 bytes, 2026-12-23
 trip-cost 786432 # measured 668275 bytes, 2026-12-25
-twitter 524288 # measured 451916 bytes, 2026-12-25
+microblog 524288 # measured 451916 bytes, 2026-12-25
 tyre-size-compare 720896 # measured 600198 bytes, 2026-12-25
 ups-runtime 655360 # measured 539444 bytes, 2026-12-25
 url-codec 655360 # measured 539000 bytes, 2026-12-26
@@ -153,7 +153,7 @@ sonar-hunt 524288 # measured 443936 bytes, 2026-12-25
 unit-price 655360 # measured 578201 bytes, 2026-12-26
 diff-patch-view 589824 # measured 500866 bytes, 2026-12-25
 pair-paths 524288 # measured 446418 bytes, 2026-12-25
-pastebin-snippet 655360 # measured 571225 bytes, 2026-12-25
+snippet-share 655360 # measured 571225 bytes, 2026-12-25
 semver-range 589824 # measured 507724 bytes, 2026-12-25
 sheets 720896 # measured 614061 bytes, 2026-12-26
 stix-slice 589824 # measured 508834 bytes, 2026-12-25
@@ -161,6 +161,6 @@ subnet-cidr 720896 # measured 628996 bytes, 2026-12-25
 text-counter 655360 # measured 551753 bytes, 2026-12-25
 checkers 458752 # measured 414632 bytes, 2026-12-25
 lexicon-ledger 524288 # measured 438318 bytes, 2026-12-25
-instagram 458752 # measured 416894 bytes, 2026-12-25
+photo-feed 458752 # measured 416894 bytes, 2026-12-25
 signal-circuit 2031616 # measured 1746439 bytes, 2026-12-31
 mirror-vault 458752 # measured 410093 bytes, 2026-12-31

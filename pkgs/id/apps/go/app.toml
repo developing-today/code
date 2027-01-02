@@ -2,7 +2,7 @@
 id = "go"
 name = "Go"
 version = "0.1.0"
-description = "A two-player Roc world Go game on a 9x9 board."
+description = "A two-player Go game on a 9x9 board."
 primary_genre = "board"
 genres = ["board", "strategy"]
 

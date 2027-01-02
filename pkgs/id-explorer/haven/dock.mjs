@@ -54,7 +54,7 @@ export function setupDock(pets,goods) {
     $("puzzle").href="../signal/?dock="+dock;
     $("planner").href="../crew/?dock="+dock;
     $("chat").href="/try/player/?app=irc&room=haven-"+dock;
-    $("forum").href="/try/player/?app=phpbb&room=haven-"+dock;
+    $("forum").href="/try/player/?app=forums&room=haven-"+dock;
     $("chat").hidden=$("forum").hidden=$("refresh").hidden=$("invite").hidden=!online;
   }
   for(let n=1;n<=lastDock;n++) $("number").add(new Option("Dock "+n,n));

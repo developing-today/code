@@ -3,6 +3,7 @@ import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
+import primitives.Cohort
 
 ## Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds the
 ## digits 1 to 9 once each.
@@ -249,18 +250,58 @@ candidates_at = |m, i| {
     U64.bitwise_xor(all_digits, U64.bitwise_and(used, all_digits))
 }
 
+popcount_acc : U64, U64 -> U64
+popcount_acc = |mask, n| if mask == 0 { n } else { popcount_acc(U64.bitwise_and(mask, mask - 1), n + 1) }
+
 popcount : U64 -> U64
-popcount = |mask| List.fold(digit_list, 0, |n, d| if U64.bitwise_and(mask, bit(d)) != 0 { n + 1 } else { n })
+popcount = |mask| popcount_acc(mask, 0)
 
 digit_list : List(U64)
 digit_list = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+all_cells : List(U64)
+all_cells = RocList.range(0, 81)
+
+## True if any row, column or 3x3 box contains a duplicate nonzero digit.
+has_conflict_at : List(U64), Masks, U64 -> Bool
+has_conflict_at = |grid, m, i| {
+    if i >= 81 {
+        Bool.False
+    } else {
+        v = List.get(grid, i) ?? 0
+        if v == 0 {
+            has_conflict_at(grid, m, i + 1)
+        } else {
+            b = bit(v)
+            r = i / 9
+            c = i % 9
+            bx = box_of(i)
+            rm = List.get(m.rows, r) ?? 0
+            cm = List.get(m.cols, c) ?? 0
+            bm = List.get(m.boxes, bx) ?? 0
+            if U64.bitwise_and(rm, b) != 0 or U64.bitwise_and(cm, b) != 0 or U64.bitwise_and(bm, b) != 0 {
+                Bool.True
+            } else {
+                next_m = {
+                    rows: RocList.replace_at(m.rows, r, U64.bitwise_or(rm, b)),
+                    cols: RocList.replace_at(m.cols, c, U64.bitwise_or(cm, b)),
+                    boxes: RocList.replace_at(m.boxes, bx, U64.bitwise_or(bm, b)),
+                }
+                has_conflict_at(grid, next_m, i + 1)
+            }
+        }
+    }
+}
+
+has_conflict : List(U64) -> Bool
+has_conflict = |grid| has_conflict_at(grid, { rows: List.repeat(0, 9), cols: List.repeat(0, 9), boxes: List.repeat(0, 9) }, 0)
 
 ## How many solutions the grid has, counting no further than `cap`.
 ## Backtracking on the empty cell with the fewest candidates. A grid whose
 ## digits already clash has none; checking that first keeps the search from
 ## exhausting every completion before the final check could reject it.
 count_solutions : List(U64), U64 -> U64
-count_solutions = |grid, cap| if List.is_empty(conflicts(grid)) { count_with(grid, used_masks(grid), cap) } else { 0 }
+count_solutions = |grid, cap| if !has_conflict(grid) { count_with(grid, used_masks(grid), cap) } else { 0 }
 
 Masks : { rows : List(U64), cols : List(U64), boxes : List(U64) }
 
@@ -271,29 +312,43 @@ with_digit = |m, i, d| {
     { rows: or_at(m.rows, i / 9), cols: or_at(m.cols, i % 9), boxes: or_at(m.boxes, box_of(i)) }
 }
 
+BestCell : { idx : U64, cand : U64, n : U64 }
+
+find_best : List(U64), Masks, U64, BestCell -> BestCell
+find_best = |grid, m, i, acc| {
+    if i >= 81 or acc.n <= 1 {
+        acc
+    } else if (List.get(grid, i) ?? 0) != 0 {
+        find_best(grid, m, i + 1, acc)
+    } else {
+        cand = candidates_at(m, i)
+        k = popcount(cand)
+        next = if k < acc.n { { idx: i, cand, n: k } } else { acc }
+        find_best(grid, m, i + 1, next)
+    }
+}
+
 count_with : List(U64), Masks, U64 -> U64
 count_with = |grid, m, cap| {
-    best = List.fold(RocList.range(0, 81), { idx: no_cell, cand: 0, n: 10 }, |acc, i| {
-        if acc.n <= 1 or (List.get(grid, i) ?? 0) != 0 {
-            acc
-        } else {
-            cand = candidates_at(m, i)
-            k = popcount(cand)
-            if k < acc.n { { idx: i, cand, n: k } } else { acc }
-        }
-    })
+    best = find_best(grid, m, 0, { idx: no_cell, cand: 0, n: 10 })
     if best.idx == no_cell {
-        if grid_valid(grid) { 1 } else { 0 }
+        1
     } else if best.n == 0 {
         0
     } else {
-        List.fold(digit_list, 0, |total, d| {
-            if total >= cap or U64.bitwise_and(best.cand, bit(d)) == 0 {
-                total
-            } else {
-                total + count_with(RocList.replace_at(grid, best.idx, d), with_digit(m, best.idx, d), cap - total)
-            }
-        })
+        count_branch(grid, m, best.idx, best.cand, 1, cap, 0)
+    }
+}
+
+count_branch : List(U64), Masks, U64, U64, U64, U64, U64 -> U64
+count_branch = |grid, m, idx, cand, d, cap, total| {
+    if d > 9 or total >= cap {
+        total
+    } else if U64.bitwise_and(cand, bit(d)) == 0 {
+        count_branch(grid, m, idx, cand, d + 1, cap, total)
+    } else {
+        found = count_with(RocList.replace_at(grid, idx, d), with_digit(m, idx, d), cap - total)
+        count_branch(grid, m, idx, cand, d + 1, cap, total + found)
     }
 }
 
@@ -318,11 +373,11 @@ conflicted = |cells, i| {
 }
 
 conflicts : List(U64) -> List(U64)
-conflicts = |cells| List.keep_if(RocList.range(0, 81), |i| conflicted(cells, i))
+conflicts = |cells| List.keep_if(all_cells, |i| conflicted(cells, i))
 
 ## Every cell filled and no unit repeats a digit.
 grid_valid : List(U64) -> Bool
-grid_valid = |cells| List.all(cells, |v| v >= 1 and v <= 9) and List.is_empty(conflicts(cells))
+grid_valid = |cells| List.all(cells, |v| v >= 1 and v <= 9) and !has_conflict(cells)
 
 ## ---- moves -----------------------------------------------------------------------
 
@@ -385,7 +440,16 @@ update = |model, _player, raw| {
         args = if cmd == "" { [] } else { Str.split_on(cmd, " ") }
         head = alias_of(List.get(args, 0) ?? "")
         n = List.len(args)
-        if head == "" {
+        if head == "difficulty" and n == 2 {
+            raw_d = List.get(args, 1) ?? ""
+            match Cohort.parse_difficulty(raw_d) {
+                Ok(d) => {
+                    lvl = if d == "easy" { 1 } else if d == "hard" or d == "insane" or d == "expert" { 3 } else { 2 }
+                    update(model, 0, "new ${model.seed.to_str()} ${level_name(lvl)}")
+                }
+                Err(_) => reject_with(model, "difficulty expects easy, normal, or hard")
+            }
+        } else if head == "" {
             reject_with(model, "Empty input: type help for commands, or press a button below.")
         } else if head == "help" {
             if n == 1 { reject_with(model, help_text) } else { reject_with(model, "help takes no arguments - type just: help") }
@@ -828,7 +892,10 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the player's digits and notes, and
 ## which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |model| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.level == 1 { "easy" } else if m.level >= 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -1265,4 +1332,17 @@ expect {
     quit_game = update(g, 0, "q")
     nxt.seed == 10 and nxt.level == 3
     and same_board(update(quit_game, 0, "restart"), g)
+}
+
+# Oracle: Dynamic Cohort reflects live sudoku difficulty (easy/medium/hard) in records() cohort fields.
+expect {
+    m_easy = update(init(0), 1, "difficulty easy")
+    m_norm = update(init(0), 1, "difficulty normal")
+    m_hard = update(init(0), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

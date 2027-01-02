@@ -514,7 +514,7 @@ const fixtures=read=>floor({read,catalog:[{id:'',title:''}]}).objects
 const OCCLUDER_KINDS=new Set(['wall','shutter','locked'])
 const OBSTACLE_KINDS=new Set([
   'wall','shutter','locked','desk','table','cards','bar','pool','chess','fridge',
-  'crt','cabinet','shelf','sink','shop','jukebox','music','button','fire','lamp','plant','window',
+  'crt','cabinet','shelf','sink','shop','jukebox','music','button','fire','lamp','plant','window','net_panel',
 ])
 function spatialMap(read,objects,kindSet) {
   const obstacles=objects.filter(o=>kindSet.has(o.kind))

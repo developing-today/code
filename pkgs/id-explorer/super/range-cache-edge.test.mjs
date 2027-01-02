@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {blake3Hex} from '../graph/blake3.mjs'
 import {writeSegments} from './segments.mjs'
 import {rangeCache} from './range-cache.mjs'
 
-const digest = bytes => 'content/raw-blake3-256.' + createHash('sha256').update(bytes).digest('hex')
+const enc = new TextEncoder()
+const digest = bytes => 'content/raw-blake3-256.' + blake3Hex(bytes instanceof Uint8Array ? bytes : enc.encode(String(bytes)))
 const graph = {
   digest,
   descriptor: o => digest(JSON.stringify(o)),

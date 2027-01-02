@@ -72,14 +72,14 @@ Upstream CNCF Harbor is Apache-2.0, but commercial downstream distributions (suc
 
 ## 4. Comparative Decision Matrix
 
-| Dimension | Zot `v2.1.24` (CNCF Sandbox) | Harbor `v2.16.0` (CNCF Graduated) | Spegel (Cluster Mirror) |
-| --- | --- | --- | --- |
-| **Runtime Footprint** | Single static Go binary (`zot` or `zot-minimal`) | Multi-service stack (Distribution + PostgreSQL + Redis + Core + Jobservice + Trivy) | Stateless DaemonSet per K8s node |
-| **Storage Layout** | Strict OCI Image Layout (local FS, S3/R2, GCS, Azure) | CNCF Distribution backend + PostgreSQL metadata | Ephemeral node `containerd` content store |
-| **AuthZ & Identity** | Native RBAC + **CEL policies** (`v2.1.17`), OIDC, WIF (Apache-2.0) | Multi-tenant projects, custom project roles (`v2.16`), OIDC/LDAP, Robot Accounts | None (cluster-internal pull-through cache) |
-| **Supply-Chain & Scanning** | Built-in Trivy CVE + SBOM (`v2.1.18`), Cosign v3 + Notation referrers | Pluggable Trivy adapter, Cosign/Notation, policy gates, audit logs | Preserves upstream digests; no independent scanning |
-| **Blob Egress Optimization** | `storage.redirectBlobURL` signed-URL redirects + `sendfile` | Proxy cache (`v2.16` rewrite) + Dragonfly/Kraken P2P integration | Cluster-local P2P layer sharing |
-| **Best Fit** | Homelab, edge sites, lean `fleet` clusters, R2-backed OCI store | Large multi-tenant orgs needing UI, audit, and project quotas | Accelerating pulls inside 3+ node Talos/bare-metal K8s |
+| Dimension                    | Zot `v2.1.24` (CNCF Sandbox)                                          | Harbor `v2.16.0` (CNCF Graduated)                                                   | Spegel (Cluster Mirror)                                |
+| ---------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| **Runtime Footprint**        | Single static Go binary (`zot` or `zot-minimal`)                      | Multi-service stack (Distribution + PostgreSQL + Redis + Core + Jobservice + Trivy) | Stateless DaemonSet per K8s node                       |
+| **Storage Layout**           | Strict OCI Image Layout (local FS, S3/R2, GCS, Azure)                 | CNCF Distribution backend + PostgreSQL metadata                                     | Ephemeral node `containerd` content store              |
+| **AuthZ & Identity**         | Native RBAC + **CEL policies** (`v2.1.17`), OIDC, WIF (Apache-2.0)    | Multi-tenant projects, custom project roles (`v2.16`), OIDC/LDAP, Robot Accounts    | None (cluster-internal pull-through cache)             |
+| **Supply-Chain & Scanning**  | Built-in Trivy CVE + SBOM (`v2.1.18`), Cosign v3 + Notation referrers | Pluggable Trivy adapter, Cosign/Notation, policy gates, audit logs                  | Preserves upstream digests; no independent scanning    |
+| **Blob Egress Optimization** | `storage.redirectBlobURL` signed-URL redirects + `sendfile`           | Proxy cache (`v2.16` rewrite) + Dragonfly/Kraken P2P integration                    | Cluster-local P2P layer sharing                        |
+| **Best Fit**                 | Homelab, edge sites, lean `fleet` clusters, R2-backed OCI store       | Large multi-tenant orgs needing UI, audit, and project quotas                       | Accelerating pulls inside 3+ node Talos/bare-metal K8s |
 
 ## 5. Actionable Relevance to `developing-today/code` (`fleet`, `launchpad`, Talos Homelab)
 
