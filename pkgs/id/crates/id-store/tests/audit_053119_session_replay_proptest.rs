@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_store::session_replay` (run 053119).
 //!
 //! Covers:
@@ -147,10 +147,11 @@ proptest! {
         let mut alt = base[1].clone();
         alt.event_id = Hash::digest(b"fork-event-id");
         forked.push(alt);
-        prop_assert!(matches!(
+        let fork_matched = matches!(
             replay_session(forked),
             Err(ReplayError::Fork { segment_seq: 1, .. })
-        ));
+        );
+        prop_assert!(fork_matched);
 
         // HeaderChanged on segment 1.
         let mut hdr = base.clone();

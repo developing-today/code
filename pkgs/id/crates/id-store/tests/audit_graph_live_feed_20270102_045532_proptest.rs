@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Complementary property-based audit tests for `id_store::graph_live_feed`.
 //!
 //! Validates incremental `on_index_commit` isolation and delta delivery
@@ -164,7 +165,8 @@ proptest! {
         match err {
             Err(LiveFeedError::InvalidTermEncoding) => {
                 prop_assert_eq!(LiveFeedError::InvalidTermEncoding.class(), "invalid_term_encoding");
-                prop_assert!(!format!("{}", LiveFeedError::InvalidTermEncoding).is_empty());
+                let rendered = format!("{}", LiveFeedError::InvalidTermEncoding);
+                prop_assert!(!rendered.is_empty());
             }
             other => {
                 return Err(TestCaseError::fail(format!(
@@ -229,7 +231,7 @@ proptest! {
             })
             .ok_or_else(|| TestCaseError::fail("expected Registered frame"))?;
 
-        let seq_before = adapter.head(&vis_key).seq;
+        let seq_before = adapter.head(&vis_key).log_seq;
 
         let hidden_commit = index
             .commit_batch(
@@ -244,7 +246,7 @@ proptest! {
             .on_index_commit(&index, &hidden_commit)
             .map_err(|err| TestCaseError::fail(format!("dispatch hidden commit: {err}")))?;
         prop_assert!(hidden_dispatch.frames.is_empty());
-        prop_assert_eq!(adapter.head(&vis_key).seq, seq_before);
+        prop_assert_eq!(adapter.head(&vis_key).log_seq, seq_before);
 
         let visible_commit = index
             .commit_batch(
@@ -270,7 +272,7 @@ proptest! {
             }),
             "expected Insert delta for authorized graph commit"
         );
-        let seq_after_insert = adapter.head(&vis_key).seq;
+        let seq_after_insert = adapter.head(&vis_key).log_seq;
         prop_assert!(seq_after_insert > seq_before);
 
         let retract_commit = index
@@ -304,7 +306,7 @@ proptest! {
             }),
             "expected Retract delta for authorized graph retraction"
         );
-        prop_assert!(adapter.head(&vis_key).seq > seq_after_insert);
+        prop_assert!(adapter.head(&vis_key).log_seq > seq_after_insert);
     }
 
     #[test]
@@ -528,11 +530,12 @@ proptest! {
         ];
         for (err, expected_class) in cases {
             prop_assert_eq!(err.class(), expected_class);
-            prop_assert!(!format!("{err}").is_empty());
+            let rendered = format!("{err}");
+            prop_assert!(!rendered.is_empty());
         }
 
         let revoked = adapter.revoke_sub(sub_id);
-        prop_assert!(matches!(
+        let revoked_matched = matches!(
             revoked,
             Some((got_sid, ref fs))
                 if got_sid == sid
@@ -543,6 +546,7 @@ proptest! {
                             reason: EndReason::Revoked
                         } if *got_sub == sub_id
                     ))
-        ));
+        );
+        prop_assert!(revoked_matched);
     }
 }
