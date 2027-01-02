@@ -3,6 +3,7 @@
 This document summarizes what is committed, what is live-verified, and what remains for the Phase 7 Zero-Failure Gate across branch `feat/fleet-rollout-and-audit-remediation` (`HEAD` `c352e90070`, merged with `origin/main` at `961f72ef88`).
 
 The original 67-requirement two-pass audit census is preserved in [`doc/session-audit-census-2026-12-31.md`](session-audit-census-2026-12-31.md). Live regenerated ledgers:
+
 - [`doc/holistic-platform-matrix-2026-12-31.md`](holistic-platform-matrix-2026-12-31.md) (`generate_holistic_matrix.py --check` exit `0`)
 - [`doc/generalization-and-vm-ledger-2026-12-31.md`](generalization-and-vm-ledger-2026-12-31.md) (`generate_generalization_ledger.py --check` exit `0`)
 - [`doc/hash-algorithm-audit.md`](hash-algorithm-audit.md)
@@ -36,22 +37,22 @@ The original 67-requirement two-pass audit census is preserved in [`doc/session-
 
 ## 2. Live Verification Snapshot (Phase 7 Zero-Failure Gate)
 
-| Check | Result | Live Verified Metrics |
-|---|---|---|
-| `pkgs/id/scripts/roc-test.sh` | **PASS (exit `0`)** | Full Roc suite green (`roc-test.sh` exit `0`) + **391/391** Roc apps + **14/14** extra targets (**127,151** expects, **0** fail) |
-| `pkgs/id/scripts` & `chip8/scripts` Python tests + `--check` scripts | **PASS (exit `0`)** | `pkgs/id/scripts` unittest **529/529** PASS + `chip8/scripts` **19/19** PASS + all Python `--check` scripts exit `0` |
-| `check-static-caps.py --json` | **PASS (exit `0`)** | **112** registered (`110` host + `2` client), **22** allowlisted, **0** unregistered |
-| `roc_app_ux_conformance.py --check --json` | **PASS (exit `0`)** | `ok: true` — **0/60** missing pause, **0** missing legend/help/reset (`393` apps) |
-| `import_chip8_archive.py --verify` | **PASS (exit `0`)** | **76/76** approved cartridges verified (`inventoryTotal=104`, `totalBytes=516930`) |
-| `generate_holistic_matrix.py --check` | **PASS (exit `0`)** | Deterministic tracked-only scan (`393` `pkgs/id/apps/` + `notes-wall` = `394` cataloged) |
-| `generate_generalization_ledger.py --check` | **PASS (exit `0`)** | `393` apps, `22` VM adapters, `24` TOMLs, `76` CHIP-8 cartridges |
-| `check_platform_matrix.py --mode quick` | **PASS (exit `0`)** | **0** failures across all **393** apps and all **13** platforms |
-| `rg -n 'import hash\.Sha256' pkgs/id/apps/ pkgs/id/examples/` | **PASS (exit `0`)** | **1** match (`hash-checksum` Category A); **0** Category D remaining |
-| `pkgs/id-explorer` Node full suite & `infra/maven-mirror` | **PASS (exit `0`)** | `pkgs/id-explorer` **4,026+** tests, **0** deterministic failures (solo `payment-fuzz.test.mjs` **10/10** PASS); `infra/maven-mirror` **37/37** PASS |
-| Android Gradle & shell checks | **PASS (exit `0`)** | `:launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest` **2,984/2,984** PASS + `check-android-shell.sh` **3/3** PASS |
+| Check                                                                    | Result                       | Live Verified Metrics                                                                                                                                                               |
+| ------------------------------------------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pkgs/id/scripts/roc-test.sh`                                            | **PASS (exit `0`)**          | Full Roc suite green (`roc-test.sh` exit `0`) + **391/391** Roc apps + **14/14** extra targets (**127,151** expects, **0** fail)                                                    |
+| `pkgs/id/scripts` & `chip8/scripts` Python tests + `--check` scripts     | **PASS (exit `0`)**          | `pkgs/id/scripts` unittest **529/529** PASS + `chip8/scripts` **19/19** PASS + all Python `--check` scripts exit `0`                                                                |
+| `check-static-caps.py --json`                                            | **PASS (exit `0`)**          | **112** registered (`110` host + `2` client), **22** allowlisted, **0** unregistered                                                                                                |
+| `roc_app_ux_conformance.py --check --json`                               | **PASS (exit `0`)**          | `ok: true` — **0/60** missing pause, **0** missing legend/help/reset (`393` apps)                                                                                                   |
+| `import_chip8_archive.py --verify`                                       | **PASS (exit `0`)**          | **76/76** approved cartridges verified (`inventoryTotal=104`, `totalBytes=516930`)                                                                                                  |
+| `generate_holistic_matrix.py --check`                                    | **PASS (exit `0`)**          | Deterministic tracked-only scan (`393` `pkgs/id/apps/` + `notes-wall` = `394` cataloged)                                                                                            |
+| `generate_generalization_ledger.py --check`                              | **PASS (exit `0`)**          | `393` apps, `22` VM adapters, `24` TOMLs, `76` CHIP-8 cartridges                                                                                                                    |
+| `check_platform_matrix.py --mode quick`                                  | **PASS (exit `0`)**          | **0** failures across all **393** apps and all **13** platforms                                                                                                                     |
+| `rg -n 'import hash\.Sha256' pkgs/id/apps/ pkgs/id/examples/`            | **PASS (exit `0`)**          | **1** match (`hash-checksum` Category A); **0** Category D remaining                                                                                                                |
+| `pkgs/id-explorer` Node full suite & `infra/maven-mirror`                | **PASS (exit `0`)**          | `pkgs/id-explorer` **4,026+** tests, **0** deterministic failures (solo `payment-fuzz.test.mjs` **10/10** PASS); `infra/maven-mirror` **37/37** PASS                                |
+| Android Gradle & shell checks                                            | **PASS (exit `0`)**          | `:launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest` **2,984/2,984** PASS + `check-android-shell.sh` **3/3** PASS                                                          |
 | Rust workspace `--lib` (33 crates excl. `id-native-shell`) & integration | **PASS (see Landlock note)** | `id-store` **773/773**, `id-web` **1,113/1,113**, `id-cli` **1,094/1,094** (default stack), `roc-import-policy` PASS, `spec_table_{screen_codec,world_presentation}` **11/11** PASS |
-| Store Media Inventory (`pkgs/id-explorer/store/`) | **VERIFIED** | **394/394** PNG, **394/394** GIF, **394/394** `+faststart` MP4, **394/394** `{32,64,128}` tiers |
-| `id-maven-mirror` Cloudflare Worker + R2 | **LIVE** | Deployment `b25d6e67-4ec0-435d-824c-4ed2065b036b` |
+| Store Media Inventory (`pkgs/id-explorer/store/`)                        | **VERIFIED**                 | **394/394** PNG, **394/394** GIF, **394/394** `+faststart` MP4, **394/394** `{32,64,128}` tiers                                                                                     |
+| `id-maven-mirror` Cloudflare Worker + R2                                 | **LIVE**                     | Deployment `b25d6e67-4ec0-435d-824c-4ed2065b036b`                                                                                                                                   |
 
 > **Environment Note (DevBox Landlock):** Five `id-worlds` native-sandbox tests (`world_native::tests::*` x4 + `world_store::tests::a_native_world_installs_and_plays_in_process`) fail closed with `os error 2001` in this DevBox container because `/sys/kernel/security/lsm = lockdown,capability` does not enable Landlock (`SYS_landlock_create_ruleset` returns `ENOSYS`). All other workspace tests pass locally, and those 5 sandbox tests will execute on standard Linux CI runners with Landlock enabled.
 

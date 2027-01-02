@@ -4969,7 +4969,7 @@ local cargo (CI-first; proof is the parent's verify dispatch).
   all 5 tests failed at "descriptor construction failed" on the first
   case. Test bug: `make_descriptor` swapped the `label`/`format`
   arguments to `id_core::portable_graph::file(hash, size, label,
-  sources, format)` (`pkgs/id/crates/id-core/src/portable_graph.rs:155`),
+sources, format)` (`pkgs/id/crates/id-core/src/portable_graph.rs:155`),
   passing `"payload"` as the format, but `check_file` only accepts
   `"bytes" | "text" | "json" | "record"` (portable_graph.rs:95), so
   `file()`'s internal `validate` always errored. Fix:
@@ -5050,6 +5050,7 @@ never executed (compile-blocked in verify-1), the scalar suite never
 got past descriptor construction, and own-path clippy remains
 unobserved until a verify run gets past the id-grants baseline; proof
 is the parent's verify dispatch.
+
 ## Drive fix-forward R49 — set fix12b49-id-store-1 (PR #37299)
 
 Verify-1 run 53295013283: all 6 stems `TEST_RC=101`, every one a test-file

@@ -33,6 +33,7 @@ export default defineConfig({
       OPENCODE_API_KEYS: bindings.secret(),
       SERVICE_TOKEN: bindings.secret(),
       TURSO_ATLAS_TOKEN: bindings.secret(),
+      TURSO_CONTENT_TOKEN: bindings.secret(),
       PM_LIVE: bindings.worker({ worker: "pm-service", exportName: "LiveEventsEntrypoint" }),
     },
     triggers: [triggers.scheduled({ schedule: "*/5 * * * *" }), triggers.scheduled({ schedule: "7 * * * *" })],

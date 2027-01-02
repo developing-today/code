@@ -31,20 +31,20 @@ For **ROC Arcade (`#28437`)** and `developing-today/code`, the PSP/PPSSPP stack 
 
 The **Graphics Engine (GE)** operates as a bus-mastering, OpenGL-like fixed-function/T&L rasterizer driven by **in-memory display lists** (supporting DXT compression, CLUT palettes, 2D/3D modes, and hardware Bézier/spline surfaces):
 
-| Memory Tier | Size | Role |
-| --- | --- | --- |
-| **Local eDRAM** | 2 MB | Framebuffer, Z-buffer, and hot texture buffer written directly by GE (only framebuffers strictly must reside here) |
-| **Host DDR SDRAM** | 32 MB (64 MB on PSP-2000+) | CPU working RAM, GE display lists, vertex buffers, textures, and CLUTs fetched via 128-bit System Bus |
-| **Scratchpad SRAM** | 16 KB | Ultra-low-latency shared scratchpad accessible by both CPU and GE |
+| Memory Tier         | Size                       | Role                                                                                                               |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **Local eDRAM**     | 2 MB                       | Framebuffer, Z-buffer, and hot texture buffer written directly by GE (only framebuffers strictly must reside here) |
+| **Host DDR SDRAM**  | 32 MB (64 MB on PSP-2000+) | CPU working RAM, GE display lists, vertex buffers, textures, and CLUTs fetched via 128-bit System Bus              |
+| **Scratchpad SRAM** | 16 KB                      | Ultra-low-latency shared scratchpad accessible by both CPU and GE                                                  |
 
 ## 2. PPSSPP `v1.19` → `v2.0.2` Evolution (June 2025 – December 2026)
 
-| Release | Date | Key Technical Milestones |
-| --- | --- | --- |
-| **`v1.19`–`v1.19.3`** | Jun–Jul 2025 | Re-engineered `sceAtrac`/`sceSas` audio; built-in **Infrastructure multiplayer** with automatic DNS for community revival servers (`sceNet` + socket remapping); native cross-platform **Dear ImGui `ImDebugger`** (stepping CPU + GPU draw calls); per-module LLE (`scePsmf`, `sceCcc`); final release with D3D9; RISC-V improvements; Android Scoped Storage file I/O optimizations. |
-| **`v1.20.1`–`v1.20.4`** | Mar–May 2026 | Portrait mode; dynamically updated & customizable AdHoc server list with live AdHoc status; multitouch OpenGL fixes. |
-| **Research Milestones** | Sep–Oct 2026 | *Cracking VFPU math functions using AI* (Sep 24, 2026) and *Cracking the PSP GPU's transform and raster* (Oct 2, 2026). |
-| **`v2.0.0`–`v2.0.2`** | Dec 9–22, 2026 | Major `2.0` milestone adding **XMB**, expanded **LLE**, and follow-up fixes (`2.0.1` Dec 16, `2.0.2` Dec 22), while tracking known regressions on UWP, older iOS devices, and AYN Thor/Odin handhelds. |
+| Release                 | Date           | Key Technical Milestones                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v1.19`–`v1.19.3`**   | Jun–Jul 2025   | Re-engineered `sceAtrac`/`sceSas` audio; built-in **Infrastructure multiplayer** with automatic DNS for community revival servers (`sceNet` + socket remapping); native cross-platform **Dear ImGui `ImDebugger`** (stepping CPU + GPU draw calls); per-module LLE (`scePsmf`, `sceCcc`); final release with D3D9; RISC-V improvements; Android Scoped Storage file I/O optimizations. |
+| **`v1.20.1`–`v1.20.4`** | Mar–May 2026   | Portrait mode; dynamically updated & customizable AdHoc server list with live AdHoc status; multitouch OpenGL fixes.                                                                                                                                                                                                                                                                   |
+| **Research Milestones** | Sep–Oct 2026   | _Cracking VFPU math functions using AI_ (Sep 24, 2026) and _Cracking the PSP GPU's transform and raster_ (Oct 2, 2026).                                                                                                                                                                                                                                                                |
+| **`v2.0.0`–`v2.0.2`**   | Dec 9–22, 2026 | Major `2.0` milestone adding **XMB**, expanded **LLE**, and follow-up fixes (`2.0.1` Dec 16, `2.0.2` Dec 22), while tracking known regressions on UWP, older iOS devices, and AYN Thor/Odin handhelds.                                                                                                                                                                                 |
 
 ### Cross-Platform, Android & Licensing Boundaries
 

@@ -85,6 +85,11 @@ export interface Env {
   /** Atlas (Turso shard) embed store; absent = KV queue for drain. */
   TURSO_ATLAS_TOKEN?: string;
   ATLAS_SHARD_HOST?: string;
+  /** Atlas content shard (entities + chunk_entity_links graph);
+   * falls back to TURSO_ATLAS_TOKEN. Secret by name:
+   * turso.atlas-core-internal-content-token. */
+  TURSO_CONTENT_TOKEN?: string;
+  ATLAS_CONTENT_HOST?: string;
   /** GCP GPU leg (free-credit only; see gpuPolicy). Endpoint serves
    *  POST /rerank, /embed, /v1/chat/completions; control URL accepts
    *  POST {action:"start"|"stop", reason} to power the GPU. */
@@ -1906,6 +1911,607 @@ async function searchRerank(env: Env, query: string, docs: { id: string; summary
   return { value: order, inTok: r.inTok, outTok: r.outTok };
 }
 
+// --- aggregated venues search (ID + Atlas + graph, #37553) -------------------
+// One POST /search/venues fans out to every venue (default all),
+// Luna-preprocesses (deterministic fallback), fuses with RRF
+// (k=10, the eval-tested production params) + ubiquitous-term
+// dampening, optionally Luna-reranks top-N, stores+embeds the trace.
+// Atlas is live via the atlas-search door (SERVICE_BASE, same door
+// as /v1/embed). ID + graph venues are live HTTP doors here over the
+// Atlas content shard (entities = ID, chunk co-occurrence = graph
+// associations). Binary-local own/additional/peer graphs remain
+// client-supplied venue_hits, explicit not_wired when absent.
+// Client-supplied
+// venue_hits (binary-local / peer graphs, Launchpad local index) are
+// fused in as their venues. Heavy follow-up auto-queues held for
+// Colab only when queue_heavy is set (manual release gate preserved).
+export const SEARCH_VENUES = ["id", "atlas", "graph", "own_graph", "additional_graph", "peer_graph"] as const;
+export type SearchVenue = (typeof SEARCH_VENUES)[number];
+const VENUE_ALIASES: Record<string, SearchVenue> = {
+  own: "own_graph",
+  additional: "additional_graph",
+  peer: "peer_graph",
+};
+export function normalizeVenue(name: string): SearchVenue | null {
+  const v = VENUE_ALIASES[name.trim().toLowerCase()] ?? name.trim().toLowerCase();
+  return (SEARCH_VENUES as readonly string[]).includes(v) ? (v as SearchVenue) : null;
+}
+export interface VenueHit {
+  id: string;
+  title: string;
+  text: string;
+  venue: SearchVenue;
+  rank: number;
+  score: number | null;
+  url?: string | null;
+}
+export interface AggregatedHit {
+  id: string;
+  title: string;
+  text: string;
+  url: string | null;
+  score: number;
+  rrf_score: number;
+  venues: SearchVenue[];
+  ranks: Partial<Record<SearchVenue, number>>;
+  /** Ranking signals: venues plus global-usage/personal-history/etc. */
+  provenance: string[];
+}
+const searchTokens = (s: string) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+export function aggregateVenues(
+  byVenue: Partial<Record<SearchVenue, VenueHit[]>>,
+  query: string,
+  limit = 20,
+  k = 10,
+): AggregatedHit[] {
+  const all: VenueHit[] = [];
+  const byId = new Map<string, AggregatedHit>();
+  for (const venue of SEARCH_VENUES) {
+    for (const hit of byVenue[venue] ?? []) {
+      all.push(hit);
+      let agg = byId.get(hit.id);
+      if (!agg) {
+        agg = {
+          id: hit.id,
+          title: hit.title,
+          text: hit.text,
+          url: hit.url ?? null,
+          score: 0,
+          rrf_score: 0,
+          venues: [],
+          ranks: {},
+          provenance: [],
+        };
+        byId.set(hit.id, agg);
+      }
+      if (!agg.title && hit.title) agg.title = hit.title;
+      if (!agg.text && hit.text) agg.text = hit.text;
+      const prev = agg.ranks[venue];
+      if (prev === undefined || hit.rank < prev) {
+        if (prev !== undefined) agg.rrf_score -= 1 / (k + prev);
+        agg.ranks[venue] = hit.rank;
+        agg.rrf_score += 1 / (k + hit.rank);
+      }
+      if (!agg.venues.includes(venue)) agg.venues.push(venue);
+    }
+  }
+  // Ubiquitous-term dampening: a term in >=half the hits (license
+  // attached everywhere) counts ~nothing; discriminative terms keep
+  // weight. Mirrors pkgs/id-search aggregate.py term_weights.
+  const weights = new Map<string, number>();
+  const termSets = all.map((h) => new Set(searchTokens(`${h.title} ${h.text}`)));
+  const denom = Math.log(1 + all.length / 2) || 1;
+  for (const term of new Set(searchTokens(query))) {
+    if (!all.length) {
+      weights.set(term, 1);
+      continue;
+    }
+    const df = termSets.filter((s) => s.has(term)).length;
+    let w = Math.log(1 + all.length / (1 + df)) / denom;
+    if (df / all.length >= 0.5) w *= 0.1;
+    weights.set(term, w);
+  }
+  for (const agg of byId.values()) {
+    const matched = new Set(searchTokens(`${agg.title} ${agg.text}`));
+    let boost = 0;
+    for (const [term, w] of weights) if (matched.has(term)) boost += w;
+    agg.score = agg.rrf_score * (1 + boost);
+    agg.venues.sort((a, b) => SEARCH_VENUES.indexOf(a) - SEARCH_VENUES.indexOf(b));
+    agg.provenance = [...agg.venues]; // venues are the base ranking signals
+  }
+  return [...byId.values()].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit);
+}
+const DOW_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+export function classifySearchQuery(text: string, now = new Date()) {
+  const t = text.trim();
+  let type = "text";
+  let year: number | null = null,
+    month: number | null = null,
+    day: number | null = null,
+    hour: number | null = null,
+    minute: number | null = null,
+    dow: number | null = null;
+  const dm = t.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (dm) {
+    const d = new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3]));
+    if (d.getUTCFullYear() === +dm[1] && d.getUTCMonth() === +dm[2] - 1 && d.getUTCDate() === +dm[3]) {
+      year = +dm[1];
+      month = +dm[2];
+      day = +dm[3];
+      dow = (d.getUTCDay() + 6) % 7;
+      type = "date";
+    }
+  }
+  const tm = t.match(/\b(\d{1,2}):(\d{2})\s*([AaPp][Mm])?\b/);
+  if (tm) {
+    let h = +tm[1];
+    const mi = +tm[2];
+    if (tm[3]?.toLowerCase() === "pm" && h < 12) h += 12;
+    if (tm[3]?.toLowerCase() === "am" && h === 12) h = 0;
+    if (h <= 23 && mi <= 59) {
+      hour = h;
+      minute = mi;
+      type = type === "date" ? "datetime" : "time";
+    }
+  }
+  if (dow === null) {
+    const wm = t.toLowerCase().match(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+    if (wm) {
+      dow = DOW_NAMES.indexOf(wm[1]);
+      if (type === "text") type = "weekday";
+    }
+  }
+  if (type === "text") {
+    if (!t) type = "empty";
+    else if (/^https?:\/\/\S+$/.test(t)) type = "url";
+    else if (/^[A-Za-z][\w.-]*[:/][\w./-]+$/.test(t)) type = "id";
+    else if (!Number.isNaN(Number(t))) type = "number";
+  }
+  const utc = {
+    year: now.getUTCFullYear(),
+    month: now.getUTCMonth() + 1,
+    day: now.getUTCDate(),
+    hour: now.getUTCHours(),
+    minute: now.getUTCMinutes(),
+    dow: (now.getUTCDay() + 6) % 7,
+  };
+  return {
+    type,
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    dow,
+    dow_name: dow === null ? null : DOW_NAMES[dow],
+    requested_at_utc: { ...utc, dow_name: DOW_NAMES[utc.dow] },
+  };
+}
+export function requestorContext(req: Request, body: Record<string, unknown>) {
+  const r = (body.requestor ?? {}) as Record<string, any>;
+  const profile = (r.profile ?? {}) as Record<string, unknown>;
+  const browser = (r.browser ?? {}) as Record<string, unknown>;
+  const cf = ((req as any).cf ?? {}) as Record<string, unknown>;
+  const ip_geo = {
+    country: cf.country ?? null,
+    state: cf.region ?? null,
+    city: cf.city ?? null,
+    tz: cf.timezone ?? null,
+  };
+  const primary_tz = (profile.tz as string) || (browser.tz as string) || (ip_geo.tz as string) || null;
+  const primary_tz_source = profile.tz ? "profile" : browser.tz ? "browser" : ip_geo.tz ? "ip_geo" : null;
+  const ipLoc = [ip_geo.city, ip_geo.state, ip_geo.country].filter(Boolean).join(", ") || null;
+  return {
+    id: String(r.id ?? "anonymous"),
+    profile,
+    browser,
+    ip_geo,
+    primary: {
+      tz: primary_tz,
+      tz_source: primary_tz_source,
+      location: (profile.location as string) || ipLoc,
+      location_source: profile.location ? "profile" : ipLoc ? "ip_geo" : null,
+    },
+  };
+}
+async function searchAtlasVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const base = env.SERVICE_BASE ?? "https://atlas-search.security.cab";
+  const r = await httpJson(
+    `${base}/v1/search`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${env.SERVICE_TOKEN ?? ""}`,
+        "CF-Access-Client-Id": env.ACCESS_CLIENT_ID ?? "",
+        "CF-Access-Client-Secret": env.ACCESS_CLIENT_SECRET ?? "",
+      },
+      body: JSON.stringify({ query, k: limit }),
+    },
+    "atlas venue search",
+  );
+  const results = r.result?.envelope?.results ?? r.results ?? r.hits ?? [];
+  if (!Array.isArray(results)) throw new ProviderError(502, "atlas venue returned no results array");
+  return results.slice(0, limit).map((x: any, i: number) => ({
+    id: String(x.id ?? x.chunk_id ?? x.session_id ?? `atlas-${i}`),
+    title: String(x.title ?? x.session_id ?? (x.chunk_id != null ? `chunk ${x.chunk_id}` : "")),
+    text: String(x.text ?? x.snippet ?? "").slice(0, 2000),
+    venue: "atlas" as const,
+    rank: i + 1,
+    score: typeof x.score === "number" ? x.score : null,
+    url: x.url ?? null,
+  }));
+}
+
+// --- ID + graph venue doors (#37553) ---------------------------------------
+// ID venue: entity directory search (identity/apps/users/orgs/tools)
+// over Atlas content shard `entities`. Graph venue: matched entities
+// plus association neighbors co-occurring in chunks
+// (`chunk_entity_links` self-join, edge weight = shared chunks).
+async function tursoQuery(env: Env, sql: string, args: unknown[]): Promise<Record<string, unknown>[]> {
+  const token = env.TURSO_CONTENT_TOKEN ?? env.TURSO_ATLAS_TOKEN;
+  if (!token) throw new ProviderError(503, "id/graph venues not configured: no Turso content token");
+  const host = env.ATLAS_CONTENT_HOST ?? "atlas-core-internal-content-dezren39.aws-us-east-1.turso.io";
+  const arg = (v: unknown) =>
+    v === null
+      ? { type: "null" }
+      : typeof v === "number" && Number.isInteger(v)
+        ? { type: "integer", value: String(v) }
+        : typeof v === "number"
+          ? { type: "float", value: v }
+          : { type: "text", value: String(v) };
+  const r = await fetch(`https://${host}/v2/pipeline`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ requests: [{ type: "execute", stmt: { sql, args: args.map(arg) } }, { type: "close" }] }),
+  });
+  const body: any = await r.json().catch(() => ({}));
+  const res = body.results?.[0];
+  if (!r.ok || res?.type === "error")
+    throw new ProviderError(502, `turso content query HTTP ${r.status}: ${JSON.stringify(body).slice(0, 200)}`);
+  const cols: string[] = (res.response.result.cols ?? []).map((c: any) => c.name);
+  return (res.response.result.rows ?? []).map((row: any[]) =>
+    Object.fromEntries(row.map((cell: any, i: number) => [cols[i], cell?.value ?? null])),
+  );
+}
+const venueTerms = (q: string) => [...new Set(searchTokens(q))].filter((t) => t.length > 1).slice(0, 8);
+async function searchIdVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const terms = venueTerms(query);
+  if (!terms.length) return [];
+  const like = terms.map(() => "normalized LIKE ?").join(" OR ");
+  const rows = await tursoQuery(
+    env,
+    `SELECT entity_id, entity_type, canonical, mention_chunks FROM entities
+     WHERE ${like} ORDER BY mention_chunks DESC LIMIT ?`,
+    [...terms.map((t) => `%${t}%`), limit],
+  );
+  return rows.map((x, i) => ({
+    id: `entity:${x.entity_id}`,
+    title: String(x.canonical ?? ""),
+    text: `${x.entity_type} · mentioned in ${x.mention_chunks} chunks`,
+    venue: "id" as const,
+    rank: i + 1,
+    score: Number(x.mention_chunks ?? 0),
+    url: null,
+  }));
+}
+async function searchGraphVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const terms = venueTerms(query);
+  if (!terms.length) return [];
+  const like = terms.map(() => "m.normalized LIKE ?").join(" OR ");
+  const rows = await tursoQuery(
+    env,
+    `SELECT n.entity_id AS entity_id, n.canonical AS canonical, n.entity_type AS entity_type,
+            m.canonical AS via, COUNT(DISTINCT a.chunk_id) AS shared
+     FROM entities m
+     JOIN chunk_entity_links a ON a.entity_id = m.entity_id
+     JOIN chunk_entity_links b ON b.chunk_id = a.chunk_id AND b.entity_id != m.entity_id
+     JOIN entities n ON n.entity_id = b.entity_id
+     WHERE ${like}
+     GROUP BY n.entity_id, m.canonical
+     ORDER BY shared DESC LIMIT ?`,
+    [...terms.map((t) => `%${t}%`), limit],
+  );
+  const seen = new Set<string>();
+  const hits: VenueHit[] = [];
+  for (const x of rows) {
+    const id = `entity:${x.entity_id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    hits.push({
+      id,
+      title: String(x.canonical ?? ""),
+      text: `${x.entity_type} · associated with ${x.via} in ${x.shared} shared chunks`,
+      venue: "graph",
+      rank: hits.length + 1,
+      score: Number(x.shared ?? 0),
+      url: null,
+    });
+  }
+  return hits;
+}
+
+// --- streaming search: personalization, activity, split cache (#37553) ------
+// Global result cached once (shared); personal layer cached per user on top,
+// never inside the global entry. Activity is public by default and feeds
+// global weights; private activity personalizes its owner only. Streaming is
+// the default client path (SSE start/preprocess/venue/global/personal/final).
+export const ACTIVITY_KINDS = [
+  "click",
+  "view",
+  "interaction",
+  "playtime",
+  "score",
+  "replay",
+  "search",
+  "app_open",
+] as const;
+export const ACTIVITY_KIND_WEIGHTS: Record<string, number> = {
+  click: 1.0,
+  view: 0.3,
+  interaction: 0.6,
+  playtime: 0.8,
+  score: 0.5,
+  replay: 0.7,
+  search: 0.2,
+  app_open: 0.4,
+};
+const GLOBAL_HALF_LIFE_S = 30 * 86400;
+const PERSONAL_HALF_LIFE_S = 7 * 86400;
+const GLOBAL_BOOST_SCALE = 0.02;
+const PERSONAL_BOOST_SCALE = 0.05;
+const VENUE_CACHE_TTL_S = 300;
+
+export function activityContribution(kind: string, value = 1): number {
+  const w = ACTIVITY_KIND_WEIGHTS[kind];
+  return w === undefined ? 0 : w * Math.log1p(Math.max(0, Number(value) || 0));
+}
+export function decayFactor(ageSeconds: number, halfLifeSeconds: number): number {
+  return 0.5 ** (Math.max(0, ageSeconds) / halfLifeSeconds);
+}
+export function normalizeWeightMap(raw: Record<string, number>): Record<string, number> {
+  const peak = Math.max(0, ...Object.values(raw)) || 1;
+  const out: Record<string, number> = {};
+  for (const [id, w] of Object.entries(raw)) if (w > 0) out[id] = w / peak;
+  return out;
+}
+const sortHits = (hits: AggregatedHit[]) => hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+/** Apply aggregated public-usage weights BEFORE the personal layer. */
+export function applyGlobalUsage(
+  hits: AggregatedHit[],
+  weights: Record<string, number>,
+  scale = GLOBAL_BOOST_SCALE,
+): AggregatedHit[] {
+  return sortHits(
+    hits.map((h) => {
+      const b = (weights[h.id] ?? 0) * scale;
+      if (!b) return h;
+      return { ...h, score: h.score + b, provenance: [...(h.provenance ?? []), "global-usage"] };
+    }),
+  );
+}
+/** Apply the distinct per-user signals AFTER the global rerank. */
+export function applyPersonalBoosts(
+  hits: AggregatedHit[],
+  signals: Record<string, Record<string, number>>,
+): AggregatedHit[] {
+  return sortHits(
+    hits.map((h) => {
+      let added = 0;
+      const provenance = [...(h.provenance ?? [])];
+      for (const [label, map] of Object.entries(signals)) {
+        const v = map[h.id] ?? 0;
+        if (v) {
+          added += v;
+          if (!provenance.includes(label)) provenance.push(label);
+        }
+      }
+      return { ...h, score: h.score + added, provenance };
+    }),
+  );
+}
+export function sseFrame(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+function sseResponse(events: AsyncGenerator<[string, Record<string, unknown>]>): Response {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      try {
+        for await (const [event, data] of events) controller.enqueue(enc.encode(sseFrame(event, data)));
+      } catch (e) {
+        const error = (e as Error).message;
+        controller.enqueue(enc.encode(sseFrame("error", { stage: "stream", error })));
+        controller.enqueue(enc.encode(sseFrame("final", { done: true, error })));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+
+interface InlineActivity {
+  item_id: string;
+  kind: string;
+  value: number;
+  ts: number;
+  visibility: string;
+}
+function parseInlineActivity(p: Record<string, unknown>, now: number): InlineActivity[] {
+  const arr = Array.isArray(p.activity) ? (p.activity as Record<string, unknown>[]) : [];
+  return arr
+    .map((x) => ({
+      item_id: String(x.item_id ?? ""),
+      kind: String(x.kind ?? ""),
+      value: Number(x.value ?? 1) || 0,
+      ts: Number(x.ts ?? now),
+      visibility: x.visibility === "private" ? "private" : "public",
+    }))
+    .filter((a) => a.item_id && ACTIVITY_KIND_WEIGHTS[a.kind] !== undefined);
+}
+const stringList = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
+interface ActivityAggregate {
+  item_id: string;
+  weight: number;
+  updated_at: number;
+}
+async function readActivityAggregates(
+  env: Env,
+  prefix: string,
+  halfLifeSeconds: number,
+  now: number,
+): Promise<Record<string, number>> {
+  if (!env.METER) return {};
+  try {
+    const { keys } = await env.METER.list({ prefix, limit: 1000 });
+    const values = await Promise.all(keys.map((k) => env.METER!.get(k.name)));
+    const raw: Record<string, number> = {};
+    for (const v of values) {
+      if (!v) continue;
+      try {
+        const a = JSON.parse(v) as ActivityAggregate;
+        const age = (now - Number(a.updated_at ?? now)) / 1000;
+        raw[String(a.item_id)] =
+          (raw[String(a.item_id)] ?? 0) + Number(a.weight ?? 0) * decayFactor(age, halfLifeSeconds);
+      } catch {
+        /* skip corrupt entries */
+      }
+    }
+    return raw;
+  } catch {
+    return {}; // fail soft: no KV/transient error never kills search
+  }
+}
+async function readGlobalUsageWeights(
+  env: Env,
+  inline: InlineActivity[],
+  explicit: Record<string, number>,
+  now: number,
+): Promise<Record<string, number>> {
+  const raw = await readActivityAggregates(env, "activity:global:", GLOBAL_HALF_LIFE_S, now);
+  for (const a of inline) {
+    if (a.visibility !== "public") continue; // private never enters global weights
+    raw[a.item_id] =
+      (raw[a.item_id] ?? 0) +
+      activityContribution(a.kind, a.value) * decayFactor((now - a.ts) / 1000, GLOBAL_HALF_LIFE_S);
+  }
+  for (const [id, w] of Object.entries(explicit)) {
+    const v = Math.min(1, Math.max(0, Number(w) || 0));
+    if (v > 0) raw[id] = Math.max(raw[id] ?? 0, v);
+  }
+  return normalizeWeightMap(raw);
+}
+async function personalSignals(
+  env: Env,
+  userId: string,
+  inline: InlineActivity[],
+  previous: string[],
+  clicked: string[],
+  history: string[],
+  now: number,
+): Promise<Record<string, Record<string, number>>> {
+  const stored = await readActivityAggregates(
+    env,
+    `activity:personal:${encodeURIComponent(userId)}:`,
+    PERSONAL_HALF_LIFE_S,
+    now,
+  );
+  const historyMap: Record<string, number> = {};
+  for (const [id, w] of Object.entries(stored)) historyMap[id] = (historyMap[id] ?? 0) + w * PERSONAL_BOOST_SCALE;
+  for (const a of inline) {
+    historyMap[a.item_id] =
+      (historyMap[a.item_id] ?? 0) +
+      activityContribution(a.kind, a.value) *
+        decayFactor((now - a.ts) / 1000, PERSONAL_HALF_LIFE_S) *
+        PERSONAL_BOOST_SCALE;
+  }
+  const previousMap: Record<string, number> = {};
+  const clickMap: Record<string, number> = {};
+  for (const id of previous) previousMap[id] = (previousMap[id] ?? 0) + 0.01;
+  for (const id of clicked) clickMap[id] = (clickMap[id] ?? 0) + 0.01;
+  for (const id of history) historyMap[id] = (historyMap[id] ?? 0) + 0.01;
+  const signals: Record<string, Record<string, number>> = {};
+  if (Object.keys(historyMap).length) signals["personal-history"] = historyMap;
+  if (Object.keys(previousMap).length) signals["previous-search"] = previousMap;
+  if (Object.keys(clickMap).length) signals["click"] = clickMap;
+  return signals;
+}
+/** Cache keys: global = effective query+venues+limit+weights; personal adds user+history. */
+export async function venueCacheKeys(input: {
+  query: string;
+  venues: string[];
+  limit: number;
+  weights: Record<string, number>;
+  userId: string;
+  previous: string[];
+  clicked: string[];
+  history: string[];
+}): Promise<{ globalKey: string; personalKey: string }> {
+  const weightsHash = await sha256hex(canonical(input.weights));
+  const globalKey =
+    "search:cache:g:" +
+    (await sha256hex(
+      canonical({
+        q: input.query.toLowerCase().split(/\s+/).filter(Boolean).join(" "),
+        venues: input.venues,
+        limit: input.limit,
+        w: weightsHash,
+      }),
+    ));
+  const historyHash = await sha256hex(
+    canonical({ previous: input.previous, clicked: input.clicked, history: input.history, w: input.weights }),
+  );
+  const personalKey =
+    "search:cache:p:" + (await sha256hex(canonical({ user: input.userId, global: globalKey, h: historyHash })));
+  return { globalKey, personalKey };
+}
+async function cacheRead<T>(env: Env, key: string): Promise<T | null> {
+  if (!env.METER) return null;
+  try {
+    const raw = await env.METER.get(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { value?: T };
+    return parsed.value ?? (parsed as T);
+  } catch {
+    return null; // fail soft
+  }
+}
+async function cacheWrite(env: Env, key: string, value: unknown): Promise<void> {
+  if (!env.METER) return;
+  try {
+    await env.METER.put(key, JSON.stringify({ value }), { expirationTtl: VENUE_CACHE_TTL_S });
+  } catch {
+    /* fail soft */
+  }
+}
+async function recordActivityAggregate(
+  env: Env,
+  key: string,
+  itemId: string,
+  contribution: number,
+  now: number,
+  halfLifeSeconds: number,
+): Promise<void> {
+  let weight = 0;
+  try {
+    const raw = await kvGet(env, key);
+    if (raw) {
+      const a = JSON.parse(raw) as ActivityAggregate;
+      weight = Number(a.weight ?? 0) * decayFactor((now - Number(a.updated_at ?? now)) / 1000, halfLifeSeconds);
+    }
+  } catch {
+    /* start clean */
+  }
+  weight += contribution;
+  await kvPut(env, key, JSON.stringify({ item_id: itemId, weight, updated_at: now }), 60 * 86400);
+}
+const globalActivityKey = (itemId: string) => `activity:global:${encodeURIComponent(itemId)}`;
+const personalActivityKey = (userId: string, itemId: string) =>
+  `activity:personal:${encodeURIComponent(userId)}:${encodeURIComponent(itemId)}`;
+
 // --- checks: provider health + Cloudflare API + free-tier rollover ------------
 const HEALTH: Partial<Record<Provider, (env: Env) => Promise<string>>> = {
   cohere: async (env) => {
@@ -2140,6 +2746,313 @@ async function listKv(env: Env, prefix: string, limit: number): Promise<unknown[
     }
   }
   return out;
+}
+
+interface VenueOutcome {
+  venue: SearchVenue;
+  status: Record<string, unknown>;
+  hits: VenueHit[];
+}
+async function searchOneVenue(env: Env, venue: SearchVenue, query: string, limit: number): Promise<VenueOutcome> {
+  try {
+    if (venue === "atlas") {
+      const hits = await searchAtlasVenue(env, query, limit);
+      return { venue, status: { status: "ok", hits: hits.length }, hits };
+    }
+    if (venue === "id" || venue === "graph") {
+      const hits = venue === "id" ? await searchIdVenue(env, query, limit) : await searchGraphVenue(env, query, limit);
+      return { venue, status: { status: "ok", hits: hits.length }, hits };
+    }
+    return {
+      venue,
+      status: {
+        status: "not_wired",
+        note: "binary-local venue; supply venue_hits from the binary/Launchpad local index",
+      },
+      hits: [],
+    };
+  } catch (e) {
+    return { venue, status: { status: "error", error: (e as Error).message.slice(0, 200) }, hits: [] };
+  }
+}
+async function rerankStage(
+  env: Env,
+  b: Record<string, unknown>,
+  query: string,
+  results: AggregatedHit[],
+  scopes: string[],
+  keyName: string,
+): Promise<{ results: AggregatedHit[]; rerank: Record<string, unknown> }> {
+  if (results.length <= 1) return { results, rerank: { applied: false } };
+  const head = results.slice(0, 20);
+  try {
+    const r = await pool(
+      env,
+      "rerank",
+      estTokens(query + head.map((h) => h.text).join(" ")),
+      b,
+      [
+        {
+          provider: "openai",
+          model: LUNA_MODEL,
+          run: () =>
+            searchRerank(
+              env,
+              query,
+              head.map((h) => ({ id: h.id, summary: h.title || h.text })),
+            ),
+        },
+      ],
+      { keyParams: { search: keyName, query, ids: head.map((h) => h.id) }, cacheable: isCacheable(b) },
+      scopes,
+    );
+    const byId = new Map(results.map((h) => [h.id, h]));
+    const ordered = r.value.map((id) => byId.get(id)).filter(Boolean) as AggregatedHit[];
+    return {
+      results: [...ordered, ...results.filter((h) => !r.value.includes(h.id))],
+      rerank: { applied: true, provider: r.provider, model: r.model, effort: LUNA_EFFORT, fallback: false },
+    };
+  } catch (e) {
+    return {
+      results,
+      rerank: {
+        applied: false,
+        provider: "deterministic-fallback",
+        model: "identity",
+        fallback: true,
+        error: (e as Error).message.slice(0, 160),
+      },
+    };
+  }
+}
+/** Streaming is the default: yield each stage as it completes. A failing
+ * venue errors in-band in its own event and later stages still run. */
+async function* runVenueSearch(
+  env: Env,
+  req: Request,
+  ctx: ExecutionContext | undefined,
+  b: Record<string, unknown>,
+  scopes: string[],
+): AsyncGenerator<[string, Record<string, unknown>]> {
+  const query = String(b.query ?? b.text ?? "");
+  const limit = typeof b.limit === "number" ? Math.max(1, Math.min(100, b.limit)) : 20;
+  const requested: SearchVenue[] = Array.isArray(b.venues)
+    ? [...new Set(b.venues.map((v) => normalizeVenue(String(v))).filter(Boolean) as SearchVenue[])]
+    : [...SEARCH_VENUES];
+  const classification = classifySearchQuery(query);
+  const requestor = requestorContext(req, b);
+  const userId = String(b.user_id ?? requestor.id ?? "anonymous");
+  const now = Date.now();
+  const personalization = (b.personalization ?? {}) as Record<string, unknown>;
+  const inline = parseInlineActivity(personalization, now);
+  const previous = stringList(personalization.previous_result_ids);
+  const clicked = stringList(personalization.clicked_ids);
+  const history = stringList(personalization.history_ids);
+  const explicitWeights = (personalization.global_weights ?? {}) as Record<string, number>;
+  const userAdditions = String(b.user_additions ?? "").trim();
+
+  yield ["start", { streaming: true, query }];
+
+  // Global preprocess (Luna, deterministic fallback named) then user additions.
+  let intent = deterministicPreprocess(query);
+  let preprocess: Record<string, unknown> = { provider: "deterministic", fallback: false };
+  if (b.preprocess !== false) {
+    try {
+      const labels = Array.isArray(b.labels) ? b.labels.map(String) : [];
+      const r = await pool(
+        env,
+        "decision",
+        estTokens(query),
+        b,
+        [{ provider: "openai", model: LUNA_MODEL, run: () => searchPreprocess(env, query, labels) }],
+        { keyParams: { search: "venues-preprocess", query, labels }, cacheable: isCacheable(b) },
+        scopes,
+      );
+      intent = r.value;
+      preprocess = { provider: r.provider, model: r.model, effort: LUNA_EFFORT, fallback: false, routing: r.tried };
+    } catch (e) {
+      preprocess = {
+        provider: "deterministic-fallback",
+        model: "rules",
+        fallback: true,
+        routing: [`openai:failed(${(e as Error).message.slice(0, 120)})`, "deterministic:ok"],
+      };
+    }
+  }
+  const globalQuery = intent.terms.join(" ").trim() || query;
+  const effective = [globalQuery, userAdditions].filter(Boolean).join(" "); // global stage sees both
+  yield ["preprocess", { intent, preprocess, effective_query: effective, user_additions: userAdditions }];
+
+  const byVenue: Partial<Record<SearchVenue, VenueHit[]>> = {};
+  const venueStatus: Record<string, unknown> = {};
+  // Client-supplied hits: binary-local / peer graphs, Launchpad local index.
+  const supplied = (b.venue_hits ?? {}) as Record<string, unknown>;
+  for (const [name, raw] of Object.entries(supplied)) {
+    const venue = normalizeVenue(name);
+    if (!venue || !Array.isArray(raw)) continue;
+    const hits: VenueHit[] = raw.slice(0, limit).map((x: any, i: number) => ({
+      id: String(x.id ?? `${venue}-${i}`),
+      title: String(x.title ?? ""),
+      text: String(x.text ?? x.summary ?? "").slice(0, 2000),
+      venue,
+      rank: typeof x.rank === "number" ? x.rank : i + 1,
+      score: typeof x.score === "number" ? x.score : null,
+      url: x.url ?? null,
+    }));
+    byVenue[venue] = hits;
+    venueStatus[venue] = { status: "client_supplied", hits: hits.length };
+    yield ["venue", { venue, status: venueStatus[venue], hits: hits.length, results: hits }];
+  }
+  // Venue fan-out concurrently; emit each event as that venue completes.
+  const toFetch = requested.filter((v) => !venueStatus[v]);
+  const lives: { done: boolean; promise: Promise<{ live: any; outcome: VenueOutcome }> }[] = [];
+  for (const venue of toFetch) {
+    const live: { done: boolean; promise: Promise<{ live: any; outcome: VenueOutcome }> } = {
+      done: false,
+      promise: Promise.resolve({ live: undefined, outcome: undefined as any }),
+    };
+    live.promise = searchOneVenue(env, venue, globalQuery, limit).then((outcome) => ({ live, outcome }));
+    lives.push(live);
+  }
+  while (lives.some((l) => !l.done)) {
+    const { live, outcome } = await Promise.race(lives.filter((l) => !l.done).map((l) => l.promise));
+    live.done = true;
+    byVenue[outcome.venue] = outcome.hits;
+    venueStatus[outcome.venue] = outcome.status;
+    yield ["venue", { venue: outcome.venue, status: outcome.status, hits: outcome.hits.length, results: outcome.hits }];
+  }
+
+  // --- global stage: fused + public-usage weights, optional Luna rerank ------
+  const weights = await readGlobalUsageWeights(env, inline, explicitWeights, now);
+  let results = aggregateVenues(byVenue, effective || query, limit);
+  let rerank: Record<string, unknown> = { applied: false };
+  let globalCacheState: "hit" | "miss" | "bypass" = "bypass";
+  let personalCacheState: "hit" | "miss" | "bypass" = "bypass";
+  const cacheEligible = isCacheable(b) && Object.keys(supplied).length === 0;
+  const keys = cacheEligible
+    ? await venueCacheKeys({
+        query: effective || query,
+        venues: requested,
+        limit,
+        weights,
+        userId,
+        previous,
+        clicked,
+        history,
+      })
+    : null;
+  if (cacheEligible && env.METER) {
+    const cached = await cacheRead<AggregatedHit[]>(env, keys!.globalKey);
+    if (cached) {
+      results = cached;
+      globalCacheState = "hit";
+      rerank = { applied: false, cached: true };
+    } else {
+      results = applyGlobalUsage(results, weights);
+      if (b.rerank === true)
+        ({ results, rerank } = await rerankStage(env, b, effective || query, results, scopes, "venues-rerank"));
+      await cacheWrite(env, keys!.globalKey, results);
+      globalCacheState = "miss";
+    }
+  } else {
+    results = applyGlobalUsage(results, weights);
+    if (b.rerank === true)
+      ({ results, rerank } = await rerankStage(env, b, effective || query, results, scopes, "venues-rerank"));
+  }
+  yield ["global", { results, global_usage: { weights, scale: GLOBAL_BOOST_SCALE }, rerank, cache: globalCacheState }];
+
+  // --- personal stage: distinct layer on top, cached per user ----------------
+  const signals = await personalSignals(env, userId, inline, previous, clicked, history, now);
+  let personal = results;
+  let personalRerank: Record<string, unknown> = { applied: false };
+  if (cacheEligible && env.METER) {
+    const cached = await cacheRead<AggregatedHit[]>(env, keys!.personalKey);
+    if (cached) {
+      personal = cached;
+      personalCacheState = "hit";
+    } else {
+      personal = applyPersonalBoosts(results, signals);
+      if (b.personal_rerank === true)
+        ({ results: personal, rerank: personalRerank } = await rerankStage(
+          env,
+          b,
+          effective || query,
+          personal,
+          scopes,
+          "venues-personal-rerank",
+        ));
+      await cacheWrite(env, keys!.personalKey, personal);
+      personalCacheState = "miss";
+    }
+  } else {
+    personal = applyPersonalBoosts(results, signals);
+    if (b.personal_rerank === true)
+      ({ results: personal, rerank: personalRerank } = await rerankStage(
+        env,
+        b,
+        effective || query,
+        personal,
+        scopes,
+        "venues-personal-rerank",
+      ));
+  }
+  yield [
+    "personal",
+    {
+      results: personal,
+      personalization: { user_id: userId, user_additions: userAdditions, personal_rerank: personalRerank },
+      cache: personalCacheState,
+    },
+  ];
+
+  // Heavy follow-up auto-queues held for Colab, manual release only.
+  let queued: Record<string, unknown> | null = null;
+  if (b.queue_heavy === true) {
+    if (BLOCKED_TIERS.has(sensitivityOf(b)) || containsSecretKey(b)) {
+      queued = { status: "refused", note: "colab batch refuses secret/local-only/sensitive items" };
+    } else {
+      const job: BatchJob = {
+        id: uid(),
+        state: "held",
+        created_at: new Date().toISOString(),
+        target: "colab",
+        items: [
+          { id: "venues-followup", kind: "decision", payload: { query, intent, classification, venues: requested } },
+        ],
+      };
+      await saveBatch(env, job);
+      queued = { status: "held", batch_id: job.id, manual_release_required: true };
+    }
+  }
+  const out: Record<string, unknown> = {
+    query,
+    intent,
+    classification,
+    requestor,
+    venues: venueStatus,
+    results: personal,
+    preprocess,
+    rerank,
+    queued,
+    effective_query: effective,
+    user_id: userId,
+    personalization: {
+      user_id: userId,
+      user_additions: userAdditions,
+      personal_rerank: personalRerank,
+      global_usage_weights: weights,
+    },
+    cache: { global: globalCacheState, personal: personalCacheState },
+  };
+  queueSearchTrace(env, ctx, {
+    kind: "venues-aggregate",
+    sensitivity: sensitivityOf(b) || "internal",
+    model: String(preprocess.model ?? "rules"),
+    effort: preprocess.fallback ? null : LUNA_EFFORT,
+    input: { query, venues: requested, classification, requestor_primary: requestor.primary },
+    output: { intent, venues: venueStatus, result_ids: personal.map((h) => h.id) },
+  });
+  yield ["final", out];
 }
 
 const worker = {
@@ -2477,6 +3390,73 @@ const worker = {
           });
           return json(out);
         }
+      }
+
+      if ((path === "/search/venues" || path === "/search/venues/stream") && req.method === "POST") {
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
+        const b = await bodyJson(req);
+        const query = String(b.query ?? b.text ?? "");
+        if (!query) return err(400, "search venues needs a query");
+        const requested: SearchVenue[] = Array.isArray(b.venues)
+          ? [...new Set(b.venues.map((v) => normalizeVenue(String(v))).filter(Boolean) as SearchVenue[])]
+          : [...SEARCH_VENUES];
+        if (!requested.length) return err(400, `venues must be among ${SEARCH_VENUES.join(", ")}`);
+        const events = runVenueSearch(env, req, ctx, b, scopes);
+        const acceptSse = (req.headers.get("accept") ?? "").includes("text/event-stream");
+        // Streaming is the default client path; explicit stream:false keeps JSON.
+        if (path.endsWith("/stream") || b.stream === true || (acceptSse && b.stream !== false))
+          return sseResponse(events);
+        let final: Record<string, unknown> | null = null;
+        for await (const [event, data] of events) if (event === "final") final = data;
+        return json(final ?? { error: "search stream produced no final payload" });
+      }
+
+      // Activity: public by default (feeds global weights); private is owner-only.
+      if (path === "/search/activity" && req.method === "POST") {
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
+        const b = await bodyJson(req);
+        const userId = String(b.user_id ?? "anonymous");
+        const itemId = String(b.item_id ?? "");
+        const kind = String(b.kind ?? "");
+        const visibility = b.visibility === "private" ? "private" : "public";
+        if (!itemId || ACTIVITY_KIND_WEIGHTS[kind] === undefined)
+          return err(400, `activity needs item_id and kind among ${ACTIVITY_KINDS.join(", ")}`);
+        if (!env.METER) return err(503, "activity recording needs the METER KV binding");
+        const now = Date.now();
+        const contribution = activityContribution(kind, Number(b.value ?? 1));
+        if (visibility === "public")
+          await recordActivityAggregate(env, globalActivityKey(itemId), itemId, contribution, now, GLOBAL_HALF_LIFE_S);
+        await recordActivityAggregate(
+          env,
+          personalActivityKey(userId, itemId),
+          itemId,
+          contribution,
+          now,
+          PERSONAL_HALF_LIFE_S,
+        );
+        return json({
+          ok: true,
+          user_id: userId,
+          item_id: itemId,
+          kind,
+          visibility,
+          stored: { global: visibility === "public", personal: true },
+        });
+      }
+
+      // Leaderboard: top public items from the global aggregates, bounded.
+      if (path === "/search/leaderboard" && req.method === "GET") {
+        const scopes = await authCaps(env, req);
+        if (!hasCap(scopes, "ai:decision")) return err(403, "this token does not hold the ai:decision capability");
+        const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit") ?? 20) || 20));
+        const raw = await readActivityAggregates(env, "activity:global:", GLOBAL_HALF_LIFE_S, Date.now());
+        const items = Object.entries(raw)
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .slice(0, limit)
+          .map(([id, weight]) => ({ id, weight }));
+        return json({ items, count: items.length, source: env.METER ? "global-aggregates" : "no-meter-kv" });
       }
 
       if (path === "/batch/submit" && req.method === "POST") {
@@ -2820,7 +3800,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
+        "routes: POST /rerank /embed /decision /search/preprocess /search/rerank /search/venues /search/venues/stream /search/activity /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /search/leaderboard /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;

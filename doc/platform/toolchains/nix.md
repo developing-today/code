@@ -48,3 +48,7 @@ Verified 2026-09-30: a genuine nixbld-user local build succeeded post-recycle (m
 - **`nix store delete` "still alive":** fails if the literal store path appears in the exec command text (the harness environment is a GC root via `/proc/<pid>/environ`). Resolve paths into unexported shell variables first, then delete via the variables.
 - Fetching a fresh tarball flake can fail "(or its ancestor) is a symlink" — kernel O_NOFOLLOW check, not bypassable here.
 - Nix store dirs are mode 555: even root cannot delete inside them — `chmod u+w` directories first (file modes don't matter).
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of recurring fleet schedules, including NixOS system timers (Surface 2d) and flake-deployed Cloudflare Worker crons (Surface 7).

@@ -58,5 +58,5 @@ CAs MAY push four announcement `PKIBody` tags via HTTP `POST` to directory/repos
 
 ## 4. Related Living Specifications
 
-- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 3 (1 retired Jules entry, 0 orphaned repo files) and companion Surface 4 (`L732–L843`, `98/98` active cron workflows across `193` `.github/workflows/*.yml` files, with `.github/workflows/id-mark-assets.yml` registered at `L843`) statically audited at `e9ba3e44b2cf` (`compiled_by_producer: false`).
+- [`fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) — Surface 3 (`L791–L800`, 1 retired Jules entry, 0 orphaned repo files) and companion Surface 4 (`L801–L921`, `106/107` top-level `on.schedule` workflows across `202` `.github/workflows/*.yml` files, with `.github/workflows/tofu-cloudflare.yml` unregistered) statically audited at `663af9fa8cc9` (`compiled_by_producer: false`).
 - [`patch-series-exchange.md`](../../patch-series-exchange.md) — Flat `r3` producer exchange contract.

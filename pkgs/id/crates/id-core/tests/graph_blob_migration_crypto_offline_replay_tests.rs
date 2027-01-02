@@ -62,7 +62,11 @@ fn offline_replay_idbm_header_tamper_and_truncation_fail_closed() -> Result<(), 
     assert_eq!(opened, plaintext);
 
     // Truncated payloads below header + Poly1305 tag minimum fail closed.
-    for trunc_len in [0usize, SEALED_HEADER_LEN, SEALED_HEADER_LEN + POLY1305_TAG_LEN - 1] {
+    for trunc_len in [
+        0usize,
+        SEALED_HEADER_LEN,
+        SEALED_HEADER_LEN + POLY1305_TAG_LEN - 1,
+    ] {
         let err = open_blob_payload(&sealed[..trunc_len], &key, &ctx);
         assert!(matches!(
             err,
@@ -88,10 +92,7 @@ fn offline_replay_idbm_header_tamper_and_truncation_fail_closed() -> Result<(), 
         let mut tampered = sealed.clone();
         tampered[idx] ^= 0x80;
         let err = open_blob_payload(&tampered, &key, &ctx);
-        assert!(matches!(
-            err,
-            Err(BlobMigrationError::AeadDecryptionFailed)
-        ));
+        assert!(matches!(err, Err(BlobMigrationError::AeadDecryptionFailed)));
     }
 
     Ok(())
@@ -383,19 +384,34 @@ fn offline_replay_reencrypt_epoch_rotation_preserves_plaintext_and_rejects_ident
 
     // Replaying identical key, context, and plan_nonce produces identical ciphertext
     // and must fail closed with CiphertextUnchanged.
-    let unchanged_err =
-        reencrypt_blob_payload(&sealed_e1, &key_e1, &ctx_e1, &key_e1, &ctx_e1, &initial_nonce);
+    let unchanged_err = reencrypt_blob_payload(
+        &sealed_e1,
+        &key_e1,
+        &ctx_e1,
+        &key_e1,
+        &ctx_e1,
+        &initial_nonce,
+    );
     assert!(matches!(
         unchanged_err,
         Err(BlobMigrationError::CiphertextUnchanged)
     ));
 
     // Epoch 1 -> Epoch 2 rotation preserves plaintext digest and changes ciphertext digest.
-    let rotated =
-        reencrypt_blob_payload(&sealed_e1, &key_e1, &ctx_e1, &key_e2, &ctx_e2, &rotate_nonce)?;
+    let rotated = reencrypt_blob_payload(
+        &sealed_e1,
+        &key_e1,
+        &ctx_e1,
+        &key_e2,
+        &ctx_e2,
+        &rotate_nonce,
+    )?;
     assert_eq!(rotated.plaintext_content_id, expected_pt_cid);
     assert_eq!(rotated.plaintext_byte_len, plaintext.len() as u64);
-    assert_eq!(rotated.target_content_id, raw_content_id(&rotated.target_payload));
+    assert_eq!(
+        rotated.target_content_id,
+        raw_content_id(&rotated.target_payload)
+    );
     assert_ne!(rotated.target_content_id, source_cid);
     assert_eq!(
         open_blob_payload(&rotated.target_payload, &key_e2, &ctx_e2)?,

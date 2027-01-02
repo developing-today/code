@@ -44,7 +44,10 @@ fn valid_ns_strategy() -> impl Strategy<Value = String> {
 
 fn route_op_strategy() -> impl Strategy<Value = RouteOp> {
     prop_oneof![
-        (valid_ns_strategy(), prop::collection::vec(any::<u8>(), 0..64))
+        (
+            valid_ns_strategy(),
+            prop::collection::vec(any::<u8>(), 0..64)
+        )
             .prop_map(|(ns, payload)| RouteOp::Save(ns, payload)),
         valid_ns_strategy().prop_map(RouteOp::Delete),
     ]

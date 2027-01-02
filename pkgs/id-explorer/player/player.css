@@ -3505,7 +3505,9 @@ body.deck-top #controls {
   border: 1px solid transparent;
   background: transparent;
   color: var(--id-muted, var(--muted, #abbbd2));
-  font: 600 12px / 1.2 system-ui, sans-serif;
+  font:
+    600 12px / 1.2 system-ui,
+    sans-serif;
   cursor: pointer;
 }
 @media (hover: hover) {
@@ -3588,7 +3590,9 @@ body.deck-top #controls {
   flex: 0 0 auto;
   padding: 2px 6px;
   border-radius: 4px;
-  font: 600 11px / 1.2 ui-monospace, monospace;
+  font:
+    600 11px / 1.2 ui-monospace,
+    monospace;
   color: var(--id-muted, #abbbd2);
   background: rgb(255 255 255 / 0.07);
 }
@@ -3626,7 +3630,9 @@ body.deck-top #controls {
 }
 .uber-setting-label {
   min-width: 96px;
-  font: 600 12px / 1.2 system-ui, sans-serif;
+  font:
+    600 12px / 1.2 system-ui,
+    sans-serif;
   color: var(--id-muted, #abbbd2);
 }
 .uber-range {
@@ -3638,7 +3644,6 @@ body.deck-top #controls {
   font-size: 12px;
   color: var(--id-muted, #abbbd2);
 }
-
 
 /* The hosted site adds community/appearance.css. Offline and Android copies
    do not, so keep the skip link off screen until it has keyboard focus. */
@@ -3704,7 +3709,9 @@ body.deck-top #controls {
   border: 1px solid #e3d7ff55;
   color: #fff;
   border-radius: 14px;
-  font: 700 12px / 18px system-ui, sans-serif;
+  font:
+    700 12px / 18px system-ui,
+    sans-serif;
   letter-spacing: 0.02em;
   pointer-events: none;
   white-space: nowrap;
@@ -4286,8 +4293,11 @@ body[data-compact-mode="1"] #keys button {
   line-height: 1.25;
 }
 
-
-#surface:has(.mini-crossword) { overflow: auto; display: block; padding: 6px; }
+#surface:has(.mini-crossword) {
+  overflow: auto;
+  display: block;
+  padding: 6px;
+}
 .mini-crossword {
   width: 100%;
   flex: 1 1 auto;
@@ -4297,14 +4307,22 @@ body[data-compact-mode="1"] #keys button {
   max-width: 900px;
   margin: auto;
   white-space: normal;
-  font: 15px/1.35 system-ui, sans-serif;
+  font:
+    15px / 1.35 system-ui,
+    sans-serif;
   container-type: inline-size;
 }
-.mc-play { text-align: center; min-width: 0; }
-.mc-current { display: block; margin: 6px 0; }
+.mc-play {
+  text-align: center;
+  min-width: 0;
+}
+.mc-current {
+  display: block;
+  margin: 6px 0;
+}
 .mc-grid {
   display: grid;
-  grid-template-columns: repeat(5,1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: #192337;
   gap: 2px;
   padding: 2px;
@@ -4328,27 +4346,85 @@ body[data-compact-mode="1"] #keys button {
   border-radius: 0;
   color: #132437;
   background: #f8fbff;
-  font: bold clamp(19px,6cqi,30px) system-ui;
+  font: bold clamp(19px, 6cqi, 30px) system-ui;
 }
-.mc-cell small, .mc-cell sup { position: absolute; top: 1px; left: 3px; font-size: 12px; }
-.mc-cell sup { left: auto; right: 3px; color: #a22436; }
-#surface .mc-grid button.mc-word { background: #b3e7ff; }
-#surface .mc-grid button[aria-current], #surface .mc-clues button[aria-pressed=true] {
+.mc-cell small,
+.mc-cell sup {
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  font-size: 12px;
+}
+.mc-cell sup {
+  left: auto;
+  right: 3px;
+  color: #a22436;
+}
+#surface .mc-grid button.mc-word {
+  background: #b3e7ff;
+}
+#surface .mc-grid button[aria-current],
+#surface .mc-clues button[aria-pressed="true"] {
   background: #ffd672;
   color: #192337;
   box-shadow: inset 0 0 0 3px #ae5900;
 }
-#surface .mini-crossword button:focus-visible { outline: 3px solid #7664ff; outline-offset: -3px; }
-.mc-keys > div, .mc-actions { display: flex; gap: 3px; justify-content: center; margin: 4px 0; }
-#surface .mc-keys button { width: 10%; min-height: 38px; font-weight: bold; }
-.mc-actions { flex-wrap: wrap; }
-.mc-status, .mc-message { font-size: 14px; margin: 4px 0; }
-.mc-clues h3 { margin: 4px 0; }
-#surface .mc-clues > button { display: block; width: 100%; text-align: left; min-height: 40px; margin-bottom: 4px; }
-.mc-clues summary { padding: 12px 0; cursor: pointer; }
-@container (min-width: 660px) {
-  .mc-play, .mc-clues { grid-row: 1; }
-  .mc-clues { grid-column: 2; min-width: 0; width: 43cqi; }
+#surface .mini-crossword button:focus-visible {
+  outline: 3px solid #7664ff;
+  outline-offset: -3px;
 }
-.mc-navigation { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; gap: 4px; }
-#surface .mc-navigation button { font-size: 24px; min-height: 40px; }
+.mc-keys > div,
+.mc-actions {
+  display: flex;
+  gap: 3px;
+  justify-content: center;
+  margin: 4px 0;
+}
+#surface .mc-keys button {
+  width: 10%;
+  min-height: 38px;
+  font-weight: bold;
+}
+.mc-actions {
+  flex-wrap: wrap;
+}
+.mc-status,
+.mc-message {
+  font-size: 14px;
+  margin: 4px 0;
+}
+.mc-clues h3 {
+  margin: 4px 0;
+}
+#surface .mc-clues > button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  min-height: 40px;
+  margin-bottom: 4px;
+}
+.mc-clues summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+@container (min-width: 660px) {
+  .mc-play,
+  .mc-clues {
+    grid-row: 1;
+  }
+  .mc-clues {
+    grid-column: 2;
+    min-width: 0;
+    width: 43cqi;
+  }
+}
+.mc-navigation {
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: center;
+  gap: 4px;
+}
+#surface .mc-navigation button {
+  font-size: 24px;
+  min-height: 40px;
+}

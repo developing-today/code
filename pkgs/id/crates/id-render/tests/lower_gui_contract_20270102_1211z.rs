@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use id_render::compose::{ComposeData, OverrideInput, Specificity, TargetSpec};
-use id_render::gui_table::{DEFAULT_STATES, STATE_SETS, is_interactive_kind, missing_states, state_set};
+use id_render::gui_table::{
+    DEFAULT_STATES, STATE_SETS, is_interactive_kind, missing_states, state_set,
+};
 use id_render::lower_gui::{
     GuiData, GuiElement, GuiNode, GuiOverrideDef, GuiPresentation, PresentationKind, emit_gui_json,
 };
@@ -43,7 +45,10 @@ fn find_by_path<'a>(el: &'a GuiElement, path: &str) -> Option<&'a GuiElement> {
 }
 
 fn full_button_states() -> Vec<String> {
-    state_set("button").iter().map(|s| (*s).to_owned()).collect()
+    state_set("button")
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect()
 }
 
 #[test]
@@ -68,7 +73,8 @@ fn asset_override_applied_and_fallback_preserve_identical_a11y_tree() {
         return;
     };
 
-    let Ok(standard_composed) = compose_document(&doc, &gui_target(), &ComposeData::default()) else {
+    let Ok(standard_composed) = compose_document(&doc, &gui_target(), &ComposeData::default())
+    else {
         assert!(false, "standard compose must succeed");
         return;
     };
@@ -89,7 +95,8 @@ fn asset_override_applied_and_fallback_preserve_identical_a11y_tree() {
         }],
         ..ComposeData::default()
     };
-    let Ok(overridden_composed) = compose_document(&doc, &gui_target(), &compose_with_override) else {
+    let Ok(overridden_composed) = compose_document(&doc, &gui_target(), &compose_with_override)
+    else {
         assert!(false, "overridden compose must succeed");
         return;
     };
@@ -99,8 +106,16 @@ fn asset_override_applied_and_fallback_preserve_identical_a11y_tree() {
         kind: PresentationKind::Asset,
         asset: Some("sha256:pill-btn-v1".to_owned()),
         renderer: None,
-        covered_states: vec!["default".to_owned(), "hover".to_owned(), "focus".to_owned(), "active".to_owned()],
-        derivations: vec![("disabled".to_owned(), "default asset at disabled opacity".to_owned())],
+        covered_states: vec![
+            "default".to_owned(),
+            "hover".to_owned(),
+            "focus".to_owned(),
+            "active".to_owned(),
+        ],
+        derivations: vec![(
+            "disabled".to_owned(),
+            "default asset at disabled opacity".to_owned(),
+        )],
     };
 
     let applied_data = GuiData {
@@ -207,8 +222,12 @@ fn build_time_errors_catch_unregistered_renderer_and_incomplete_states() {
         failed_renderers: vec!["glow-renderer".to_owned()],
         ..GuiData::default()
     };
-    let Ok((failed_artefact, failed_report)) = lower_document_gui(&doc, &composed, &failed_load) else {
-        assert!(false, "registered renderer load failure must exercise fallback");
+    let Ok((failed_artefact, failed_report)) = lower_document_gui(&doc, &composed, &failed_load)
+    else {
+        assert!(
+            false,
+            "registered renderer load failure must exercise fallback"
+        );
         return;
     };
     assert_eq!(failed_report.fallbacks.len(), 1);
