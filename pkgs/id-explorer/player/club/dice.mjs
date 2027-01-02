@@ -224,9 +224,26 @@ function mountains(c, lines) {
 }
 
 function harbor(c, lines) {
-  const dice = lines[2].match(/[1-6]/g)?.map(Number);
-  const roles = lines[4].match(/[+-]/g);
-  if (dice?.length !== 5 || roles?.length !== 3) return;
+  // Fleet Five's current board is a boxed dashboard. Only paint a complete
+  // exact row set, never infer faces or a cursor from scores/help prose.
+  const boxed=lines.map(l=>l.startsWith("| ")&&l.endsWith(" |")?l.slice(2,-2):"");
+  if(!boxed.some(l=>/^FLEET FIVE \[/.test(l))) return false;
+  const candidates=boxed.flatMap((l,i)=>{
+    const cells=Array.from({length:5},(_,k)=>l.slice(k*7,k*7+5));
+    if(!cells.every(cell=>/^(?:\[\|[1-6]\|\]| \|[1-6]\| )$/.test(cell)) ||
+       cells.filter(cell=>cell[0]==="[").length!==1 ||
+       ![0,1,2,3].every(k=>l.slice(k*7+5,k*7+7)==="  ")) return [];
+    const flags=Array.from({length:5},(_,k)=>(boxed[i+2]??"").slice(k*7,k*7+5));
+    const roleRows=[boxed[i-1]??"",l,boxed[i+1]??""];
+    const roles=roleRows.map((row,k)=>{
+      const found=/^ \| \[([+-])\] (Ship  6|Capt  5|Crew  4)  \| /.exec(row.slice(36));
+      return found?.[2]===["Ship  6","Capt  5","Crew  4"][k]?found[1]:undefined;
+    });
+    if(!flags.every(f=>f==="HOLD "||f==="  .  ")||roles.some(r=>!r)) return [];
+    return [{i,cells,flags,roles}];
+  });
+  if(candidates.length!==1) return false;
+  const {i:row,cells,flags,roles}=candidates[0], dice=cells.map(cell=>Number(cell[2]));
   box(c, 0, 0, 480, 288, 12, gradient(c, 0, 128, "#32619a", "#ffab78"));
   dot(c, 111, 72, 38, "#ffbd7377");
   dot(c, 111, 72, 30, "#ffe28d");
@@ -258,21 +275,19 @@ function harbor(c, lines) {
   }
   for (let i = 0; i < 5; i++) {
     const x = 60 + i * 90;
-    const focus = lines[2].slice(i * 5, i * 5 + 5).includes("[");
-    const hold = lines[3].slice(i * 5, i * 5 + 5).includes("H");
+    const focus = cells[i][0]==="[";
+    const hold = flags[i]==="HOLD ";
     figure(c,"hold",hold,x,262,62,23,focus);
     if (focus) box(c, x - 40, 174, 80, 108, 15, "#ffdd60");
     box(c, x - 36, 178, 72, 100, 12, "#101d36");
     die(c, x, 213, 56, dice[i], hold);
     label(c, hold ? "HOLD" : "FREE", x, 262, 17, hold ? "#64efc8" : "#b1c2db");
   }
+  return [row-1,row+3];
 }
 
 export function draw(ctx, id, lines) {
-  if (id === "fleet-five") {
-    harbor(ctx, lines);
-    return [2, 4];
-  }
+  if (id === "fleet-five") return harbor(ctx, lines);
   if (id === "shutter-nine") shutters(ctx, lines);
   else if (id === "pig-picnic") picnic(ctx, lines);
   else if (id === "summit-dice") mountains(ctx, lines);
