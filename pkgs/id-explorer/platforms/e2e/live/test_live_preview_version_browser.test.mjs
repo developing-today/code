@@ -142,3 +142,43 @@ test("timing cohort probes actual browser requests across one transient revision
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("ORA-TAX-32083 accepts a busy preview but rejects a missing document", async () => {
+  const expected = "ab".repeat(20);
+  const server = http.createServer((req, res) => {
+    if (req.url === "/background") {
+      res.writeHead(200);
+      res.write("still streaming");
+    } else if (req.url === "/version") {
+      res.end(JSON.stringify({ version: expected }));
+    } else if (req.url === "/try/platforms/?id=wasm-4") {
+      res.setHeader("Content-Type", "text/html");
+      res.end(`<body><script>
+        fetch("/background").then(() => {
+          document.body.dataset.ready = "wasm-4";
+          fetch("/version");
+        });
+      </script></body>`);
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser;
+  try {
+    ({ browser } = await launchHeadlessChrome());
+    const page = await browser.newPage();
+    await openRuntimePreview(page, origin + "/try/platforms/?id=wasm-4", origin, 2000, expected);
+    assert.equal(await page.getAttribute("body", "data-ready"), "wasm-4");
+    await assert.rejects(
+      openRuntimePreview(page, origin + "/try/runtimes/v1/?id=roc-world", origin, 2000, expected),
+      /HTTP 404/,
+    );
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
