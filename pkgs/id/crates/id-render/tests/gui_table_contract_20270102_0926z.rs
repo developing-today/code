@@ -42,16 +42,10 @@ fn validation_and_embed_lifecycle_states_match_spec() {
 
     for kind in ["button", "link", "tab", "menu-item"] {
         let states = state_set(kind);
-        assert_eq!(
-            states,
-            &["default", "hover", "focus", "active", "disabled"]
-        );
+        assert_eq!(states, &["default", "hover", "focus", "active", "disabled"]);
     }
 
-    assert_eq!(
-        state_set("embed-slot"),
-        &["default", "focus", "disabled"]
-    );
+    assert_eq!(state_set("embed-slot"), &["default", "focus", "disabled"]);
 }
 
 #[test]
@@ -87,7 +81,9 @@ fn missing_states_preserves_table_order_and_ignores_extra_or_duplicate_entries()
     assert!(
         missing_states(
             "preference",
-            &["error", "disabled", "active", "focus", "hover", "default", "extra"]
+            &[
+                "error", "disabled", "active", "focus", "hover", "default", "extra"
+            ]
         )
         .is_empty()
     );

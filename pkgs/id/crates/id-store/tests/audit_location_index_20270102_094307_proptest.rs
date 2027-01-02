@@ -88,8 +88,8 @@ fn build_snapshot(
         LOCATIONS_VIEW_KEY.to_owned(),
         Value::Array(assertion_values),
     );
-    let payload = encode_view(&view)
-        .map_err(|err| TestCaseError::fail(format!("encode_view: {err}")))?;
+    let payload =
+        encode_view(&view).map_err(|err| TestCaseError::fail(format!("encode_view: {err}")))?;
     let body = SidecarBodyV1::for_payload(
         subject_cid,
         namespace_id.to_owned(),
