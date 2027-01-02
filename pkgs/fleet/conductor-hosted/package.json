@@ -1,7 +1,7 @@
 {
   "description": "Hosted fleet conductor control plane (#16851): health + version, fail-closed authenticated lease/cycle doors over the D1 fleet-conductor store, and a cron control-plane tick that records conductor_cycles then releases its lease for session-facing agent drivers between ticks.",
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261217.1",
+    "@cloudflare/workers-types": "5.20261227.1",
     "typescript": "^7.1.2",
     "wrangler": "4.177.0",
     "cf": "1.4.0"
