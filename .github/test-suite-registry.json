@@ -436,6 +436,7 @@
         "pkgs/id/crates/id-wire/tests/thin_codec_bounds_0502z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_contract_1707z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_contract_20261229_2019z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_codec_contract_20270102_1502z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_standards_2312z.rs",
         "pkgs/id/crates/id-wire/tests/thin_frame_edge_0207z.rs",
         "pkgs/id/crates/id-wire/tests/thin_golden_bounds_1750z.rs",
@@ -615,6 +616,36 @@
       "status": "mapped",
       "related_issues": [37423, 37451],
       "notes": "Release candidate preflight detects missing transitive Roc packages before browser shard fanout."
+    },
+    {
+      "id": "id.scripts.platform-matrix-and-static-caps",
+      "paths": ["pkgs/id/scripts/test_check_platform_matrix.py", "pkgs/id/scripts/test_check_static_caps.py"],
+      "invocation": "python3 pkgs/id/scripts/test_check_platform_matrix.py && python3 pkgs/id/scripts/test_check_static_caps.py",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185, 37454],
+      "reason": "Operator-script regression tests exist; no continuous invocation was confirmed. Track venue integration in #37454."
+    },
+    {
+      "id": "id.scripts.generated-app-media",
+      "paths": ["pkgs/id/scripts/test_generate_app_media.py"],
+      "invocation": "python3 pkgs/id/scripts/test_generate_app_media.py",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185, 37454],
+      "reason": "Requires PyAV and Pillow; no automated venue with those dependencies was confirmed. Track venue integration in #37454."
+    },
+    {
+      "id": "id.scripts.generated-research-manifests",
+      "paths": [
+        "pkgs/id/scripts/test_generate_holistic_matrix.py",
+        "pkgs/id/scripts/test_generate_ram_watch_descriptors.py"
+      ],
+      "invocation": "python3 pkgs/id/scripts/test_generate_holistic_matrix.py && python3 pkgs/id/scripts/test_generate_ram_watch_descriptors.py",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185, 37454],
+      "reason": "Generator regression tests exist; no continuous invocation was confirmed. Track venue integration in #37454."
     },
     {
       "id": "id.launchpad.release-cutover",
@@ -4944,6 +4975,7 @@
       "id": "mcpx.worker",
       "paths": [
         "pkgs/mcpx/worker/test/admin-enroll.test.ts",
+        "pkgs/mcpx/worker/test/ai-mcp.test.ts",
         "pkgs/mcpx/worker/test/atlas-mcp.test.ts",
         "pkgs/mcpx/worker/test/authz-adapter.test.ts",
         "pkgs/mcpx/worker/test/bootstrap-rpc.test.ts",
@@ -4957,6 +4989,7 @@
         "pkgs/mcpx/worker/test/fleet-parity.test.ts",
         "pkgs/mcpx/worker/test/git-http.test.ts",
         "pkgs/mcpx/worker/test/git-replica-mcp.test.ts",
+        "pkgs/mcpx/worker/test/hosted-relay-contract.test.ts",
         "pkgs/mcpx/worker/test/id-key-vault.test.ts",
         "pkgs/mcpx/worker/test/id-mcp.test.ts",
         "pkgs/mcpx/worker/test/id-parity.test.ts",
@@ -4971,6 +5004,7 @@
         "pkgs/mcpx/worker/test/pm-mcp.test.ts",
         "pkgs/mcpx/worker/test/promote.test.ts",
         "pkgs/mcpx/worker/test/proxy.test.ts",
+        "pkgs/mcpx/worker/test/relay-grant-contract.test.ts",
         "pkgs/mcpx/worker/test/turso-mcp.test.ts",
         "pkgs/mcpx/worker/test/unified-adapters.test.ts",
         "pkgs/mcpx/worker/test/upstream-proxy.test.ts",
