@@ -96,6 +96,14 @@ class TestClassifier(unittest.TestCase):
         self.assertTrue(ce.anchored("stewardship", ["heartbeat"]))
         self.assertTrue(ce.anchored("llc-admin", ["llc"]))
 
+    def test_strong_title_anchor(self):
+        # Oracle: label name in title is decisive; generic anchors are not.
+        self.assertTrue(ce.strong_title_anchor("code", "developing-today/code#35002"))
+        self.assertTrue(ce.strong_title_anchor("mcpx", "fix(mcpx): bound payloads"))
+        self.assertFalse(ce.strong_title_anchor("code", "codebase cleanup notes"))
+        self.assertFalse(ce.strong_title_anchor("stewardship", "heartbeat report"))
+        self.assertFalse(ce.strong_title_anchor("mcpx", ""))
+
     def test_internal_only_enumeration(self):
         # list_internal_dbs filters by prefix; secret stores never match.
         self.assertFalse("atlas-core-secret-main-01".startswith("atlas-core-internal-"))

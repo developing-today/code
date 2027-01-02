@@ -496,6 +496,7 @@ def main(argv=None) -> int:
         print(json.dumps({"db": args.db, **census(db)}))
         return 0
     stats = run(args)
+    stats["dry_run"] = args.dry_run
     stats["neurons_actual"] = round(stats["neurons_actual"], 3)
     stats["neurons_reserved"] = round(stats["neurons_reserved"], 3)
     print(json.dumps({"run_id": f"summaries-{started}",
@@ -503,7 +504,19 @@ def main(argv=None) -> int:
                       "prompt_version": (SESSION_PROMPT_VERSION
                                          if args.mode == "session"
                                          else PROMPT_VERSION), **stats}))
-    return 0 if stats["failed"] == 0 else 1
+    return exit_code(stats)
+
+
+def exit_code(stats: dict) -> int:
+    """Partial failure is not a failed run (cycle 4, run 53300451575:
+    59/60 done, 1 unusable summary exited 1 and skipped the census /
+    audit read-back). The failed count is reported in stats and the
+    record stays unleased-stamped, so the next run retries it. Only
+    a run that leased work and completed none of it fails."""
+    if stats.get("leased", 0) > 0 and stats.get("done", 0) == 0 \
+            and not stats.get("dry_run"):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

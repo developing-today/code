@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T11:31:18Z / 2027-01-02T05:31:18-0600, model: Gemini):
+// Audited against ABI.md and Roc platform bindings at base fc61545d9122b341d319774087311396814550d7.
+// Finding: Pure Rust host-side integration test (SyncAdmission reauth-deny skips ingest); zero FFI/ABI symbols and zero drift.
+// Refs #20792, #20785.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
