@@ -591,6 +591,13 @@ class TestChip8HostOverlay(unittest.TestCase):
             ],
         }
 
+    def test_overlay_schema_is_versioned_separately_from_the_cartridge_manifest(self) -> None:
+        schema_path = SCRIPT_DIR.parent / "overlays" / "host-overlay.schema.json"
+        schema = imp.read_regular_json(schema_path)
+        self.assertEqual(overlay.SCHEMA_ID, schema["$id"])
+        self.assertEqual(overlay.SCHEMA_ID, schema["properties"]["schema"]["const"])
+        self.assertNotEqual("id.cartridge-manifest/v1", schema["$id"])
+
     def test_minimal_envelope_binds_exact_cartridge_and_rom_bytes(self) -> None:
         errors = overlay.validate_overlay(
             self.envelope(), self.manifest, imp.DEFAULT_ROMS_DIR
