@@ -2703,7 +2703,7 @@ expect {
 
 # Forward-incompatible saves are opaque, not empty mutable calendars.
 expect {
-    future = "{\"v\":\"CALS4\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
+    future = "{\"v\":\"CALS5\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
     restored = restore(future)
     snapshot(restored) == future
     and snapshot(update(restored, 1, "add ev1 2026-12-01 09:00 30 New")) == future
@@ -2963,10 +2963,12 @@ expect {
     unmarked = Str.join_with(Str.split_on(snap, "\"CALS4\""), "\"CALS3\"")
     unknown_pin = Str.join_with(Str.split_on(snap, "|2025b"), "|2031a")
     unknown_zone = Str.join_with(Str.split_on(snap, "|America/New_York|"), "|Unknown/Zone|")
-    List.all([unmarked, unknown_pin, unknown_zone], |raw| {
+    empty_wall = "{\"v\":\"CALS4\",\"replicas\":[],\"future\":\"PRIVATE FUTURE CONTENT\"}"
+    List.all([unmarked, unknown_pin, unknown_zone, empty_wall], |raw| {
         recovered = restore(raw)
         snapshot(recovered) == raw
             and recovered.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
             and snapshot(update(recovered, 1, "delete wall")) == raw
+            and !Str.contains(view(recovered), "PRIVATE FUTURE CONTENT")
     })
 }
