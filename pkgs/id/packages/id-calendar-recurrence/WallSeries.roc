@@ -85,6 +85,60 @@ WallSeries := {}.{
         }
     }
 
+    DateSetFailure : [Series(Failure), TooManyDates, DateOutsideProfile]
+
+    ## Same-zone explicit local RDATE and EXDATE minutes, not generated
+    ## rule candidates. Explicit gaps use the prior offset and folds use
+    ## the first occurrence (the same policy as explicit DTSTART).
+    ## The union is deduplicated by original UTC identity before exclusion.
+    ## Bounds apply to each input list and to the distinct union before
+    ## exclusions; the returned original identities can feed overrides.
+    date_set : Rule, List(U64), List(U64) -> Try(List(OccurrenceOverride.Occurrence), DateSetFailure)
+    date_set = |rule, rdates, exdates| {
+        if List.len(rdates) > 366 or List.len(exdates) > 366 {
+            Err(TooManyDates)
+        } else match occurrences(rule) {
+            Err(problem) => Err(Series(problem))
+            Ok(base) => {
+                zone = if rule.zone == "UTC" or rule.zone == "Etc/UTC" { "UTC" } else { PinnedZone.canonical_zone(rule.zone) }
+                match (explicit_minutes(zone, rdates, rule.duration), explicit_minutes(zone, exdates, 1)) {
+                    (Ok(add), Ok(remove)) => {
+                        union = List.fold(add, base, |acc, utc| {
+                            if List.any(acc, |row| row.recurrence_id == utc) { acc }
+                            else { List.append(acc, { recurrence_id: utc, start: utc, duration: rule.duration, summary: rule.summary }) }
+                        })
+                        if List.len(union) > 366 {
+                            Err(TooManyDates)
+                        } else {
+                            kept = List.keep_if(union, |row| !List.contains(remove, row.recurrence_id))
+                            Ok(List.sort_with(kept, |a,b| if a.start < b.start { Before } else if a.start > b.start { After } else { Same }))
+                        }
+                    }
+                    _ => Err(DateOutsideProfile)
+                }
+            }
+        }
+    }
+
+    explicit_minutes : Str, List(U64), U64 -> Try(List(U64), [Outside])
+    explicit_minutes = |zone, locals, duration| {
+        first = PinnedZone.local_at(1, 1, 1, 0, 0)
+        end = PinnedZone.local_at(9999, 12, 31, 23, 59)
+        since = if zone == "UTC" { 1 } else { PinnedZone.zone_since(zone) }
+        List.fold(locals, Ok([]), |acc, local| match acc {
+            Err(_) => Err(Outside)
+            Ok(rows) => {
+                if local < first or local > end or PinnedZone.civil_from_days(local / 1440).year < since {
+                    Err(Outside)
+                } else {
+                    utc = PinnedZone.to_utc(zone, local)
+                    if utc < first or utc > end or duration > end - utc + 1 { Err(Outside) }
+                    else { Ok(List.append(rows, utc)) }
+                }
+            }
+        })
+    }
+
     window : Rule, U64, U64 -> Try(List(OccurrenceOverride.Occurrence), Failure)
     window = |rule, from, to| {
         if to <= from { Err(Failure.InvalidWindow) }
