@@ -1,3 +1,32 @@
+## Drive fix-forward r51 worlds round-2 fix lane — set fix12b51-id-worlds-1 (PR #37482)
+
+Cascade verify run 53338514802: 4/5 stems `TEST_RC=0`, personally read in
+`joblogs-h/165187747610.log`; only
+`shell_listing_invariants_20270101_201039_proptest` still `TEST_RC=101`
+(E0382 at test :499). `CLIPPY_RC_id-worlds=101` stopped in dependency
+`id-grants` (lib) on the pre-existing `clippy::redundant_feature_names`
+baseline (`test-support`) before clippy reached any own test file, so
+own-path clippy in the touched file was audited by hand (no
+`unwrap`/`expect`/`panic`/`todo`/`dbg!`). Test-side fix only; no
+production code, no API change, no assertion weakened, no local cargo run
+(CI-first; compile/runtime/clippy proof is the parent's verify).
+
+- **shell_listing_invariants_20270101_201039_proptest** (compile, E0382):
+  `prop_assert_eq!(inspection.evidence, …)` at test :474 partially moved
+  `inspection`, because `EvidenceStanding` is `Clone` but not `Copy`
+  (`pkgs/id/crates/id-worlds/src/shell_listing.rs:408-418`, `String`
+  payloads), and `inspection.shows_current_compatibility()` at :499 then
+  borrowed the partially moved value. The evidence comparison now borrows
+  both sides; the `Compatibility::Matches` comparison directly above it
+  gets the same treatment, since `Compatibility` is likewise non-`Copy`
+  (shell_listing.rs:387-392, `Incompatible(String)`) and would partial-move
+  on the same path. Identical oracles; `shows_current_compatibility()`
+  itself is shell_listing.rs:465-472.
+
+Residual risk: this stem has not executed yet (compile-blocked in both
+verify rounds) and own-path clippy remains unobserved until a verify run
+gets past the id-grants baseline.
+
 ## Drive fix-forward r51 child fix lane — set fix12b51-id-sync-1 (PR #37480)
 
 Verify-1 run 53327295970: both stems `TEST_RC=101` compile-fail,
