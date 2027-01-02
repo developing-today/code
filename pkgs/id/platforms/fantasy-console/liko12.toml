@@ -26,7 +26,7 @@ companions = []
 upstream_name = "LIKO-12"
 tier = "clean-room-subset"
 guest_format = "LIKO-12 virtual disk (.lk12)"
-scope = "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID/Roc app platform."
+scope = "Clean-room sandboxed DiskOS Lua-subset AST interpreter (192x128 16-color, fixed_bytecode_vm = false, event-driven WebAudio tone synthesis). Excludes LuaJIT, bytecode, FFI, native DLL bindings, and LOVE host APIs. Not an ID app platform."
 
 [components.display]
 kind = "framebuffer"
