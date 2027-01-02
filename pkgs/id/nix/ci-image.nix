@@ -33,6 +33,7 @@ let
       unzip
       zstd
       curl
+      openssl
       nix
       cmake
       gnumake

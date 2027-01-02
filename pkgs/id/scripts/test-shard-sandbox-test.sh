@@ -43,6 +43,10 @@ export PATH="${tmp}/bin:${PATH}"
 export CARGO_LOG="${tmp}/cargo.log"
 cd "${tmp}/work"
 
+# Non-batch tests use a minimal cargo stub that does not emit JUnit XML.
+# The dedicated Nix batch fixture below re-exports NIX_BUILD_TOP explicitly.
+unset NIX_BUILD_TOP CARGO_TARGET_DIR
+
 fail() {
   echo "test-shard-sandbox-test.sh: FAIL: $1" >&2
   exit 1

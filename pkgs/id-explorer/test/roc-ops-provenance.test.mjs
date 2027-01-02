@@ -412,3 +412,80 @@ test("POST /try/provenance/roc-ops rejects malformed operations elements, mismat
   assert.equal(okBody.appCount, 1);
 });
 
+test("GET and HEAD /packaged-provenance.json serve bundled asset from env.STARTER and fail closed with 404 when absent (oracle: Launchpad packaged-provenance static asset contract under run_worker_first)", async () => {
+  const { default: worker } = await workerModPromise;
+  const sampleCatalog = {
+    schema: "id.roc.packaged-provenance/v1",
+    apps: [{ name: "alpha", sha256: "a".repeat(64) }],
+  };
+  const starterEnv = {
+    VERSION: "1111111111111111111111111111111111111111",
+    STARTER: {
+      async fetch(req) {
+        if (new URL(req.url).pathname === "/packaged-provenance.json") {
+          return new Response(JSON.stringify(sampleCatalog), {
+            status: 200,
+            headers: { "content-type": "application/json", etag: '"prov-etag-1"' },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    },
+  };
+
+  // 1. GET returns 200 + JSON body + expected security/cache headers
+  const getRes = await worker.fetch(
+    new Request("https://id-launchpad.example/packaged-provenance.json", { method: "GET" }),
+    starterEnv,
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(getRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(getRes.headers.get("access-control-allow-origin"), "*");
+  assert.equal(getRes.headers.get("etag"), '"prov-etag-1"');
+  assert.deepEqual(await getRes.json(), sampleCatalog);
+
+  // 2. HEAD returns 200 with empty body and JSON content-type
+  const headRes = await worker.fetch(
+    new Request("https://id-launchpad.example/packaged-provenance.json", { method: "HEAD" }),
+    starterEnv,
+  );
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(headRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(await headRes.text(), "");
+
+  // 3. Disallowed methods return 405 with Allow: GET, HEAD
+  const postRes = await worker.fetch(
+    new Request("https://id-launchpad.example/packaged-provenance.json", { method: "POST" }),
+    starterEnv,
+  );
+  assert.equal(postRes.status, 405);
+  assert.equal(postRes.headers.get("allow"), "GET, HEAD");
+
+  // 4. Missing asset in STARTER returns 404 fail-closed (both GET and HEAD)
+  const missingAssetEnv = {
+    VERSION: "1111111111111111111111111111111111111111",
+    STARTER: { async fetch() { return new Response("not found", { status: 404 }); } },
+  };
+  const missingGet = await worker.fetch(
+    new Request("https://id-launchpad.example/packaged-provenance.json", { method: "GET" }),
+    missingAssetEnv,
+  );
+  assert.equal(missingGet.status, 404);
+  assert.equal((await missingGet.json()).error, "not_found");
+
+  const missingHead = await worker.fetch(
+    new Request("https://id-launchpad.example/packaged-provenance.json", { method: "HEAD" }),
+    missingAssetEnv,
+  );
+  assert.equal(missingHead.status, 404);
+  assert.equal(await missingHead.text(), "");
+
+  // 5. Missing STARTER binding returns 404 fail-closed
+  const noStarterRes = await worker.fetch(
+    new Request("https://id-launchpad.example/packaged-provenance.json", { method: "GET" }),
+    { VERSION: "1111111111111111111111111111111111111111" },
+  );
+  assert.equal(noStarterRes.status, 404);
+});

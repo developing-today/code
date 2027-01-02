@@ -101,13 +101,14 @@ fi
 if ! grep -qF 'gh release view' "$WF"; then
   err "workflow lost its existing-release pre-check — every run would rebuild even when main has not moved"
 fi
-if ! grep -qE '^  contents: write$' "$WF"; then
+if ! grep -qE '^[[:space:]]+contents: write$' "$WF"; then
   err "workflow does not declare contents: write, the one permission release creation needs"
 fi
-# The grant is exact, not a denylist (#23803): any permissions block
-# (top-level or job-level) may declare contents and nothing else, and
-# a scalar grant (write-all/read-all) is refused by name. A denylist
-# silently allowed id-token/attestations/statuses write.
+# The grant is exact, not a denylist (#23803): top-level and build
+# permissions must stay read-only (contents: read only), job-level
+# publish permissions may declare exactly contents + attestations +
+# id-token (and nothing broader), and any scalar grant
+# (write-all/read-all) is refused by name.
 if ! python3 - "$WF" <<'PYEOF'
 import re
 import sys
@@ -115,6 +116,7 @@ import sys
 lines = open(sys.argv[1]).read().splitlines()
 problems = []
 blocks = 0
+publish_blocks = 0
 i = 0
 while i < len(lines):
     m = re.match(r"^(\s*)permissions:\s*(\S.*)?$", lines[i])
@@ -128,7 +130,7 @@ while i < len(lines):
         i += 1
         continue
     blocks += 1
-    keys = []
+    entries = []
     i += 1
     while i < len(lines):
         line = lines[i]
@@ -139,16 +141,29 @@ while i < len(lines):
         if cur <= indent:
             break
         if cur == indent + 2:
-            km = re.match(r"^\s*([A-Za-z][A-Za-z0-9-]*):", line)
+            km = re.match(r"^\s*([A-Za-z][A-Za-z0-9-]*):\s*(\S+)", line)
             if km:
-                keys.append(km.group(1))
+                entries.append((km.group(1), km.group(2).split("#", 1)[0].strip()))
         i += 1
-    if keys != ["contents", "attestations", "id-token"]:
-        problems.append(
-            f"permissions block declares {keys or 'nothing'}, expected exactly ['contents', 'attestations', 'id-token']"
-        )
+    keys = [k for k, _ in entries]
+    if indent == 0:
+        if entries != [("contents", "read")]:
+            problems.append(
+                f"top-level permissions block declares {entries or 'nothing'}, expected [('contents', 'read')]"
+            )
+    else:
+        if entries == [("contents", "read")]:
+            pass
+        elif keys == ["contents", "attestations", "id-token"] and all(v == "write" for _, v in entries):
+            publish_blocks += 1
+        else:
+            problems.append(
+                f"job permissions block declares {entries or 'nothing'}, expected read-only contents or exact publish set ['contents', 'attestations', 'id-token']"
+            )
 if blocks == 0 and not problems:
     problems.append("no permissions block declared")
+elif publish_blocks == 0 and not problems:
+    problems.append("no publish permissions block declared")
 for p in problems:
     print(p, file=sys.stderr)
 sys.exit(1 if problems else 0)

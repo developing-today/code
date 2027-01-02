@@ -1,3 +1,98 @@
+## Drive divergent union — set fix12b47-divergent-id-sync-1 (r47)
+
+Evidence: `divergent-r47-under80.json` (round 47-divergent-under80, compared
+against origin/main 6cb801e; this branch built off origin/main 3394db6).
+All 7 merge-candidates are same-file divergences: main already carries a
+different generation of each test file, so plain `git am` + merge-up would
+conflict. Manual union instead: main's file retained verbatim (insertions
+only, 1936 lines across 7 files), patch-only tests appended from each
+patch post-image in `dl/<slug>`. Test-side only; no production code, no
+public API widened, no assertion weakened.
+
+- **announcement_relay** (`...-151511-announcement-relay-proptest-v1`, sim
+  0.166): scripted-`BridgeHttp` publish/fetch tests added — HTTP status
+  classification, PUT URL construction, highest-seq selection across
+  mixed/failing relays, empty-sink behavior. Production:
+  `RelaySinks::publish` announcement_relay.rs:153, `fetch_payloads` :191,
+  `fetch` :222. Helper `arb_outcome` collided with main's, renamed
+  `div_arb_outcome` (also `div_block_on`, `div_make_fields`).
+- **federation_b09_anti_entropy** (`...-022853-b09-anti-entropy-proptest-v1`,
+  sim 0.171): `Replica` reconcile convergence/idempotence with B08 scope
+  withholding added. Production: `Replica` b09_anti_entropy.rs:229,
+  `produce` :300, `reconcile` :517; slice is public
+  (federation/slices/mod.rs:22). Main uses `#[path]` includes while the
+  patch used the public `id_sync` API, so patch imports are aliased
+  `Div*`/`div_*` to keep the two type universes apart; inner
+  `allow(unwrap_used, expect_used, panic)` added for patch `unwrap()`s;
+  `i as u8` casts replaced with `u8::try_from(i).unwrap()`.
+- **federation_b07_conflict_report**
+  (`...-120445-b07-conflict-report-proptest-v2`, sim 0.184): VersionHeader
+  decode rejection (unknown resolves-tag, duplicate/descending parents),
+  parent canonicalization, `ConflictReport::canonical_bytes`/`report_id`
+  determinism+sensitivity added. Production: `VersionRef`
+  b07_conflict_report.rs:211, `ConflictReport` :257, `canonical_bytes`
+  :279, `report_id` :299. Patch used `#[path]` includes; adapted to the
+  public API main already uses (all needed types are `pub`); helpers
+  renamed `div_*`.
+- **federation_b02_key_revocation**
+  (`...-140817-fed-b02-key-revocation-proptest-v1`, sim 0.194): inverted-
+  interval/duplicate-id rejection, admission/relay parity with
+  key-before-peer precedence, sweep flag/quarantine/escalation,
+  witness/re-attestation boundaries, display non-empty added. Production:
+  `is_peer_blocked_at` b02_key_revocation.rs:415, `admission_decision`
+  :426, `relay_decision` :440, `apply_revocation` :490, `revalidate`
+  :549; slice public (slices/mod.rs:15). Main `#[path]` vs patch public
+  API: patch types aliased `Div*`, helpers `div_*` (`arb_reason` collided).
+- **federation_b28_takeover_response**
+  (`...-061816-federation-b28-takeover-response-proptest-v1`, sim 0.244):
+  BlastRadius Prior/Suspect partitioning by `admitted_at` ignoring
+  `issuer_claimed_at`, `historical_validity`, honest-rotation
+  re-attestation, error-path state preservation added. Production:
+  `BlastRadius` b28_takeover_response.rs:181, `in_window` :194,
+  `historical_validity` :543. Same `#[path]` universe as main; only
+  missing imports added, helpers renamed `div_*`, inner allow added.
+- **negative_cache** (`...-042034-negative-cache-proptest-v1`, sim 0.305):
+  differential operation-sequence equivalence against a reference map,
+  constants/empty-cache, strict TTL/saturating-expiry boundaries added.
+  Production: `MAX_NEGATIVE_CACHE_BYTES` negative_cache.rs:10 (= 16 MiB,
+  as asserted), `insert` :58, `contains` :80, `payload_bytes` :105.
+  Helper renamed `div_digest_for_id`.
+- **serving_limits** (`id-sync-audit-serving-limits-proptests-20261222-190429-v1`,
+  sim 0.305): `ServingGate::serve_fetch` aggregate-refusal-does-not-burn-
+  reader-rate-slot added (plus patch effective/plan_fetch/rate/owner
+  variants). Production: `ServingGate` serving_limits.rs:714,
+  `serve_fetch` :739. Helper renamed `div_arb_valid_share_limits`;
+  `sizes.len() as u64` replaced with `u64::try_from(..).unwrap()`.
+
+Verification: org-run dispatch tag `r47divsyncv1`, run 53260053220:
+all 7 stems `TEST_RC=101` compile-fail, `CLIPPY_RC_id-sync=101` in the
+id-grants baseline (`test-support` redundant-suffix, pre-existing).
+Test-side fixes (assertions unchanged except negative_cache oracle
+correction below): `prop_assert!` format-brace sites bound to a bool /
+precomputed string first (announcement_relay format captures + `matches!
+{ .. }`, b02 struct-literal `apply_revocation` conditions and
+`format!("{reason}")`/`format!("{err}")`, b28 `matches! { .. }`,
+serving_limits `matches! { .. }`); moved-value borrows (b02 `&r.status`,
+b07 `&decoded.parents`/`&decoded.body`, b09 bind `inventory()` before
+`versions()`); rename bug `rt.div_block_on` -> `rt.block_on`.
+negative_cache runtime red: `saturating_expiry_near_u64_max_never_wraps`
+asserted `contains(MAX-1)` whenever `now < MAX`, but production expiry is
+`now.saturating_add(ttl)` (negative_cache.rs:58-80, live iff
+`now < expires_at`), so with gap > ttl the entry is already expired at
+MAX-1; oracle corrected to `contains(MAX-1) == (MAX-1 < expires_at)`.
+Re-dispatch tag `r47divsyncv2`, run 53261039399: 6/7 stems
+`TEST_RC=0` (b02 10 passed, b07 8, b09 19, b28 11, negative_cache 10,
+serving_limits 10); announcement_relay `TEST_RC=101` compile-fail
+(moved `SinkOutcome` out of `report.outcomes[i].1` — not `Copy`; borrow
+both sides of the three `prop_assert_eq!`s); `CLIPPY_RC_id-sync=101`
+id-grants baseline only. Re-dispatch tag `r47divsyncv3`, run
+53262458229: all 7 stems `TEST_RC=0` (announcement_relay 12 passed,
+b02 10, b07 8, b09 19, b28 11, negative_cache 10, serving_limits 10);
+`CLIPPY_RC_id-sync=101` stopped in the id-grants baseline
+(`clippy::redundant_feature_names` on `test-support`) before clippy
+reached any own test file — baseline only, no own-path clippy errors in
+the log. Carved: none. PR #37055, not merged by this lane.
+
 ## Drive fix-forward child fix lane — set fix12b44-id-store-1 (PR #36829)
 
 Verify-1 run 53216075663: all 42 stems `TEST_RC=101` (40 compile-fail,
