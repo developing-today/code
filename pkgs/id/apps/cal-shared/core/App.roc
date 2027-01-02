@@ -2725,3 +2725,21 @@ expect {
     and conflict_report(current_ops(base), "bob") == "CONFLICTS none"
     and update(run(base, ["as bob"]), 1, "cancel-instance private-series 2026-12-10 09:00").last_msg == "ERROR: not_permitted private-series"
 }
+
+# A detached operation without the schema marker or with a malformed
+# target reference must preserve the exact input as read-only.
+expect {
+    base = run(init(0), ["add series 2026-12-10 09:00 30 Master", "repeat series daily 2", "cancel-instance series 2026-12-10 09:00"])
+    raw = snapshot(base)
+    unmarked = Str.join_with(Str.split_on(raw, "\"CALS3\""), "\"CALS2\"")
+    frozen = restore(unmarked)
+    broken = author(base, { ..blank_op, kind: "exception-cancel", uid: "series", text: "not-a-head", level: day_number(2026, 12, 10) * minutes_per_day + 9 * 60 })
+    malformed = snapshot(broken)
+    retained = restore(malformed)
+    snapshot(frozen) == unmarked
+    and frozen.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+    and snapshot(update(frozen, 1, "delete series")) == unmarked
+    and snapshot(retained) == malformed
+    and retained.last_msg == "ERROR: unsupported shared calendar operation, original retained read-only"
+    and snapshot(update(retained, 1, "delete series")) == malformed
+}
