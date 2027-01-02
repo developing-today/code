@@ -235,7 +235,10 @@ function harbor(c, lines) {
        ![0,1,2,3].every(k=>l.slice(k*7+5,k*7+7)==="  ")) return [];
     const flags=Array.from({length:5},(_,k)=>(boxed[i+2]??"").slice(k*7,k*7+5));
     const roleRows=[boxed[i-1]??"",l,boxed[i+1]??""];
-    const roles=roleRows.map((row,k)=>new RegExp("^ \\\\| \\\\[([+-])\\\\] "+["Ship  6","Capt  5","Crew  4"][k]+"  \\\\| ").exec(row.slice(36))?.[1]);
+    const roles=roleRows.map((row,k)=>{
+      const found=/^ \| \[([+-])\] (Ship  6|Capt  5|Crew  4)  \| /.exec(row.slice(36));
+      return found?.[2]===["Ship  6","Capt  5","Crew  4"][k]?found[1]:undefined;
+    });
     if(!flags.every(f=>f==="HOLD "||f==="  .  ")||roles.some(r=>!r)) return [];
     return [{i,cells,flags,roles}];
   });

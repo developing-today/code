@@ -22,9 +22,9 @@ const lines=[
   box("GOAL: Bank 14 cargo"),"+----+",box("Voy 1/3 Roll 1/3"),box("Rival 2"),"+----+",
   row(" D1     D2     D3     D4     D5","ROLES      "),
   row(".---.  .---.  .---.  .---.  .---.","[+] Ship  6 "),
-  row("[|6|]   |5|    |4|    |1|    |3| ","[+] Capt  5 "),
+  row(["[|6|]"," |5| "," |4| "," |1| "," |3| "].join("  "),"[+] Capt  5 "),
   row("'---'  '---'  '---'  '---'  '---'","[+] Crew  4 "),
-  row("HOLD     .    HOLD     .      .  ","Cargo: 4    "),
+  row(["HOLD ","  .  ","HOLD ","  .  ","  .  "].join("  "),"Cargo: 4    "),
   row("  ^                               ","Hold: 2/5   "),"+----+"
 ];
 test("Fleet Five boxed dice, hold flags and cursor map to actual pad controls",()=>{
