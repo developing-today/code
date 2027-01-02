@@ -63,6 +63,7 @@ jobs:
             pkgs/atlas-search/tests/test_branch_concurrency.py \
             pkgs/atlas-search/tests/test_eval3_log_hygiene.py \
             pkgs/atlas-search/tools/tests/test_atlas_census.py \
+            pkgs/atlas-search/tools/tests/test_dedup_batch.py \
             pkgs/atlas-search/tools/tests/test_disclosure.py \
             pkgs/atlas-search/tools/tests/test_embed_storage_bench.py \
             pkgs/atlas-search/tools/tests/test_note_promotion_sweep.py \
