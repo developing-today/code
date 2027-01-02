@@ -3818,15 +3818,30 @@ function formatLeaderboardDetails(row, boardSpec) {
   if (Number.isFinite(combined.laps)) {
     parts.push(`Laps ${combined.laps}`);
   }
-  if (Number.isFinite(combined.bestLapMs)) {
+  if (Number.isFinite(combined.bestLapMs) && combined.bestLapMs >= 1 && combined.bestLapMs <= 86_400_000) {
     parts.push(`Best ${formatMetricValue(combined.bestLapMs, { unit: "ms" })}`);
+  }
+  const rawSplits = Array.isArray(combined.splitsMs)
+    ? combined.splitsMs
+    : Array.isArray(metrics?.splitsMs)
+      ? metrics.splitsMs
+      : Array.isArray(stats?.splitsMs)
+        ? stats.splitsMs
+        : null;
+  if (rawSplits) {
+    const splits = rawSplits
+      .filter(ms => typeof ms === "number" && Number.isFinite(ms) && ms >= 1 && ms <= 86_400_000)
+      .slice(0, 64);
+    if (splits.length > 0) {
+      parts.push(`Splits ${splits.map(ms => formatMetricValue(ms, { unit: "ms" })).join(" / ")}`);
+    }
   }
   if (combined.level !== undefined && combined.level !== null && combined.level !== "") {
     parts.push(`Lv ${combined.level}`);
   } else if (combined.levelReached !== undefined && combined.levelReached !== null && combined.levelReached !== "") {
     parts.push(`Lv ${combined.levelReached}`);
   }
-  if (Number.isFinite(combined.completionPct)) {
+  if (Number.isFinite(combined.completionPct) && combined.completionPct >= 0 && combined.completionPct <= 100) {
     parts.push(`${combined.completionPct}%`);
   }
   if (Number.isFinite(combined.deaths) && !Number.isFinite(combined.kills)) {
@@ -3968,6 +3983,8 @@ function renderLeaderboardSection(x, signal) {
   let activeBoardId = initialBoards[0].boardId;
   let activeBoardSpec = initialBoards[0];
   let showSelfReported = false;
+  let userToggledSelfReported = false;
+  let defaultFallbackActive = false;
   let loadSeq = 0;
 
   const boardSelect = el("select", null, "lb-board-select");
@@ -4007,6 +4024,7 @@ function renderLeaderboardSection(x, signal) {
   toggleInput.type = "checkbox";
   toggleInput.checked = false;
   toggleInput.onchange = () => {
+    userToggledSelfReported = true;
     showSelfReported = Boolean(toggleInput.checked);
     void loadBoard();
   };
@@ -4026,12 +4044,14 @@ function renderLeaderboardSection(x, signal) {
   submitDetails.append(el("summary", "Log unverified personal best"));
   const submitForm = el("form", null, "lb-submit-form");
   const scoreInput = el("input", null, "lb-input");
+  scoreInput.name = "score";
   scoreInput.type = "number";
   scoreInput.step = "any";
   scoreInput.placeholder = "Score / Time (ms) / Level";
   scoreInput.setAttribute("aria-label", "Score or metric value");
 
   const outcomeSelect = el("select", null, "lb-input");
+  outcomeSelect.name = "outcome";
   outcomeSelect.setAttribute("aria-label", "Match outcome");
   for (const [val, lbl] of [["", "No match outcome"], ["win", "Win"], ["loss", "Loss"], ["draw", "Draw"]]) {
     const o = el("option", lbl);
@@ -4039,59 +4059,193 @@ function renderLeaderboardSection(x, signal) {
     outcomeSelect.append(o);
   }
   const killsInput = el("input", null, "lb-input lb-input-compact");
+  killsInput.name = "kills";
   killsInput.type = "number";
   killsInput.min = "0";
   killsInput.placeholder = "K";
   killsInput.setAttribute("aria-label", "Kills");
   const deathsInput = el("input", null, "lb-input lb-input-compact");
+  deathsInput.name = "deaths";
   deathsInput.type = "number";
   deathsInput.min = "0";
   deathsInput.placeholder = "D";
   deathsInput.setAttribute("aria-label", "Deaths");
   const assistsInput = el("input", null, "lb-input lb-input-compact");
+  assistsInput.name = "assists";
   assistsInput.type = "number";
   assistsInput.min = "0";
   assistsInput.placeholder = "A";
   assistsInput.setAttribute("aria-label", "Assists");
+
+  const opponentEloInput = el("input", null, "lb-input lb-input-compact");
+  opponentEloInput.name = "opponentElo";
+  opponentEloInput.type = "number";
+  opponentEloInput.min = "100";
+  opponentEloInput.max = "4000";
+  opponentEloInput.step = "1";
+  opponentEloInput.placeholder = "Opp Elo";
+  opponentEloInput.setAttribute("aria-label", "Opponent Elo");
+
+  const opponentIdInput = el("input", null, "lb-input");
+  opponentIdInput.name = "opponentId";
+  opponentIdInput.type = "text";
+  opponentIdInput.placeholder = "Opponent ID";
+  opponentIdInput.setAttribute("aria-label", "Opponent ID");
+
+  const lapsInput = el("input", null, "lb-input lb-input-compact");
+  lapsInput.name = "laps";
+  lapsInput.type = "number";
+  lapsInput.min = "0";
+  lapsInput.step = "1";
+  lapsInput.placeholder = "Laps";
+  lapsInput.setAttribute("aria-label", "Laps");
+
+  const bestLapMsInput = el("input", null, "lb-input");
+  bestLapMsInput.name = "bestLapMs";
+  bestLapMsInput.type = "number";
+  bestLapMsInput.min = "1";
+  bestLapMsInput.max = "86400000";
+  bestLapMsInput.step = "any";
+  bestLapMsInput.placeholder = "Best lap (ms)";
+  bestLapMsInput.setAttribute("aria-label", "Best lap time (ms)");
+
+  const splitsMsInput = el("input", null, "lb-input");
+  splitsMsInput.name = "splitsMs";
+  splitsMsInput.type = "text";
+  splitsMsInput.placeholder = "Splits ms (e.g. 13500, 14100)";
+  splitsMsInput.setAttribute("aria-label", "Split times (ms, comma-separated)");
+
+  const levelInput = el("input", null, "lb-input lb-input-compact");
+  levelInput.name = "level";
+  levelInput.type = "number";
+  levelInput.min = "0";
+  levelInput.step = "1";
+  levelInput.placeholder = "Level";
+  levelInput.setAttribute("aria-label", "Level");
 
   const submitBtn = el("button", "Submit unverified entry", "lb-submit-btn");
   submitBtn.type = "submit";
   const submitStatus = el("p", "", "lb-submit-status");
   submitStatus.setAttribute("role", "status");
 
-  submitForm.append(scoreInput, outcomeSelect, killsInput, deathsInput, assistsInput, submitBtn);
+  submitForm.append(
+    scoreInput,
+    outcomeSelect,
+    killsInput,
+    deathsInput,
+    assistsInput,
+    opponentEloInput,
+    opponentIdInput,
+    lapsInput,
+    bestLapMsInput,
+    splitsMsInput,
+    levelInput,
+    submitBtn,
+  );
   submitForm.onsubmit = async ev => {
     ev.preventDefault();
     const rawScoreText = String(scoreInput.value ?? "").trim();
     const numericVal = Number(rawScoreText);
-    const isMatchBoard = activeBoardSpec?.category === "match_competitive" && outcomeSelect.value;
+    const isMatchBoard = activeBoardSpec?.category === "match_competitive" && Boolean(outcomeSelect.value);
     if (!isMatchBoard && (rawScoreText === "" || !Number.isFinite(numericVal))) {
       submitStatus.textContent = "Enter a valid numeric score.";
       return;
     }
-    const rawMetric = activeBoardSpec?.metric;
-    const normalizedMetric = !rawMetric || rawMetric === "score" ? "points" : rawMetric;
-    const payload = isMatchBoard
-      ? {
-          op: "record_match",
-          boardId: activeBoardId,
-          outcome: outcomeSelect.value,
-          ...(killsInput.value !== "" ? { kills: Number(killsInput.value) } : {}),
-          ...(deathsInput.value !== "" ? { deaths: Number(deathsInput.value) } : {}),
-          ...(assistsInput.value !== "" ? { assists: Number(assistsInput.value) } : {}),
+
+    const parseOptionalNum = (inputEl, { integer = false, min = -Infinity, max = Infinity, label = "value" } = {}) => {
+      const raw = String(inputEl.value ?? "").trim();
+      if (raw === "") return { ok: true, value: undefined };
+      const num = Number(raw);
+      if (!Number.isFinite(num) || (integer && !Number.isInteger(num)) || num < min || num > max) {
+        return { ok: false, error: `Enter a valid ${label}.` };
+      }
+      return { ok: true, value: num };
+    };
+
+    const killsParsed = parseOptionalNum(killsInput, { integer: true, min: 0, max: 1_000_000, label: "kills count" });
+    if (!killsParsed.ok) {
+      submitStatus.textContent = killsParsed.error;
+      return;
+    }
+    const deathsParsed = parseOptionalNum(deathsInput, { integer: true, min: 0, max: 1_000_000, label: "deaths count" });
+    if (!deathsParsed.ok) {
+      submitStatus.textContent = deathsParsed.error;
+      return;
+    }
+    const assistsParsed = parseOptionalNum(assistsInput, { integer: true, min: 0, max: 1_000_000, label: "assists count" });
+    if (!assistsParsed.ok) {
+      submitStatus.textContent = assistsParsed.error;
+      return;
+    }
+
+    let payload;
+    if (isMatchBoard) {
+      const oppEloParsed = parseOptionalNum(opponentEloInput, { min: 100, max: 4000, label: "opponent Elo (100-4000)" });
+      if (!oppEloParsed.ok) {
+        submitStatus.textContent = oppEloParsed.error;
+        return;
+      }
+      const opponentId = String(opponentIdInput.value ?? "").trim();
+      payload = {
+        op: "record_match",
+        boardId: activeBoardId,
+        outcome: outcomeSelect.value,
+        ...(killsParsed.value !== undefined ? { kills: killsParsed.value } : {}),
+        ...(deathsParsed.value !== undefined ? { deaths: deathsParsed.value } : {}),
+        ...(assistsParsed.value !== undefined ? { assists: assistsParsed.value } : {}),
+        ...(oppEloParsed.value !== undefined ? { opponentElo: oppEloParsed.value } : {}),
+        ...(opponentId ? { opponentId } : {}),
+      };
+    } else {
+      const lapsParsed = parseOptionalNum(lapsInput, { integer: true, min: 0, max: 1000, label: "laps count" });
+      if (!lapsParsed.ok) {
+        submitStatus.textContent = lapsParsed.error;
+        return;
+      }
+      const bestLapMsParsed = parseOptionalNum(bestLapMsInput, { min: 1, max: 86_400_000, label: "best lap time (ms)" });
+      if (!bestLapMsParsed.ok) {
+        submitStatus.textContent = bestLapMsParsed.error;
+        return;
+      }
+      const levelParsed = parseOptionalNum(levelInput, { integer: true, min: 0, max: 10_000, label: "level" });
+      if (!levelParsed.ok) {
+        submitStatus.textContent = levelParsed.error;
+        return;
+      }
+      const rawSplitsText = String(splitsMsInput.value ?? "").trim();
+      let splitsMs;
+      if (rawSplitsText !== "") {
+        const splitTokens = rawSplitsText.split(",").map(token => token.trim()).filter(Boolean);
+        const parsedSplits = splitTokens.map(token => Number(token));
+        if (
+          !parsedSplits.length ||
+          parsedSplits.length > 64 ||
+          parsedSplits.some(ms => !Number.isFinite(ms) || ms < 1 || ms > 86_400_000)
+        ) {
+          submitStatus.textContent = "Enter up to 64 comma-separated split times in ms (1-86400000, e.g. 13500, 14100).";
+          return;
         }
-      : {
-          op: "submit_self_reported",
-          boardId: activeBoardId,
-          score: numericVal,
-          metric: normalizedMetric,
-          sortDirection: activeBoardSpec?.direction === "asc" ? "asc" : "desc",
-          metrics: {
-            ...(killsInput.value !== "" ? { kills: Number(killsInput.value) } : {}),
-            ...(deathsInput.value !== "" ? { deaths: Number(deathsInput.value) } : {}),
-            ...(assistsInput.value !== "" ? { assists: Number(assistsInput.value) } : {}),
-          },
-        };
+        splitsMs = parsedSplits;
+      }
+      const rawMetric = activeBoardSpec?.metric;
+      const normalizedMetric = !rawMetric || rawMetric === "score" ? "points" : rawMetric;
+      payload = {
+        op: "submit_self_reported",
+        boardId: activeBoardId,
+        score: numericVal,
+        metric: normalizedMetric,
+        sortDirection: activeBoardSpec?.direction === "asc" ? "asc" : "desc",
+        metrics: {
+          ...(killsParsed.value !== undefined ? { kills: killsParsed.value } : {}),
+          ...(deathsParsed.value !== undefined ? { deaths: deathsParsed.value } : {}),
+          ...(assistsParsed.value !== undefined ? { assists: assistsParsed.value } : {}),
+          ...(lapsParsed.value !== undefined ? { laps: lapsParsed.value } : {}),
+          ...(bestLapMsParsed.value !== undefined ? { bestLapMs: bestLapMsParsed.value } : {}),
+          ...(splitsMs ? { splitsMs } : {}),
+          ...(levelParsed.value !== undefined ? { level: levelParsed.value } : {}),
+        },
+      };
+    }
     submitBtn.disabled = true;
     submitStatus.textContent = "Submitting…";
     try {
@@ -4109,6 +4263,12 @@ function renderLeaderboardSection(x, signal) {
       } else {
         submitStatus.textContent = "Recorded unverified entry.";
         scoreInput.value = "";
+        lapsInput.value = "";
+        bestLapMsInput.value = "";
+        splitsMsInput.value = "";
+        opponentEloInput.value = "";
+        opponentIdInput.value = "";
+        levelInput.value = "";
         if (showSelfReported) void loadBoard();
       }
     } catch (err) {
@@ -4165,7 +4325,12 @@ function renderLeaderboardSection(x, signal) {
   const loadBoard = async () => {
     if (signal?.aborted) return;
     const seq = ++loadSeq;
-    dirPill.textContent = showSelfReported ? "Verified + Self-reported" : "Verified only";
+    dirPill.textContent = defaultFallbackActive
+      ? "Self-reported fallback (no RAM-watch / native scorer)"
+      : showSelfReported
+        ? "Verified + Self-reported"
+        : "Verified only";
+    dirPill.className = defaultFallbackActive ? "lb-tier-badge is-self-reported" : "lb-tier-badge";
     statusLine.textContent = "Loading leaderboard…";
 
     const params = new URLSearchParams();
@@ -4173,8 +4338,8 @@ function renderLeaderboardSection(x, signal) {
     params.set("boardId", activeBoardId);
     params.set("trust", "verified_tier");
     params.set("limit", "25");
-    if (showSelfReported) {
-      params.set("includeSelfReported", "1");
+    if (userToggledSelfReported) {
+      params.set("includeSelfReported", showSelfReported ? "1" : "0");
     }
 
     try {
@@ -4190,6 +4355,22 @@ function renderLeaderboardSection(x, signal) {
       }
       const body = await res.json();
       if (signal?.aborted || seq !== loadSeq) return;
+
+      const autoFallback = body?.defaultIncludeSelfReported === true;
+      if (!userToggledSelfReported) {
+        showSelfReported = autoFallback;
+        toggleInput.checked = autoFallback;
+        defaultFallbackActive = autoFallback;
+      } else {
+        defaultFallbackActive = autoFallback && showSelfReported;
+      }
+      if (defaultFallbackActive) {
+        dirPill.textContent = "Self-reported fallback (no RAM-watch / native scorer)";
+        dirPill.className = "lb-tier-badge is-self-reported";
+      } else {
+        dirPill.textContent = showSelfReported ? "Verified + Self-reported" : "Verified only";
+        dirPill.className = "lb-tier-badge";
+      }
 
       const serverBoardRaw =
         body.boardSpec && typeof body.boardSpec === "object"
@@ -4268,7 +4449,9 @@ function renderLeaderboardSection(x, signal) {
       bodyMount.replaceChildren();
       statusLine.textContent = verifiedRows.length
         ? `${verifiedRows.length} verified ${verifiedRows.length === 1 ? "entry" : "entries"}${activeBoardSpec?.direction === "asc" ? " · lower is better" : ""}`
-        : "No verified scores on this board yet.";
+        : defaultFallbackActive
+          ? "No verified scores on this board yet · showing self-reported fallback."
+          : "No verified scores on this board yet.";
 
       if (verifiedRows.length) {
         bodyMount.append(renderRowsTable(verifiedRows, activeBoardSpec, false));
@@ -4281,6 +4464,15 @@ function renderLeaderboardSection(x, signal) {
       if (showSelfReported) {
         const selfWrap = el("div", null, "lb-self-reported-section");
         selfWrap.append(el("h3", "Unverified / Self-reported"));
+        if (defaultFallbackActive) {
+          selfWrap.append(
+            el(
+              "span",
+              "Self-reported fallback (no RAM-watch / native scorer)",
+              "lb-tier-badge is-self-reported lb-fallback-badge",
+            ),
+          );
+        }
         if (selfRows.length) {
           selfWrap.append(renderRowsTable(selfRows, activeBoardSpec, true));
         } else {
@@ -4298,6 +4490,8 @@ function renderLeaderboardSection(x, signal) {
   void loadBoard();
   return section;
 }
+
+export { formatLeaderboardDetails, renderLeaderboardSection };
 
 function show() {
   closeOffline?.();

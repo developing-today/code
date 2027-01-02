@@ -19,6 +19,12 @@ import {
 import { rallyGame } from "../super/rally.mjs";
 import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-verifier.mjs";
 import { isVmRunHeader, verifyVmRun } from "./vm-score-verifier.mjs";
+import {
+  extractVerifiedRocScore,
+  getRocValidatorManifestEntry,
+  isManifestScoringRocApp,
+} from "./roc-score-extractor.mjs";
+import { instantiateWasmInterpreted } from "../platforms/wasm-interpreter.mjs";
 import { isBoardReceipt, scoreHost } from "./score-host.mjs";
 import { invalidateRunsPublicSchemaCache, privateBoardRank } from "./league.mjs";
 import { graphResponse } from "./graph.mjs";
@@ -43,6 +49,23 @@ const MAX_OWNER_BYTES = 128 * 1024 * 1024;
 const MAX_HEADER_REQUEST_BYTES = 64 * 1024;
 const MAX_BATCH_REQUEST_BYTES = 1024 * 1024;
 const MAX_FRAMES_PER_BATCH = 1024;
+const MAX_RUN_ROM_BYTES = 16 * 1024 * 1024;
+const ROC_INTERPRETER_FUEL_PER_CALL = 10_000_000;
+const REQUIRED_ROC_WASM_EXPORTS = Object.freeze([
+  "memory",
+  "web_abi_version",
+  "web_alloc",
+  "web_free",
+  "web_init",
+  "web_update",
+  "web_view",
+  "web_layout",
+  "web_records",
+  "web_wants",
+  "web_snapshot",
+  "web_restore",
+  "web_out_len",
+]);
 
 const utf8 = new TextEncoder();
 const hashPattern = /^[0-9a-f]{64}$/;
@@ -524,9 +547,9 @@ async function scheduleRunsAlarm(storage) {
 
 export async function sweepRuns(state, bucket, now = Date.now()) {
   const storage = state.storage;
-  if (!(await storage.get("player-runs-tenant"))) return false;
+  if (typeof storage.get === "function" && !(await storage.get("player-runs-tenant"))) return false;
   const sql = storage.sql;
-  await storage.setAlarm(now + 60000);
+  if (typeof storage.setAlarm === "function") await storage.setAlarm(now + 60000);
   for (const { r2_key: key } of sql.exec(
     `SELECT r2_key FROM run_retired
      WHERE expires <= ? AND NOT EXISTS (SELECT 1 FROM run_batches WHERE r2_key = run_retired.r2_key)
@@ -541,7 +564,7 @@ export async function sweepRuns(state, bucket, now = Date.now()) {
     }
   }
   sql.exec("DELETE FROM run_retired WHERE EXISTS (SELECT 1 FROM run_batches WHERE r2_key = run_retired.r2_key)");
-  if (!sql.exec("SELECT 1 FROM run_retired LIMIT 1").toArray().length) {
+  if (!sql.exec("SELECT 1 FROM run_retired LIMIT 1").toArray().length && typeof storage.deleteAlarm === "function") {
     await storage.deleteAlarm();
   }
   return true;
@@ -939,20 +962,25 @@ function advanceHeadState(head, frames) {
 
 const ALLOWED_RUN_TRUST = new Set(["audited", "verified", "self_reported", "offline"]);
 
+const sigHexPattern = /^[0-9a-f]{128}$/;
+
 function hasProofSignature(sig) {
-  if (typeof sig === "string") return sig.trim().length > 0;
   if (!isPlain(sig)) return false;
+  try {
+    checkSafeKeys(sig);
+  } catch {
+    return false;
+  }
   return (
-    typeof sig.algorithm === "string" &&
-    sig.algorithm.trim().length > 0 &&
+    sig.algorithm === "Ed25519" &&
     typeof sig.keyId === "string" &&
-    sig.keyId.trim().length > 0 &&
+    hashPattern.test(sig.keyId) &&
     typeof sig.signature === "string" &&
-    sig.signature.trim().length > 0
+    sigHexPattern.test(sig.signature)
   );
 }
 
-function hasProofReceipt(proof) {
+function hasProofReceipt(proof, row = null) {
   if (!isPlain(proof)) return false;
   try {
     checkSafeKeys(proof);
@@ -961,25 +989,33 @@ function hasProofReceipt(proof) {
   }
   const receipt = proof.receipt;
   if (!isPlain(receipt)) return false;
-  return (
-    typeof receipt.resultId === "string" &&
-    receipt.resultId.trim().length > 0 &&
-    hasProofSignature(receipt.signature)
-  );
+  try {
+    checkSafeKeys(receipt);
+  } catch {
+    return false;
+  }
+  if (typeof receipt.resultId !== "string" || !hashPattern.test(receipt.resultId)) return false;
+  if (!hasProofSignature(receipt.signature)) return false;
+  if (row && receipt.appId !== undefined) {
+    if (typeof receipt.appId !== "string" || !receipt.appId) return false;
+    const sourceAppId = resolveVerifiedSourceAppId(row);
+    if (receipt.appId !== row.app_id && receipt.appId !== sourceAppId) return false;
+  }
+  return true;
 }
 
-function parseProofJson(raw) {
+function parseProofJson(raw, row = null) {
   if (typeof raw !== "string" || !raw) return null;
   try {
     const parsed = JSON.parse(raw);
-    return hasProofReceipt(parsed) ? parsed : null;
+    return hasProofReceipt(parsed, row) ? parsed : null;
   } catch {
     return null;
   }
 }
 
 function scoreProof(row) {
-  return parseProofJson(row?.proof_json) ?? {};
+  return parseProofJson(row?.proof_json, row) ?? {};
 }
 
 function safeParseMetricsJson(raw) {
@@ -1053,18 +1089,44 @@ function summarizeRow(row, { forBundle = false, allowPoolSourceAppId = false } =
 
 class QuotaExceededError extends Error {}
 
-function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes) {
+function resolvePinnedCartridgeShaForRow(row) {
+  if (!row || typeof row !== "object") return null;
+  let pinnedSha = typeof row.cartridge_sha256 === "string" ? row.cartridge_sha256.trim().toLowerCase() : "";
+  if (!hashPattern.test(pinnedSha) && typeof row.header_json === "string") {
+    try {
+      const parsed = JSON.parse(row.header_json);
+      const candidate = parsed?.settings?.cartridgeSha256 ?? parsed?.cartridgeSha256 ?? "";
+      if (typeof candidate === "string") pinnedSha = candidate.trim().toLowerCase();
+    } catch {
+      pinnedSha = "";
+    }
+  }
+  return hashPattern.test(pinnedSha) ? pinnedSha : null;
+}
+
+function uploadedRomKeyForRow(owner, row) {
+  if (!validOwner(owner) || !row || !validRunId(row.run_id)) return null;
+  const sha = resolvePinnedCartridgeShaForRow(row);
+  return sha ? `runs/v1/${owner}/${row.run_id}/rom/${sha}` : null;
+}
+
+function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes, owner = null) {
   let usage = sql.exec("SELECT runs, bytes FROM run_usage WHERE slot = 1").toArray()[0];
   const evictedRunIds = [];
   let retiredR2 = false;
   while (usage.runs + neededRuns > MAX_OWNER_RUNS || usage.bytes + neededBytes > MAX_OWNER_BYTES) {
     const victim = sql
-      .exec("SELECT run_id, total_bytes FROM run_heads WHERE status = 'ended' AND pinned = 0 ORDER BY updated_at ASC, run_id ASC LIMIT 1")
+      .exec("SELECT run_id, total_bytes, cartridge_sha256, header_json FROM run_heads WHERE status = 'ended' AND pinned = 0 ORDER BY updated_at ASC, run_id ASC LIMIT 1")
       .toArray()[0];
     if (!victim) throw new QuotaExceededError("Run storage quota reached.");
     const r2Rows = sql.exec("SELECT r2_key, byte_length FROM run_batches WHERE run_id = ? AND r2_key IS NOT NULL", victim.run_id).toArray();
     for (const r of r2Rows) {
       sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", r.r2_key, r.byte_length);
+      retiredR2 = true;
+    }
+    const romKey = uploadedRomKeyForRow(owner, victim);
+    if (romKey) {
+      sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", romKey, 0);
       retiredR2 = true;
     }
     sql.exec("DELETE FROM run_batches WHERE run_id = ?", victim.run_id);
@@ -1101,22 +1163,60 @@ function parseCursor(cursorStr) {
   return { ts, id };
 }
 
+function isBlockedNativeNonCartridgeAppId(appId) {
+  if (typeof appId !== "string" || !appId) return false;
+  const norm = normalizeNativeAppKey(appId);
+  if (norm && knownNativeNonCartridgeApps.has(norm)) return true;
+  if (getRocValidatorManifestEntry(appId)?.scoring === false) return true;
+  if (norm && getRocValidatorManifestEntry(norm)?.scoring === false) return true;
+  return false;
+}
+
+function hasVmSystemBinding(row) {
+  if (!row || typeof row !== "object") return false;
+  if (typeof row.system_id === "string" && validSystemId(row.system_id)) return true;
+  if (typeof row.header_json === "string" && row.header_json.length > 0) {
+    try {
+      const parsed = JSON.parse(row.header_json);
+      if (isPlain(parsed) && isVmRunHeader(parsed, row)) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function hasVerifiedScoreAuthority(row, verificationTier = row?.verification_tier) {
   if (!row || isPoolRun(row.app_id, row)) return false;
-  if (scoreGame(row.app_id)) return true;
-  return Boolean(
-    typeof verificationTier === "string" &&
-      VERIFIED_RUN_TIERS.has(verificationTier) &&
-      verificationTier !== "verified_roc",
-  );
+  if (scoreGame(row.app_id)) {
+    return !verificationTier || verificationTier === "verified_roc" || verificationTier === "self_reported";
+  }
+  if (isManifestScoringRocApp(row.app_id) && verificationTier === "verified_roc") return true;
+  if (
+    typeof verificationTier !== "string" ||
+    !VERIFIED_RUN_TIERS.has(verificationTier) ||
+    verificationTier === "verified_roc"
+  ) {
+    return false;
+  }
+  const settings = extractRunSettings(row);
+  if (
+    isBlockedNativeNonCartridgeAppId(row.app_id) ||
+    isBlockedNativeNonCartridgeAppId(resolveVerifiedSourceAppId(row)) ||
+    isBlockedNativeNonCartridgeAppId(settings?.sourceAppId) ||
+    isBlockedNativeNonCartridgeAppId(settings?.cartridgeId)
+  ) {
+    return false;
+  }
+  return hasVmSystemBinding(row);
 }
 
 function canExposePublicScore(row) {
-  return Boolean(row && hasVerifiedScoreAuthority(row) && parseProofJson(row.proof_json));
+  return Boolean(row && hasVerifiedScoreAuthority(row) && parseProofJson(row.proof_json, row));
 }
 
 async function syncPublicD1(env, owner, row, graphActionId = null) {
-  const validProof = parseProofJson(row.proof_json);
+  const validProof = parseProofJson(row.proof_json, row);
   if (privateScore(env, row) || !env.GRAPH || !row.public_graph || isPoolRun(row.app_id, row) || (scoreGame(row.app_id) && !validProof)) return;
   await ensureRunsPublicD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
@@ -1216,7 +1316,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
   if (privateScore(env, row) || !env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
   if (isPoolRun(row.app_id, row)) return null;
-  const validProof = parseProofJson(row.proof_json);
+  const validProof = parseProofJson(row.proof_json, row);
   if (scoreGame(row.app_id) && !validProof) return null;
   const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
     ? row.run_id
@@ -1321,6 +1421,202 @@ async function readRunBundleFromSqlAndBucket(state, bucket, runId) {
   };
 }
 
+function createInterpretedRocGuest(wasmBytes, seed, { buildSha256, maxFuel = ROC_INTERPRETER_FUEL_PER_CALL } = {}) {
+  const { instance } = instantiateWasmInterpreted(wasmBytes, {}, {
+    fuel: maxFuel,
+    maxMemoryPages: 1024,
+  });
+  const ex = instance.exports;
+  for (const name of REQUIRED_ROC_WASM_EXPORTS) {
+    if (ex[name] === undefined) {
+      throw new Error(`roc-web-wasm module is missing required export "${name}"`);
+    }
+  }
+  const version = ex.web_abi_version();
+  if (version !== 1) {
+    throw new Error(`unsupported roc-web-wasm ABI version: ${version} (expected 1)`);
+  }
+  const u64Seed = BigInt.asUintN(64, BigInt(seed));
+  const model = ex.web_init(u64Seed);
+  return new WebWasmApp(ex, model, {
+    buildSha256: typeof buildSha256 === "string" ? buildSha256 : null,
+    byteLength: wasmBytes.byteLength,
+    seed: u64Seed,
+  });
+}
+
+function resolveRunPlayerId(owner, header) {
+  if (typeof owner === "string" && owner.trim().length > 0) return owner.trim();
+  const first = Array.isArray(header?.participants) ? header.participants[0] : null;
+  if (typeof first === "string" && first.trim().length > 0) return first.trim();
+  if (first && typeof first === "object" && typeof first.playerId === "string" && first.playerId.trim().length > 0) {
+    return first.playerId.trim();
+  }
+  return "local";
+}
+
+async function mintVerifiedRocReceipt({
+  env,
+  header,
+  frames,
+  appId,
+  buildSha256,
+  finalStateHash,
+  extracted,
+  owner,
+  receivedAt,
+  boardId,
+}) {
+  if (!env?.RUN_ISSUER || typeof env?.signRunReceipt !== "function") {
+    return { ok: false, status: "issuer_unavailable", statusCode: 200 };
+  }
+  if (!hashPattern.test(buildSha256 ?? "") || !hashPattern.test(finalStateHash ?? "")) {
+    return { ok: false, status: "missing_evidence", statusCode: 422 };
+  }
+  const playerId = resolveRunPlayerId(owner, header);
+  const effectiveReceivedAt = Number.isSafeInteger(receivedAt) ? receivedAt : Date.now();
+  const rawBoardId = boardId ?? header?.boardId ?? header?.settings?.boardId ?? DEFAULT_BOARD_ID;
+  const effectiveBoardId = typeof rawBoardId === "string" && isValidBoardId(rawBoardId)
+    ? rawBoardId
+    : DEFAULT_BOARD_ID;
+  const lastNowMs = frames.at(-1)?.nowMs;
+  const elapsedMs =
+    Number.isSafeInteger(lastNowMs) && Number.isSafeInteger(header?.startedAt)
+      ? Math.max(0, lastNowMs - header.startedAt)
+      : 0;
+  const initialHash = frames[0]?.stateHash;
+  const details = {
+    format: "id.run.receipt/v1",
+    issuer: env.RUN_ISSUER,
+    mode: "replay",
+    verificationTier: "verified_roc",
+    runId: header.runId,
+    appId,
+    playerId,
+    receivedAt: effectiveReceivedAt,
+    startedAt: header.startedAt,
+    buildSha256,
+    validatorSha256: buildSha256,
+    validatorId: `roc-manifest:${appId}`,
+    abi: "id.roc-web-wasm/v1",
+    ...(typeof env.VERSION === "string" && /^[0-9a-f]{40}$/.test(env.VERSION) ? { revision: env.VERSION } : {}),
+    boardId: effectiveBoardId,
+    sortDirection: extracted.sortDirection,
+    settings: header.settings,
+    settingsHash: header.settingsHash,
+    elapsedMs,
+    score: extracted.score,
+    metric: extracted.metric,
+    ...(extracted.metrics && Object.keys(extracted.metrics).length > 0 ? { metrics: extracted.metrics } : {}),
+    seed: header.seed,
+    ...(hashPattern.test(initialHash ?? "") ? { initialStateHash: initialHash } : {}),
+    finalStateHash,
+    evidenceSha256: sha256HexSync(canonicalRunJson({ header, frames })),
+    replayUrl: "/try/runs/" + header.runId + "?format=html",
+  };
+  const resultId = sha256HexSync(canonicalRunJson(details));
+  const signed = { ...details, resultId };
+  try {
+    const signature = await env.signRunReceipt(canonicalRunJson(signed));
+    if (
+      signature?.algorithm !== "Ed25519" ||
+      !hashPattern.test(signature?.keyId ?? "") ||
+      !/^[0-9a-f]{128}$/.test(signature?.signature ?? "")
+    ) {
+      return { ok: false, status: "signature_failed", statusCode: 503 };
+    }
+    return {
+      ok: true,
+      boardId: effectiveBoardId,
+      receipt: { ...signed, signature },
+    };
+  } catch {
+    return { ok: false, status: "signature_failed", statusCode: 503 };
+  }
+}
+
+async function delegateRocContainerReplay(env, { appId, buildSha256, header, frames, owner }) {
+  const cv = env?.CONTAINER_VERIFIER;
+  if (!cv) return { kind: "unavailable" };
+  try {
+    if (typeof cv.verifyRocRun === "function") {
+      const result = await cv.verifyRocRun({ appId, buildSha256, header, frames, owner });
+      if (result === null || result === undefined) return { kind: "unavailable" };
+      return { kind: "response", payload: result };
+    }
+    if (typeof cv.fetch === "function") {
+      const resp = await cv.fetch("https://container-verifier.internal/verify-roc", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ appId, buildSha256, header, frames, owner }),
+      });
+      if (resp.status >= 500 || resp.status === 404) return { kind: "unavailable" };
+      let parsed;
+      try {
+        parsed = await resp.json();
+      } catch {
+        return resp.ok ? { kind: "response", payload: null, malformed: true } : { kind: "unavailable" };
+      }
+      if (!resp.ok) {
+        return {
+          kind: "response",
+          payload: isPlain(parsed) ? { ...parsed, ok: false } : { ok: false, status: "container_verifier_rejected" },
+        };
+      }
+      if (parsed === null || parsed === undefined) return { kind: "unavailable" };
+      return { kind: "response", payload: parsed };
+    }
+  } catch {
+    return { kind: "unavailable" };
+  }
+  return { kind: "unavailable" };
+}
+
+function validateDelegatedRocReplay(delegated, { appId, runId, expectedBuildSha256 }) {
+  if (!isPlain(delegated)) {
+    return { ok: false, status: "invalid_container_response", error: "CONTAINER_VERIFIER returned non-object payload" };
+  }
+  try {
+    checkSafeKeys(delegated);
+  } catch {
+    return { ok: false, status: "invalid_container_response", error: "CONTAINER_VERIFIER returned forbidden keys" };
+  }
+  if (delegated.ok === false) {
+    const safeStatus =
+      typeof delegated.status === "string" && /^[a-z0-9_-]{1,64}$/.test(delegated.status)
+        ? delegated.status
+        : "container_verifier_rejected";
+    const safeError =
+      typeof delegated.error === "string" && delegated.error.trim().length > 0
+        ? delegated.error.slice(0, 256)
+        : "CONTAINER_VERIFIER rejected Roc run replay";
+    return { ok: false, status: safeStatus, error: safeError };
+  }
+  if (delegated.ok !== true || delegated.verified !== true) {
+    return { ok: false, status: "container_verifier_rejected", error: "CONTAINER_VERIFIER did not verify Roc run replay" };
+  }
+  if (delegated.ended !== true) {
+    return { ok: false, status: "container_replay_not_ended", error: "CONTAINER_VERIFIER replay did not reach ended state" };
+  }
+  if (
+    typeof expectedBuildSha256 !== "string" ||
+    !hashPattern.test(expectedBuildSha256) ||
+    delegated.buildSha256 !== expectedBuildSha256
+  ) {
+    return { ok: false, status: "build_mismatch", error: "CONTAINER_VERIFIER buildSha256 missing or mismatched" };
+  }
+  if (delegated.appId !== undefined && delegated.appId !== appId) {
+    return { ok: false, status: "app_id_mismatch", error: "CONTAINER_VERIFIER appId mismatch" };
+  }
+  if (delegated.runId !== undefined && delegated.runId !== runId) {
+    return { ok: false, status: "run_id_mismatch", error: "CONTAINER_VERIFIER runId mismatch" };
+  }
+  if (typeof delegated.finalStateHash !== "string" || !hashPattern.test(delegated.finalStateHash)) {
+    return { ok: false, status: "invalid_container_response", error: "CONTAINER_VERIFIER returned invalid finalStateHash" };
+  }
+  return { ok: true, replay: delegated };
+}
+
 export async function verifyServerRun(bundle, env, verifyContext = {}) {
   const header = bundle.header;
   const appId = header.appId;
@@ -1377,6 +1673,7 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
       verifyCheckpoints: verifyContext.verifyCheckpoints,
       hostBackend: verifyContext.hostBackend,
       allowDynamicWasm: verifyContext.allowDynamicWasm,
+      allowInterpreterFallback: verifyContext.allowInterpreterFallback,
       ...(typeof verifyContext.enableTelemetry === "boolean" ? { enableTelemetry: verifyContext.enableTelemetry } : {}),
       vmCoreModules: verifyContext.vmCoreModules ?? env?.VM_CORE_MODULES ?? null,
       owner: verifyContext.owner ?? null,
@@ -1405,16 +1702,30 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     return "verified";
   };
 
+  const manifestEntry = getRocValidatorManifestEntry(appId);
+  const isManifestScorer = Boolean(manifestEntry && manifestEntry.scoring === true && !isPoolRun(appId, header));
+
   let expectedBuildSha256 =
     typeof verifyContext.expectedBuildSha256 === "string" && hashPattern.test(verifyContext.expectedBuildSha256)
       ? verifyContext.expectedBuildSha256
-      : null;
-  let wasmBytes = null;
+      : (typeof env?.ROC_CATALOG_SHA256?.[appId] === "string" && hashPattern.test(env.ROC_CATALOG_SHA256[appId])
+          ? env.ROC_CATALOG_SHA256[appId]
+          : null);
+  let wasmBytes =
+    verifyContext.wasmBytes instanceof Uint8Array
+      ? verifyContext.wasmBytes
+      : verifyContext.wasmBytes instanceof ArrayBuffer
+        ? new Uint8Array(verifyContext.wasmBytes)
+        : null;
   let wasmModule = null;
 
   if (appId === "driftline" && verifyContext.liveModule) wasmModule = verifyContext.liveModule;
   else if (appId === "loomdeep" && verifyContext.realmModule) wasmModule = verifyContext.realmModule;
   else if (appId === "garden" && verifyContext.gardenModule) wasmModule = verifyContext.gardenModule;
+
+  if (wasmBytes && !expectedBuildSha256) {
+    expectedBuildSha256 = await computeWasmSha256(wasmBytes);
+  }
 
   if (env?.STARTER && !verifyContext.verifyEngine && !JS_REDUCERS.has(appId)) {
     if (!expectedBuildSha256) {
@@ -1440,16 +1751,53 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
               : [`/try/player/apps/${appId}-web.wasm`]
         : [`/try/player/apps/${appId}-web.wasm`];
 
-    for (const candidatePath of candidateUrls) {
-      try {
-        const wasmRes = await env.STARTER.fetch(new Request("https://starter.internal" + candidatePath));
-        if (wasmRes.ok) {
-          const bytes = new Uint8Array(await wasmRes.arrayBuffer());
-          if (!expectedBuildSha256) expectedBuildSha256 = await computeWasmSha256(bytes);
-          if (!wasmModule) wasmBytes = bytes;
-          break;
-        }
-      } catch { /* optional starter wasm */ }
+    if (!wasmBytes) {
+      for (const candidatePath of candidateUrls) {
+        try {
+          const wasmRes = await env.STARTER.fetch(new Request("https://starter.internal" + candidatePath));
+          if (wasmRes.ok) {
+            const bytes = new Uint8Array(await wasmRes.arrayBuffer());
+            const fetchedSha = await computeWasmSha256(bytes);
+            if (expectedBuildSha256 && fetchedSha && fetchedSha !== expectedBuildSha256) {
+              return {
+                statusCode: 422,
+                result: {
+                  ok: false,
+                  verified: false,
+                  replayed: false,
+                  status: "build_mismatch",
+                  error: "Starter WASM asset digest does not match pinned catalog buildSha256",
+                  expectedBuildSha256,
+                  actualBuildSha256: fetchedSha,
+                  ...(guard ? { leaderboard: guard } : {}),
+                },
+              };
+            }
+            if (!expectedBuildSha256 && fetchedSha) expectedBuildSha256 = fetchedSha;
+            if (!wasmModule) wasmBytes = bytes;
+            break;
+          }
+        } catch { /* optional starter wasm */ }
+      }
+    }
+  }
+
+  if (wasmBytes && expectedBuildSha256) {
+    const actualBytesSha = await computeWasmSha256(wasmBytes);
+    if (actualBytesSha && actualBytesSha !== expectedBuildSha256) {
+      return {
+        statusCode: 422,
+        result: {
+          ok: false,
+          verified: false,
+          replayed: false,
+          status: "build_mismatch",
+          error: "WASM binary SHA-256 mismatch",
+          expectedBuildSha256,
+          actualBuildSha256: actualBytesSha,
+          ...(guard ? { leaderboard: guard } : {}),
+        },
+      };
     }
   }
 
@@ -1481,6 +1829,8 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
 
   let createGuest = null;
   let maxSteps = 4096;
+  let executionBackend = "native_wasm";
+  let delegatedReplay = null;
 
   if (typeof verifyContext.verifyEngine === "function") {
     const engine = await verifyContext.verifyEngine(header, bundle);
@@ -1492,13 +1842,97 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     const reducer = JS_REDUCERS.get(appId);
     createGuest = () => reducer;
     maxSteps = 32768;
+    executionBackend = "js_reducer";
   } else if (wasmModule) {
     createGuest = (seed) => WebWasmApp.fromModule(wasmModule, seed, { buildSha256: expectedBuildSha256 ?? header.buildSha256 });
   } else if (wasmBytes) {
-    try {
-      const compiled = await WebAssembly.compile(wasmBytes);
-      createGuest = (seed) => WebWasmApp.fromModule(compiled, seed, { buildSha256: expectedBuildSha256, byteLength: wasmBytes.byteLength });
-    } catch (err) {
+    const dynamicAllowed =
+      verifyContext.allowDynamicWasm !== false &&
+      verifyContext.hostBackend !== "workerd" &&
+      verifyContext.hostBackend !== "workerd-container-only";
+    let compileErr = null;
+    if (dynamicAllowed) {
+      try {
+        const compiled = await WebAssembly.compile(wasmBytes);
+        if (WebAssembly.Module.imports(compiled).length !== 0) {
+          return {
+            statusCode: 422,
+            result: {
+              ok: false,
+              verified: false,
+              replayed: false,
+              status: "unsafe_guest_module",
+              error: "Roc guest WASM module must declare 0 imports",
+              ...(guard ? { leaderboard: guard } : {}),
+            },
+          };
+        }
+        createGuest = (seed) => WebWasmApp.fromModule(compiled, seed, { buildSha256: expectedBuildSha256, byteLength: wasmBytes.byteLength });
+      } catch (err) {
+        compileErr = err;
+      }
+    } else {
+      compileErr = Object.assign(new Error("Dynamic WebAssembly compilation disabled in workerd"), { name: "CompileError" });
+    }
+
+    if (!createGuest && isManifestScorer) {
+      // In workerd when dynamic WebAssembly.compile is unavailable:
+      // 1) Try env.CONTAINER_VERIFIER.verifyRocRun(...) first if bound.
+      if (env?.CONTAINER_VERIFIER) {
+        const delegatedOutcome = await delegateRocContainerReplay(env, {
+          appId,
+          buildSha256: expectedBuildSha256,
+          header,
+          frames: bundle.frames,
+          owner: verifyContext.owner ?? null,
+        });
+        if (delegatedOutcome.kind === "response") {
+          const checked = delegatedOutcome.malformed
+            ? { ok: false, status: "invalid_container_response", error: "Malformed CONTAINER_VERIFIER response" }
+            : validateDelegatedRocReplay(delegatedOutcome.payload, {
+                appId,
+                runId: header.runId,
+                expectedBuildSha256,
+              });
+          if (!checked.ok) {
+            return {
+              statusCode: 422,
+              result: {
+                ok: false,
+                verified: false,
+                replayed: false,
+                status: checked.status,
+                error: checked.error,
+                trust: header.offline ? "offline" : "self_reported",
+                verificationTier: "self_reported",
+                score: null,
+                metric: null,
+                receipt: null,
+                executionBackend: "container_verifier",
+                ...(guard ? { leaderboard: guard } : {}),
+              },
+            };
+          }
+          delegatedReplay = checked.replay;
+          executionBackend = "container_verifier";
+        }
+      }
+      // 2) Automatically fall back to pure-ESM platforms/wasm-interpreter.mjs inside workerd
+      //    only when CONTAINER_VERIFIER is unbound/unavailable and caller did not opt out
+      //    (allowInterpreterFallback: false / workerd-container-only).
+      if (
+        !delegatedReplay &&
+        verifyContext.allowInterpreterFallback !== false &&
+        verifyContext.hostBackend !== "workerd-container-only"
+      ) {
+        const bytesSnapshot = wasmBytes;
+        const shaSnapshot = expectedBuildSha256;
+        createGuest = (seed) => createInterpretedRocGuest(bytesSnapshot, seed, { buildSha256: shaSnapshot });
+        executionBackend = "wasm_interpreter";
+      }
+    }
+
+    if (!createGuest && !delegatedReplay) {
       const structural = await verifyRunTranscript(bundle, {
         expectedBuildSha256: expectedBuildSha256 ?? undefined,
         yieldAsync: false,
@@ -1519,7 +1953,7 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
           structureOk: true,
           buildMatched: true,
           status: "unverified_wasm_worker_limit",
-          reason: err?.name === "CompileError" ? "wasm_not_precompiled_in_worker" : "wasm_compile_unavailable",
+          reason: compileErr?.name === "CompileError" ? "wasm_not_precompiled_in_worker" : "wasm_compile_unavailable",
           trust,
           nextTickAssisted: structural.nextTickAssisted,
           adjusted: structural.settingsChanged || structural.restarted,
@@ -1530,7 +1964,7 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     }
   }
 
-  if (!createGuest) {
+  if (!createGuest && !delegatedReplay) {
     const structural = await verifyRunTranscript(bundle, {
       expectedBuildSha256: expectedBuildSha256 ?? undefined,
       yieldAsync: false,
@@ -1555,18 +1989,20 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     };
   }
 
-  const res = await verifyRunTranscript(bundle, {
-    expectedBuildSha256: expectedBuildSha256 ?? undefined,
-    createGuest,
-    maxSteps,
-    // No wall-clock budget: the verdict must depend on the transcript alone.
-    // workerd freezes performance.now() during synchronous work, so a CPU
-    // budget never trips there, and under Node it tripped only when the host
-    // was busy, turning the same run unverified (#27951 item 8). maxSteps
-    // bounds the work deterministically; the platform's own CPU limit is the
-    // backstop for a guest that stalls inside one step.
-    yieldAsync: false,
-  });
+  const res = delegatedReplay
+    ? delegatedReplay
+    : await verifyRunTranscript(bundle, {
+        expectedBuildSha256: expectedBuildSha256 ?? undefined,
+        createGuest,
+        maxSteps,
+        // No wall-clock budget: the verdict must depend on the transcript alone.
+        // workerd freezes performance.now() during synchronous work, so a CPU
+        // budget never trips there, and under Node it tripped only when the host
+        // was busy, turning the same run unverified (#27951 item 8). maxSteps
+        // bounds the work deterministically; the platform's own CPU limit is the
+        // backstop for a guest that stalls inside one step.
+        yieldAsync: false,
+      });
 
   if (!res.ok) {
     return {
@@ -1592,6 +2028,160 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
         ...(res.verifiedUpToSeq !== undefined ? { verifiedUpToSeq: res.verifiedUpToSeq } : {}),
         trust: res.offline ? "offline" : "self_reported",
         ...(res.reason ? { reason: res.reason } : {}),
+        ...(guard ? { leaderboard: guard } : {}),
+      },
+    };
+  }
+
+  if (isManifestScorer) {
+    if (res.verified !== true || res.ended !== true) {
+      return {
+        statusCode: 200,
+        result: {
+          ok: true,
+          verified: false,
+          replayed: Boolean(res.replayed),
+          buildMatched: Boolean(buildConfirmed),
+          status: res.ended !== true ? "incomplete" : (res.status || "unverified"),
+          reason: res.ended !== true ? "replay_not_ended" : "replay_unverified",
+          trust: res.offline || header.offline ? "offline" : "self_reported",
+          verificationTier: "self_reported",
+          score: null,
+          metric: null,
+          receipt: null,
+          updates: res.updates,
+          ticks: res.ticks,
+          rounds: res.rounds,
+          nextTickAssisted: Boolean(res.nextTickAssisted),
+          adjusted: Boolean(res.settingsChanged || res.restarted),
+          offline: Boolean(res.offline || header.offline),
+          finalStateHash: res.finalStateHash ?? null,
+          executionBackend,
+          ...(guard ? { leaderboard: guard } : {}),
+        },
+      };
+    }
+
+    if (!buildConfirmed || !hashPattern.test(expectedBuildSha256 ?? header.buildSha256 ?? "")) {
+      return {
+        statusCode: 200,
+        result: {
+          ok: true,
+          verified: false,
+          replayed: true,
+          buildMatched: false,
+          status: "unverified_build_hash",
+          trust: res.offline || header.offline ? "offline" : "self_reported",
+          verificationTier: "self_reported",
+          score: null,
+          metric: null,
+          receipt: null,
+          updates: res.updates,
+          ticks: res.ticks,
+          rounds: res.rounds,
+          nextTickAssisted: Boolean(res.nextTickAssisted),
+          adjusted: Boolean(res.settingsChanged || res.restarted),
+          offline: Boolean(res.offline || header.offline),
+          finalStateHash: res.finalStateHash,
+          ...(guard ? { leaderboard: guard } : {}),
+        },
+      };
+    }
+
+    const extracted = extractVerifiedRocScore(appId, res.records, res, header, manifestEntry);
+    if (!extracted.ok) {
+      return {
+        statusCode: 200,
+        result: {
+          ok: true,
+          verified: false,
+          replayed: true,
+          buildMatched: true,
+          status: "ineligible_practice",
+          reason: extracted.reason,
+          trust: res.offline || header.offline ? "offline" : "self_reported",
+          verificationTier: "self_reported",
+          score: null,
+          metric: null,
+          receipt: null,
+          updates: res.updates,
+          ticks: res.ticks,
+          rounds: res.rounds,
+          nextTickAssisted: Boolean(res.nextTickAssisted),
+          adjusted: Boolean(res.settingsChanged || res.restarted),
+          offline: Boolean(res.offline || header.offline),
+          finalStateHash: res.finalStateHash,
+          executionBackend,
+          ...(guard ? { leaderboard: guard } : {}),
+        },
+      };
+    }
+
+    const pinnedSha = expectedBuildSha256 ?? header.buildSha256;
+    const minted = await mintVerifiedRocReceipt({
+      env,
+      header,
+      frames: bundle.frames,
+      appId,
+      buildSha256: pinnedSha,
+      finalStateHash: res.finalStateHash,
+      extracted,
+      owner: verifyContext.owner ?? null,
+      receivedAt: verifyContext.receivedAt ?? bundle.row?.received_at ?? null,
+      boardId: verifyContext.boardId ?? bundle.row?.board_id ?? null,
+    });
+    if (!minted.ok) {
+      return {
+        statusCode: minted.statusCode,
+        result: {
+          ok: minted.statusCode === 200,
+          verified: false,
+          replayed: true,
+          buildMatched: true,
+          status: minted.status,
+          trust: res.offline || header.offline ? "offline" : "self_reported",
+          verificationTier: "self_reported",
+          score: null,
+          metric: null,
+          receipt: null,
+          updates: res.updates,
+          ticks: res.ticks,
+          rounds: res.rounds,
+          nextTickAssisted: false,
+          adjusted: false,
+          offline: Boolean(res.offline || header.offline),
+          finalStateHash: res.finalStateHash,
+          executionBackend,
+          ...(guard ? { leaderboard: guard } : {}),
+        },
+      };
+    }
+
+    return {
+      statusCode: 200,
+      result: {
+        ok: true,
+        verified: true,
+        replayed: true,
+        buildMatched: true,
+        status: "verified",
+        trust: "verified",
+        verificationTier: "verified_roc",
+        boardId: minted.boardId,
+        sortDirection: extracted.sortDirection,
+        updates: res.updates,
+        ticks: res.ticks,
+        rounds: res.rounds,
+        nextTickAssisted: false,
+        adjusted: false,
+        offline: Boolean(res.offline || header.offline),
+        finalStateHash: res.finalStateHash,
+        score: extracted.score,
+        metric: extracted.metric,
+        metrics: extracted.metrics,
+        receipt: minted.receipt,
+        scoreProof: minted.receipt,
+        executionBackend,
         ...(guard ? { leaderboard: guard } : {}),
       },
     };
@@ -1672,7 +2262,7 @@ export async function serveRuns(state, env, request) {
           }
           return { conflict: true };
         }
-        const ev = evictOldestRunsIfNeeded(sql, 1, headerBytes);
+        const ev = evictOldestRunsIfNeeded(sql, 1, headerBytes, owner);
         const now = Date.now();
         sql.exec(
           `INSERT INTO run_heads(
@@ -1846,7 +2436,7 @@ export async function serveRuns(state, env, request) {
           if (!lease.length) return { failStatus: 503, failMsg: "Batch lease expired." };
         }
 
-        const ev = evictOldestRunsIfNeeded(sql, 0, batch.bytes.length);
+        const ev = evictOldestRunsIfNeeded(sql, 0, batch.bytes.length, owner);
 
         const now = Date.now();
         sql.exec(
@@ -1988,6 +2578,30 @@ export async function serveRuns(state, env, request) {
     if (payload.historyGeneration !== row.generation) return fail(409, "Run changed.");
   }
 
+  if (op === "read_rom_binding") {
+    if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
+    const row = sql
+      .exec("SELECT run_id, app_id, cartridge_sha256, header_json FROM run_heads WHERE run_id = ?", payload.runId)
+      .toArray()[0];
+    if (!row) return fail(404, "Run not found.");
+    let pinnedSha = typeof row.cartridge_sha256 === "string" ? row.cartridge_sha256.trim().toLowerCase() : "";
+    if (!hashPattern.test(pinnedSha) && typeof row.header_json === "string") {
+      try {
+        const parsed = JSON.parse(row.header_json);
+        const candidate = parsed?.settings?.cartridgeSha256 ?? parsed?.cartridgeSha256 ?? "";
+        if (typeof candidate === "string") pinnedSha = candidate.trim().toLowerCase();
+      } catch {
+        pinnedSha = "";
+      }
+    }
+    return jsonReply({
+      ok: true,
+      runId: row.run_id,
+      appId: row.app_id,
+      cartridgeSha256: hashPattern.test(pinnedSha) ? pinnedSha : null,
+    });
+  }
+
   if (op === "read_bundle") {
     if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
     let data;
@@ -2000,7 +2614,7 @@ export async function serveRuns(state, env, request) {
     // Public consent is necessary but disclosure can only be checked on
     // the complete transcript. Never expose a partially uploaded solo run.
     if (payload.publicOnly && (privateScore(env, data.row) || !data.row.public_graph ||
-        (scoreGame(data.row.app_id) && !parseProofJson(data.row.proof_json)))) return fail(404, "Run not found.");
+        (scoreGame(data.row.app_id) && !parseProofJson(data.row.proof_json, data.row)))) return fail(404, "Run not found.");
     return jsonReply({
       ...data.bundle,
       row: data.row,
@@ -2015,19 +2629,21 @@ export async function serveRuns(state, env, request) {
     if (row.status !== "ended" || (att?.generation ?? null) !== payload.generation)
       return fail(409, "Run changed during verification.");
     const isPool = isPoolRun(row.app_id, row);
-    if (!isPool && parseProofJson(att?.proof_json)) {
+    if (!isPool && parseProofJson(att?.proof_json, row)) {
       row.proof_json = att.proof_json;
       return jsonReply({ ok: true, run: summarizeRow(row), row });
     }
     const now = Date.now();
     const isReplayed = Boolean(payload.replayed);
-    const validProof = !isPool && hasProofReceipt(payload.proof);
-    let nextTier = "self_reported";
+    const validProof = !isPool && hasProofReceipt(payload.proof, row);
+    const nextSystemId = validSystemId(payload.systemId) ? payload.systemId : null;
+    const rowWithSystem = nextSystemId && !row.system_id ? { ...row, system_id: nextSystemId } : row;
+    let candidateTier = "self_reported";
     if (!isPool && isReplayed && validProof) {
       if (typeof payload.verificationTier === "string" && VERIFIED_RUN_TIERS.has(payload.verificationTier)) {
-        nextTier = payload.verificationTier;
-      } else if (scoreGame(row.app_id)) {
-        nextTier = "verified_roc";
+        candidateTier = payload.verificationTier;
+      } else if (scoreGame(row.app_id) || isManifestScoringRocApp(row.app_id)) {
+        candidateTier = "verified_roc";
       }
     }
     const rawTrust =
@@ -2037,7 +2653,8 @@ export async function serveRuns(state, env, request) {
     const nextTrust = isPool
       ? (row.offline || rawTrust === "offline" ? "offline" : "self_reported")
       : rawTrust;
-    const allowScore = !isPool && hasVerifiedScoreAuthority(row, nextTier) && isReplayed && validProof;
+    const allowScore = !isPool && hasVerifiedScoreAuthority(rowWithSystem, candidateTier) && isReplayed && validProof;
+    const nextTier = allowScore ? candidateTier : "self_reported";
     const nextScore = allowScore ? (payload.score ?? null) : null;
     const nextMetric = allowScore ? (payload.metric ?? null) : null;
     let nextMetricsJson = null;
@@ -2052,12 +2669,11 @@ export async function serveRuns(state, env, request) {
     }
     const nextBoardId = typeof payload.boardId === "string" && isValidBoardId(payload.boardId) ? payload.boardId : null;
     const nextSortDirection = payload.sortDirection === "asc" || payload.sortDirection === "desc" ? payload.sortDirection : null;
-    const nextSystemId = validSystemId(payload.systemId) ? payload.systemId : null;
     const nextCartSha = typeof payload.cartridgeSha256 === "string" && hashPattern.test(payload.cartridgeSha256)
       ? payload.cartridgeSha256
       : null;
     storage.transactionSync(() => {
-      if (validProof) {
+      if (allowScore) {
         sql.exec(`INSERT INTO run_attestations(run_id, generation, proof_json) VALUES (?, ?, ?)
           ON CONFLICT(run_id) DO UPDATE SET proof_json=excluded.proof_json`,
           payload.runId, crypto.randomUUID(), JSON.stringify(payload.proof));
@@ -2106,17 +2722,20 @@ export async function serveRuns(state, env, request) {
     const row = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", payload.runId).toArray()[0];
     if (!row) return fail(404, "Run not found.");
     const r2Rows = sql.exec("SELECT r2_key, byte_length FROM run_batches WHERE run_id = ? AND r2_key IS NOT NULL", payload.runId).toArray();
-    if (r2Rows.length) await scheduleRunsAlarm(storage);
+    const romKey = uploadedRomKeyForRow(owner, row);
+    const retiredKeys = r2Rows.map((r) => [r.r2_key, r.byte_length]);
+    if (romKey) retiredKeys.push([romKey, 0]);
+    if (retiredKeys.length) await scheduleRunsAlarm(storage);
     storage.transactionSync(() => {
-      for (const r of r2Rows) {
-        sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", r.r2_key, r.byte_length);
+      for (const [key, size] of retiredKeys) {
+        sql.exec("INSERT OR REPLACE INTO run_retired VALUES(?,?,0)", key, size);
       }
       sql.exec("DELETE FROM run_batches WHERE run_id = ?", payload.runId);
       sql.exec("DELETE FROM run_attestations WHERE run_id = ?", payload.runId);
       sql.exec("DELETE FROM run_heads WHERE run_id = ?", payload.runId);
       sql.exec("UPDATE run_usage SET runs = max(0, runs - 1), bytes = max(0, bytes - ?) WHERE slot = 1", row.total_bytes);
     });
-    if (bucket && r2Rows.length) await sweepRuns(state, bucket);
+    if (bucket && retiredKeys.length) await sweepRuns(state, bucket);
     return jsonReply({ ok: true, deleted: true, runId: payload.runId });
   }
 
@@ -2237,6 +2856,65 @@ async function readBoundedText(request, maxBytes, tooLargeMsg) {
   return { text: new TextDecoder("utf-8").decode(merged), bytes: total };
 }
 
+async function readBoundedBytes(request, maxBytes, tooLargeMsg) {
+  const clHeader = request.headers.get("content-length");
+  if (clHeader !== null) {
+    if (!/^\d+$/.test(clHeader.trim())) return { error: fail(400, "Invalid Content-Length.") };
+    const declared = Number(clHeader.trim());
+    if (declared > maxBytes) return { error: fail(413, tooLargeMsg) };
+    if (declared === 0) return { error: fail(400, "ROM payload cannot be empty.") };
+  }
+  if (!request.body || typeof request.body.getReader !== "function") {
+    let ab;
+    try {
+      ab = await request.arrayBuffer();
+    } catch {
+      return { error: fail(400, "Unable to read binary ROM body.") };
+    }
+    if (ab.byteLength === 0) return { error: fail(400, "ROM payload cannot be empty.") };
+    if (ab.byteLength > maxBytes) return { error: fail(413, tooLargeMsg) };
+    return { bytes: new Uint8Array(ab) };
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        return { error: fail(413, tooLargeMsg) };
+      }
+      chunks.push(chunk);
+    }
+  } catch {
+    return { error: fail(400, "Unable to read binary ROM body.") };
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+  if (total === 0) return { error: fail(400, "ROM payload cannot be empty.") };
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const ch of chunks) { merged.set(ch, off); off += ch.byteLength; }
+  return { bytes: merged };
+}
+
+async function sha256HexBytes(bytes) {
+  if (globalThis.crypto?.subtle?.digest) {
+    try {
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+      return hex(digest);
+    } catch {
+      // fall back to sync
+    }
+  }
+  return sha256HexSync(bytes);
+}
+
 async function safeQueryRunsRank(env, row) {
   if (
     !env.GRAPH ||
@@ -2308,7 +2986,7 @@ async function verifyAndPersistRun(
 
   const storedIsPool = isPoolRun(stored.row.app_id, stored.row) || isPoolRun(stored.header?.appId, stored.header);
   const host = scoreHost(env, stored.row.app_id);
-  if (!storedIsPool && parseProofJson(stored.row.proof_json)) {
+  if (!storedIsPool && parseProofJson(stored.row.proof_json, stored.row)) {
     if (privateScore(env, stored.row))
       return competitionResponse(env, host, epoch, viewer, stored.row, stored.summary);
     let syncState = "synced";
@@ -2380,7 +3058,7 @@ async function verifyAndPersistRun(
         ...(outcome.result.receiptObjectId ? { receiptObjectId: outcome.result.receiptObjectId } : {}),
       }
     : null;
-  const validOutcomeProof = !storedIsPool && hasProofReceipt(candidateProof) ? candidateProof : null;
+  const validOutcomeProof = !storedIsPool && hasProofReceipt(candidateProof, stored.row) ? candidateProof : null;
   const proof = validOutcomeProof;
   if (outcome.statusCode === 200) {
     let actionId = stored.row.graph_action_id ?? null;
@@ -2389,8 +3067,11 @@ async function verifyAndPersistRun(
       typeof outcome.result.verificationTier === "string" && VERIFIED_RUN_TIERS.has(outcome.result.verificationTier) && isReplayed && Boolean(validOutcomeProof)
         ? outcome.result.verificationTier
         : (scoreGame(stored.row.app_id) && isReplayed && Boolean(validOutcomeProof) ? "verified_roc" : "self_reported");
+    const previewRow = validSystemId(outcome.result.systemId) && !stored.row.system_id
+      ? { ...stored.row, system_id: outcome.result.systemId }
+      : stored.row;
     const previewCanScore =
-      !storedIsPool && hasVerifiedScoreAuthority(stored.row, previewTier) && isReplayed && Boolean(validOutcomeProof);
+      !storedIsPool && hasVerifiedScoreAuthority(previewRow, previewTier) && isReplayed && Boolean(validOutcomeProof);
     const nextRowPreview = {
       ...stored.row,
       proof_json: validOutcomeProof ? JSON.stringify(validOutcomeProof) : null,
@@ -2436,9 +3117,9 @@ async function verifyAndPersistRun(
     if (!updRes.ok || !updData?.row) {
       return { statusCode: updRes.ok ? 503 : updRes.status, result: { error: "Could not save verification." } };
     }
-    if (parseProofJson(updData.row.proof_json) && privateScore(env, updData.row))
+    if (parseProofJson(updData.row.proof_json, updData.row) && privateScore(env, updData.row))
       return competitionResponse(env, host, epoch, viewer, updData.row, updData.run);
-    let syncState = stored.row.public_graph && scoreGame(stored.row.app_id) && !parseProofJson(updData.row.proof_json) ? "pending" : "synced";
+    let syncState = stored.row.public_graph && scoreGame(stored.row.app_id) && !parseProofJson(updData.row.proof_json, updData.row) ? "pending" : "synced";
     if (stored.row.public_graph) {
       if (bestEffortSync) {
         try {
@@ -2778,6 +3459,70 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     return fail(404, "Unknown runs endpoint.");
   }
 
+  if (request.method === "PUT") {
+    if (!viewer) return fail(401, "Sign in at Launchpad to upload run ROMs.");
+    if (request.headers.get("origin") !== url.origin) return fail(403, "Same-origin requests required.");
+    const expectedViewer = request.headers.get("x-id-viewer");
+    if (expectedViewer !== null && expectedViewer !== viewer) {
+      return fail(409, "Launchpad ID changed. Refresh before uploading.");
+    }
+    const romMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/rom$/);
+    if (!romMatch) return fail(404, "Unknown runs endpoint.");
+    if (admit && !admit("runs-rom:" + viewer, 30)) {
+      return fail(429, "Too many ROM upload requests. Retry in a minute.");
+    }
+    if (!env.GRAPH_BLOBS || typeof env.GRAPH_BLOBS.put !== "function") {
+      return fail(503, "Run ROM blob storage unavailable.");
+    }
+    const clHeader = request.headers.get("content-length");
+    if (clHeader !== null) {
+      if (!/^\d+$/.test(clHeader.trim())) return fail(400, "Invalid Content-Length.");
+      const declared = Number(clHeader.trim());
+      if (declared > MAX_RUN_ROM_BYTES) return fail(413, "ROM upload exceeds 16 MiB limit.");
+      if (declared === 0) return fail(400, "ROM payload cannot be empty.");
+    }
+    const runId = romMatch[1];
+    const bindRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+      method: "POST",
+      headers: { "x-runs-owner": viewer },
+      body: JSON.stringify({ op: "read_rom_binding", runId }),
+    });
+    const bindData = await bindRes.json().catch(() => null);
+    if (!bindRes.ok || !bindData?.ok) {
+      return jsonReply(bindData ?? { error: "Run not found." }, bindRes.status);
+    }
+    const expectedSha = typeof bindData.cartridgeSha256 === "string" ? bindData.cartridgeSha256 : "";
+    if (!hashPattern.test(expectedSha)) {
+      return fail(400, "Run header does not pin a valid cartridgeSha256.");
+    }
+    const read = await readBoundedBytes(request, MAX_RUN_ROM_BYTES, "ROM upload exceeds 16 MiB limit.");
+    if (read.error) return read.error;
+    const actualSha = await sha256HexBytes(read.bytes);
+    if (actualSha !== expectedSha) {
+      return fail(422, "Uploaded ROM SHA-256 does not match run header cartridgeSha256.", {
+        expectedSha256: expectedSha,
+        actualSha256: actualSha,
+      });
+    }
+    const blobKey = `runs/v1/${viewer}/${runId}/rom/${actualSha}`;
+    try {
+      await env.GRAPH_BLOBS.put(blobKey, read.bytes, {
+        httpMetadata: { contentType: "application/octet-stream" },
+        customMetadata: { owner: viewer, runId, sha256: actualSha },
+      });
+    } catch {
+      return fail(503, "Failed to persist verified ROM to blob storage.");
+    }
+    return jsonReply({
+      ok: true,
+      runId,
+      cartridgeSha256: actualSha,
+      sha256: actualSha,
+      bytes: read.bytes.byteLength,
+      blobKey,
+    });
+  }
+
   if (request.method === "DELETE") {
     if (!viewer) return fail(401, "Sign in at Launchpad to delete runs.");
     if (request.headers.get("origin") !== url.origin) return fail(403, "Same-origin requests required.");
@@ -2803,7 +3548,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     return jsonReply(delData);
   }
 
-  if (request.method !== "GET") return fail(405, "Use GET, POST, or DELETE.");
+  if (request.method !== "GET") return fail(405, "Use GET, POST, PUT, or DELETE.");
 
   if (path === runsPath) {
     const allowedKeys = new Set(["appId", "actor", "mine", "worldId", "boardId", "systemId", "limit", "before"]);

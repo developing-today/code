@@ -36,7 +36,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Limits of this slice
 
-All replicas live in one app instance, and `sync` stands in for the network. Times are UTC, to the minute. Finite UTC daily/weekly recurrence is supported in Shared Calendar as one atomic time/series register. Rich iCalendar import, named-wall-time recurring rules and detached instance edits remain in Personal Calendar or later slices; Shared has no host alarms. `DTSTAMP` repeats the period start, since the app has no clock.
+All replicas live in one app instance, and `sync` stands in for the network. Times are UTC, to the minute. Finite UTC daily/weekly recurrence is supported in Shared Calendar as one atomic time/series register. Detached UTC instance cancellation and time moves are supported. Rich iCalendar import and named-wall-time recurring rules remain in Personal Calendar or later slices; Shared has no host alarms. `DTSTAMP` repeats the period start, since the app has no clock.
 
 ## Commands
 
@@ -45,7 +45,8 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title>`
 - `move <uid> <YYYY-MM-DD> <HH:MM> <minutes>`
 - `add-ixdtf <uid> <timestamp> <minutes> <title>`, `move-ixdtf <uid> <timestamp> <minutes>`: shared exact-minute profile of [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html), e.g. `2024-02-29T09:00:00Z[UTC]`. Accepts `Z`, `+00:00` or `-00:00` with `[UTC]` or `[Etc/UTC]`, optionally critical (`[!UTC]`). Also accepts the same pinned 2025b current-rule named-zone subset as Calendar Personal and converts to exact UTC (both instances of a repeated minute are representable). Refuses nonzero seconds, inconsistent numeric offsets, unknown or pre-rule zones and extra suffixes rather than guessing. The named annotation itself is not stored. The existing UTC operation log, permissions and snapshot format are unchanged.
-- `repeat <uid> daily|weekly <count> [interval]`, `repeat <uid> off`: a finite UTC series uses the same owner and atomic time MVR as a single event. Count includes DTSTART (1–366), interval is bounded to 366 days, and moves preserve the winning rule. CALS2 retains all competing heads and repeat-off history; unaffected single-event snapshots remain CALS1. Projections include overlapping instances; free/busy clips, merges and permission-filters them. No detached instance edit or named-wall-time recurrence yet.
+- `repeat <uid> daily|weekly <count> [interval]`, `repeat <uid> off`: a finite UTC series uses the same owner and atomic time MVR as a single event. Count includes DTSTART (1–366), interval is bounded to 366 days, and moves preserve the winning rule. CALS2 retains all competing heads and repeat-off history; unaffected single-event snapshots remain CALS1. Projections include overlapping instances; free/busy clips, merges and permission-filters them. No named-wall-time recurrence yet.
+- `cancel-instance <uid> <original UTC date> <time>`, `move-instance <uid> <original UTC date> <time> <new UTC date> <time> <minutes>`, `clear-instance <uid> <original UTC date> <time>`: exceptions bind the selected series time-head and original minute; concurrent edits of one original have separate heads, clear resolves seen heads, master changes leave prior exceptions dormant instead of silently rebasing. CALS3 is used only with exception history; CALS1/2 retain their previous shape. Details viewers can see exception conflicts/dormancy; freebusy continues to reveal only clipped spans.
 - `rename <uid> <title>`
 - `delete <uid>`
 - `grant <name> none|freebusy|details|edit`

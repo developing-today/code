@@ -1,11 +1,8 @@
 name: transport adapter declarations
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "config/transport-adapters/**"
-      - ".github/workflows/transport-adapter-schema.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
