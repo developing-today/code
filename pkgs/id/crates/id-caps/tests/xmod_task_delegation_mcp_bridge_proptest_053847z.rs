@@ -99,7 +99,10 @@ proptest! {
     fn bridge_join_and_delegation_lifecycle_preserve_monotone_versions_and_audit_trail(
         world_suffix in "[a-z0-9]{1,8}",
         board_suffix in "[a-z0-9]{1,8}",
-        title in "[a-zA-Z0-9 _-]{1,24}",
+        title in "[a-zA-Z0-9 _-]{1,24}".prop_filter(
+            "title must not be blank",
+            |s| !s.trim().is_empty(),
+        ),
         agent_byte in 1_u8..=250_u8,
         base_ts in 1_000_u64..100_000_u64,
     ) {
