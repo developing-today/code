@@ -1,3 +1,40 @@
+## Drive fix-forward child fix lane — set fix12b47-id-store-1 (PR #37059)
+
+Verify-1 run 53260231702 (tag r47store1v1): both stems `TEST_RC=101`
+compile-fail; `CLIPPY_RC_id-store=101` stopped in the id-grants baseline
+(#35382, `clippy::redundant_feature_names` on `test-support`) before clippy
+reached any own test file, so own-path clippy cleanliness is by audit
+(sibling `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic,
+missing_docs)]` normalized on both files). Test-side fixes only; no
+production code, no API change, no assertion weakened.
+
+- **prop_assert! format-string braces (4 sites, 2 files):** `prop_assert!`
+  stringifies its condition into a format string, so struct-pattern braces
+  (`ReplayError::Fork { segment_seq: 1, .. }` in
+  audit_053119_session_replay_proptest.rs; the `HostFrame::Terminated { .. }`
+  revoke pattern in audit_graph_live_feed_20270102_045532_proptest.rs) and
+  nested `format!("{}", …)` / `format!("{err}")` captures fail to compile.
+  Fix everywhere: bind the exact condition/rendering first
+  (`let fork_matched = matches!(…); prop_assert!(fork_matched)`,
+  `let rendered = format!(…); prop_assert!(!rendered.is_empty())`) —
+  identical assertions.
+- **graph_live_feed watermark field:** `adapter.head(&vis_key)` returns
+  `CausalWatermark` (`pkgs/id/crates/id-store/src/graph_live_feed.rs:188`),
+  whose sequence field is `log_seq`, not `seq`
+  (`pkgs/id/crates/id-core/src/graph/live_sub.rs:136-145`: `store_epoch`,
+  `log_seq`, `prev_delta_digest`, `policy_epoch`). The 4 `.seq` reads now
+  read `.log_seq` — same monotonicity/equality oracles.
+- **graph_live_feed malformed-CBOR setup (verify-2 run 53261432639,
+  session_replay green 3/3, graph_live_feed 5/6):**
+  `on_index_commit_rejects_malformed_cbor_terms` committed to a fresh
+  `GraphIndex::open` file, but a new file "has no tables until
+  `GraphIndex::rebuild` or `GraphIndex::rebuild_all` runs, so it reports
+  unavailable" (`pkgs/id/crates/id-store/src/graph_index/mod.rs:472-476`;
+  `commit_batch` then fails `Unavailable("meta")`, mod.rs:655). Every
+  sibling test in the file seeds via `rebuild([seed])` first; this one now
+  does the same (seed record 0, disjoint from the malformed triple's
+  `rec in 1..=200`) — the malformed-commit → `InvalidTermEncoding` oracle
+  is unchanged.
 ## Drive divergent union — set fix12b47-divergent-id-sync-1 (r47)
 
 Evidence: `divergent-r47-under80.json` (round 47-divergent-under80, compared
