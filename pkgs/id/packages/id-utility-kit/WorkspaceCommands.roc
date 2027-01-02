@@ -73,12 +73,15 @@ WorkspaceCommands := {}.{
     ## `current` and `summary` are the calculation to save, `current` empty
     ## when there is none; `restore` is the app's step that re-runs the
     ## loaded input, as for `undo`.
-    preset = |model, words, current, summary, restore| {
+    preset = |model, words, current, summary, restore| preset_with_empty_hint(model, words, current, summary, restore, "Run a calculation before saving a preset.")
+
+    ## A domain can keep its established empty-calculation message.
+    preset_with_empty_hint = |model, words, current, summary, restore, empty_hint| {
         sub = word(words, 1)
         name = Str.join_with(List.drop_first(words, 2), " ")
         if sub == "save" {
             if current == "" {
-                { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
+                { ..model, ok: Bool.False, extra_lines: [], message: empty_hint }
             } else {
                 match Workspace.save_preset(model.workspace, name, current, summary) {
                     Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }

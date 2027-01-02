@@ -1,10 +1,27 @@
 //! Property-based tests for `id_worlds::safety_appeal`.
+//!
+//! Union-merged (fix12b47-divergent-id-worlds-1): main's sign/verify/load
+//! tests plus the divergent patch's `AppealLog::file` clock-skew/standing/
+//! idempotence/single-open invariants, durable reload, and contract
+//! constants (`id-worlds-safety-appeal-proptest-v1`).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_worlds::safety_appeal::{
-    APPEAL_DOMAIN, APPEALS_FILE, AppealError, AppealFact, AppealLog, MAX_APPEAL_BYTES,
-    MAX_APPEAL_DETAIL_BYTES, SignedAppeal,
+    APPEAL_DOMAIN, APPEALS_FILE, AppealError, AppealFact, AppealLog, AppealStanding,
+    MAX_APPEAL_BYTES, MAX_APPEAL_DETAIL_BYTES, QueueDecided, SignedAppeal,
 };
+use id_worlds::safety_report::MAX_FUTURE_SKEW_MS;
+use id_worlds::safety_review_queue::{ClosureLog, QueueItems};
+use id_worlds::safety_transparency::{
+    ReadAuthority, TransparencyAction, TransparencyEntry, TransparencyView, ViewLimits,
+    ViewRequest, replay_with_appeals,
+};
+use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION};
+use id_worlds::world_session::encode_hex;
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -19,6 +36,83 @@ fn encode_hex_lower(bytes: &[u8]) -> String {
 
 fn arb_safe_detail() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9 .,;:!?_\\-\\n\\t]{0,120}"
+}
+
+const APPEAL_NOW: u64 = 1_795_000_000_000;
+const APPEAL_WORLD: &str = "appeal-proptest-world";
+
+fn appeal_key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn hex_of(sk: &SigningKey) -> String {
+    encode_hex(&sk.verifying_key().to_bytes())
+}
+
+#[derive(Debug)]
+struct AllowOwner;
+
+impl ReadAuthority for AllowOwner {
+    fn may_read(&self, reader: &str) -> bool {
+        reader == "owner"
+    }
+}
+
+#[derive(Debug)]
+struct RevokeeStanding;
+
+impl AppealStanding for RevokeeStanding {
+    fn may_appeal(&self, appellant: &str, entry: &TransparencyEntry) -> bool {
+        match &entry.action {
+            TransparencyAction::ParticipantRevoked { participant_id, .. } => {
+                u8::try_from(*participant_id).is_ok_and(|id| hex_of(&appeal_key(id)) == appellant)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct DecidedSet(BTreeSet<String>);
+
+impl QueueDecided for DecidedSet {
+    fn decided(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
+}
+
+fn build_view(participant_id: u8) -> (TransparencyView, String) {
+    let mut journal = Vec::new();
+    for entry in [
+        JournalEntry::Created {
+            world_id: APPEAL_WORLD.to_owned(),
+            version: MAX_JOURNAL_VERSION,
+        },
+        JournalEntry::Revoked {
+            participant_id: u64::from(participant_id),
+            by: Some(1),
+            revoked_at: Some(APPEAL_NOW - 5_000),
+        },
+    ] {
+        journal.extend(serde_json::to_vec(&entry).unwrap());
+        journal.push(b'\n');
+    }
+    let closures = ClosureLog::new();
+    let appeals = AppealLog::new();
+    let view = replay_with_appeals(
+        journal.as_slice(),
+        &closures,
+        &appeals,
+        &ViewRequest {
+            world_id: APPEAL_WORLD,
+            reader: "owner",
+            limits: ViewLimits::default(),
+        },
+        &AllowOwner,
+    )
+    .unwrap();
+    let action_hash = view.world_actions.entries[0].action_hash().to_owned();
+    (view, action_hash)
 }
 
 proptest! {
@@ -135,4 +229,105 @@ proptest! {
             Err(AppealError::Malformed(_))
         ));
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn appeal_log_enforces_clock_skew_standing_idempotence_and_single_open_limit(
+        participant_id in 2u8..=100u8,
+        bystander_id in 101u8..=200u8,
+        detail_a in "[a-zA-Z0-9 .,-]{1,64}",
+        detail_b in "[a-zA-Z0-9 .,-]{1,64}",
+        extra_skew in 1u64..=10_000u64,
+    ) {
+        prop_assume!(detail_a != detail_b);
+        let (view, action_hash) = build_view(participant_id);
+        let sk_revokee = appeal_key(participant_id);
+        let sk_bystander = appeal_key(bystander_id);
+        let mut decided = DecidedSet(BTreeSet::new());
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = AppealLog::new();
+
+        // Future skew > MAX_FUTURE_SKEW_MS is refused and leaves log unchanged
+        let future_appeal = SignedAppeal::sign(
+            &action_hash,
+            &detail_a,
+            APPEAL_NOW + MAX_FUTURE_SKEW_MS + extra_skew,
+            &sk_revokee,
+        )
+        .unwrap();
+        let future_result = log.file(
+            future_appeal,
+            &view,
+            &RevokeeStanding,
+            &decided,
+            APPEAL_NOW,
+            Some(dir.path()),
+        );
+        let refused_from_future = matches!(future_result, Err(AppealError::FromTheFuture { .. }));
+        prop_assert!(refused_from_future);
+        prop_assert!(log.is_empty());
+
+        // Unknown action hash is refused
+        let unknown_hash = encode_hex(&[0xaa; 32]);
+        if unknown_hash != action_hash {
+            let unknown_appeal =
+                SignedAppeal::sign(&unknown_hash, &detail_a, APPEAL_NOW, &sk_revokee).unwrap();
+            prop_assert!(matches!(
+                log.file(unknown_appeal, &view, &RevokeeStanding, &decided, APPEAL_NOW, Some(dir.path())),
+                Err(AppealError::UnknownAction(_))
+            ));
+        }
+
+        // Bystander without standing is refused
+        let bystander_appeal =
+            SignedAppeal::sign(&action_hash, &detail_a, APPEAL_NOW, &sk_bystander).unwrap();
+        prop_assert!(matches!(
+            log.file(bystander_appeal, &view, &RevokeeStanding, &decided, APPEAL_NOW, Some(dir.path())),
+            Err(AppealError::NoStanding(_))
+        ));
+        prop_assert!(log.is_empty());
+
+        // Valid appeal succeeds, persists, and is idempotent on exact replay
+        let first = SignedAppeal::sign(&action_hash, &detail_a, APPEAL_NOW, &sk_revokee).unwrap();
+        let fact1 = log
+            .file(first.clone(), &view, &RevokeeStanding, &decided, APPEAL_NOW, Some(dir.path()))
+            .unwrap();
+        prop_assert_eq!(fact1.sequence, 1);
+        prop_assert!(log.holds(&fact1.id));
+        let replay = log
+            .file(first, &view, &RevokeeStanding, &decided, APPEAL_NOW + 1, Some(dir.path()))
+            .unwrap();
+        prop_assert_eq!(replay, fact1.clone());
+        prop_assert_eq!(log.len(), 1);
+
+        // Second distinct appeal by same appellant while first is undecided is refused
+        let second = SignedAppeal::sign(&action_hash, &detail_b, APPEAL_NOW + 2, &sk_revokee).unwrap();
+        prop_assert_eq!(
+            log.file(second.clone(), &view, &RevokeeStanding, &decided, APPEAL_NOW + 2, Some(dir.path())),
+            Err(AppealError::AlreadyOpen(action_hash.clone()))
+        );
+
+        // Once first appeal is decided, a second appeal is accepted at sequence 2
+        decided.0.insert(fact1.id.clone());
+        let fact2 = log
+            .file(second, &view, &RevokeeStanding, &decided, APPEAL_NOW + 3, Some(dir.path()))
+            .unwrap();
+        prop_assert_eq!(fact2.sequence, 2);
+        prop_assert_eq!(log.len(), 2);
+
+        // Durable reload from disk matches in-memory log exactly
+        let reloaded = AppealLog::load(dir.path()).unwrap();
+        prop_assert_eq!(reloaded, log);
+    }
+}
+
+#[test]
+fn safety_appeal_constants_match_contract() {
+    assert_eq!(APPEAL_DOMAIN, b"developing-today/id-safety-appeal/v1\0");
+    assert_eq!(APPEALS_FILE, "appeals.jsonl");
+    assert_eq!(MAX_APPEAL_DETAIL_BYTES, 2000);
+    assert_eq!(MAX_APPEAL_BYTES, 8 * 1024);
 }

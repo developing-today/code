@@ -3344,11 +3344,11 @@ function gameShelf(instantiate) {
 // One explicit device save per app version with the guest snapshot, seats
 // and board opponent. Form drafts, the public discussion panel and publisher
 // identity never enter the save. The Midway edition keeps its own slots.
-function localProgress(instantiate) {
+function localProgress(instantiate, boardSeed = null) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
   if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
       id === "lending") return;
-  const slot = "id-progress/v1/"+id+"/"+meta.version;
+  const slot = "id-progress/v1/"+id+"/"+meta.version+(boardSeed===null?"":"/deal-"+boardSeed);
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
   let stored = null, transient = false;
@@ -3980,7 +3980,9 @@ async function start() {
   const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;
+  const seedQuery = new URL(location.href).searchParams.get("seed");
+  const challenge = (game || boardGames.has(id) || id==="asteroids") && !edition &&
+    /^\d{1,16}$/.test(seedQuery ?? "") ? seedQuery : null;
   const replay=id==="pacifism" && !edition ? pacifismReplay(new URL(location.href)) : undefined;
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
@@ -4088,7 +4090,7 @@ async function start() {
     });
   }
   if (!game && !cabinet) {
-    if (!portable.has(id)) localProgress(instantiate);
+    if (!portable.has(id)) localProgress(instantiate, boardGames.has(id)?challenge:null);
     else installSaves(meta,{
       storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
