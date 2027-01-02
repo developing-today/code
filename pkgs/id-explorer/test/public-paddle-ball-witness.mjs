@@ -1,9 +1,14 @@
 // Read-only public guest browser witness. No production account or score writes.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { parseArgs, allowed } from "./public-player-interactions.mjs";
 const id="paddle-ball", origin="https://id-launchpad.developing-today.workers.dev";
-const version=parseArgs(process.argv.slice(2));
+const args=process.argv.slice(2);
+const candidate=args[0]==="--candidate";
+if(candidate) args.shift();
+const version=parseArgs(args);
+const overlay=candidate?await readFile(new URL("../player/club/retro.mjs",import.meta.url)):null;
 const wasmUrl=origin+"/try/player/apps/"+id+"-web.wasm";
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 const get=async path=>{
@@ -23,10 +28,15 @@ try {
     const context=await browser.newContext({viewport:{width,height:844},hasTouch:width===390,serviceWorkers:"block"});
     const errors=[],denied=[];
     try {
+      let overlayLoads=0;
       await context.route("**/*",async route=>{
         const req=route.request();
         if(!allowed(req.method(),req.url())){
           denied.push({method:req.method(),path:new URL(req.url()).pathname});return route.abort();
+        }
+        if (overlay && new URL(req.url()).pathname==="/try/player/club/retro.mjs") {
+          overlayLoads++;
+          return route.fulfill({status:200,contentType:"text/javascript",body:overlay});
         }
         return route.continue();
       });
@@ -47,7 +57,11 @@ try {
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"viewport overflow");
       };
       const records=async()=>JSON.parse(await page.textContent("#records"));
-      const grid=async()=> (await page.textContent("#surface .plain-pre")).split("\n");
+      const grid=async()=>{
+        const rows=(await page.textContent("#surface .plain-pre")).split("\n").filter(row=>/^[ #:O]{40}$/.test(row));
+        assert.equal(rows.length,20,"actual court has exactly twenty rows");
+        return rows;
+      };
       const tapCourt=async(i,j)=>{
         const position=await board.evaluate((el,[i,j])=>{
           const r=el.getBoundingClientRect(),u=Math.min(r.width/480,r.height/288);
@@ -64,9 +78,13 @@ try {
       await tapCourt(5,2);
       await tapCourt(32,18);
       const placed=await grid();
-      assert.equal(placed[1][1],"#","left paddle reaches top");
-      assert.equal(placed[20][38],"#","right paddle reaches bottom");
+      assert.equal(placed[0][1],"#","left paddle reaches top");
+      assert.equal(placed[19][38],"#","right paddle reaches bottom");
       assert.equal((await records()).ticks,0,"pointer input does not advance clock");
+      const figures=await board.evaluate(el=>el.midwayFigures.filter(f=>f.kind==="actor").map(f=>[f.value,f.x,f.y]));
+      const ball=placed.flatMap((row,y)=>[...row].flatMap((c,x)=>c==="O"?[[x,y]]:[]));
+      assert.equal(ball.length,1);
+      assert.deepEqual(figures,[["A",27.25,60],["B",452.75,252],["ball",10+(ball[0][0]+.5)*11.5,36+(ball[0][1]+.5)*12]],"painted actors match the guest court");
       await activate(step);
       const stepped=await records();
       assert.equal(stepped.ticks,1,"manual step advances exactly once");
@@ -87,9 +105,10 @@ try {
       await activate(step);
       assert.equal((await records()).ticks,frozen.ticks+1,"step resumes from exact saved tick");
       assert.deepEqual(errors,[]);
+      assert.ok(candidate ? overlayLoads>=2 : overlayLoads===0,"candidate overlay scope");
       await exact();
       console.log(JSON.stringify({id,version,width,wasmSha256:entry.wasmSha256,ticks:frozen.ticks,localReload:true,blockedRequests:denied}));
     } finally {await context.close();}
   }
 } finally {await browser.close();}
-console.log("PUBLIC_PADDLE_BALL_BROWSER_OK",2);
+console.log(candidate?"CANDIDATE_PADDLE_BALL_BROWSER_OK":"PUBLIC_PADDLE_BALL_BROWSER_OK",2);
