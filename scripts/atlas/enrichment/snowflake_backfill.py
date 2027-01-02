@@ -343,6 +343,23 @@ def write_batch(db: Turso, rows: list[dict], vecs: list[bytes]) -> None:
         raise RuntimeError(f"read-back mismatch: {got}")
 
 
+def group_rows(rows: list[dict], max_group: int,
+               token_budget: int = 16384) -> list[list[dict]]:
+    """Length-sorted groups; est. padded tokens (chars/4) bounded."""
+    ordered = sorted(rows, key=lambda r: len(r["text"] or ""))
+    groups, cur = [], []
+    for row in ordered:
+        est_tokens = max(1, len(row["text"] or "") // 4)
+        if cur and (len(cur) >= max_group
+                    or est_tokens * (len(cur) + 1) > token_budget):
+            groups.append(cur)
+            cur = []
+        cur.append(row)
+    if cur:
+        groups.append(cur)
+    return groups
+
+
 def run(args) -> int:
     shards = [s for s in (args.shards or SHARDS)
               if not s.startswith("atlas-core-secret")]
@@ -359,30 +376,32 @@ def run(args) -> int:
                           "vec_pending": counts.get("ledger", {}).get(
                               "vec_pending", 0)}), flush=True)
         while embedded < args.max_chunks:
-            limit = min(args.batch_size, args.max_chunks - embedded)
+            limit = min(512, args.max_chunks - embedded)
             rows = lease(db, limit, args.include_sensitive_local)
             if not rows:
                 break
             if embedder is None:
                 embedder = Embedder(args.model_dir)
-            # Length-sort inside the batch to cut padding waste; the
-            # corpus contract makes vectors batch-composition invariant.
-            order = sorted(range(len(rows)),
-                           key=lambda i: len(rows[i]["text"] or ""))
-            texts = [(rows[i]["text"] or " ") for i in order]
-            vecs_sorted = embedder.embed(texts)
-            vecs: list[bytes] = [b""] * len(rows)
-            for pos, idx in enumerate(order):
-                vecs[idx] = vecs_sorted[pos]
+            # Length-sort the lease and group under a padded-token
+            # budget: padding waste and activation memory stay bounded
+            # while short chunks batch wide. The corpus contract makes
+            # vectors batch-composition invariant (Gate A).
+            for group in group_rows(rows, args.batch_size):
+                texts = [(r["text"] or " ") for r in group]
+                vecs = embedder.embed(texts)
+                if args.dry_run:
+                    print(json.dumps({"shard": name,
+                                      "dry_run_batch": len(group)}),
+                          flush=True)
+                    embedded += len(group)
+                    break
+                write_batch(db, group, vecs)
+                embedded += len(group)
+                print(json.dumps({"shard": name,
+                                  "embedded_batch": len(group),
+                                  "embedded_total": embedded}), flush=True)
             if args.dry_run:
-                print(json.dumps({"shard": name, "dry_run_batch": len(rows)}),
-                      flush=True)
-                embedded += len(rows)
                 break
-            write_batch(db, rows, vecs)
-            embedded += len(rows)
-            print(json.dumps({"shard": name, "embedded_batch": len(rows),
-                              "embedded_total": embedded}), flush=True)
     print(json.dumps({"run_embedded": embedded,
                       "run_max_chunks": args.max_chunks,
                       "dry_run": args.dry_run,
@@ -397,8 +416,8 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=["census", "run"])
     p.add_argument("--max-chunks", type=int, default=2000,
                    help="hard cap on chunks embedded this run")
-    p.add_argument("--batch-size", type=int, default=8,
-                   help="texts per ONNX batch (1..128)")
+    p.add_argument("--batch-size", type=int, default=32,
+                   help="max texts per ONNX batch (1..128)")
     p.add_argument("--model-dir",
                    default=os.environ.get(
                        "ATLAS_MODEL_DIR",

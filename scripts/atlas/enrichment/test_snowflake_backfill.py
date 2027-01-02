@@ -97,6 +97,19 @@ class TestLeaseAndCounts(unittest.TestCase):
         self.assertEqual(sb.lease(self.db, 10, False), [])
 
 
+class TestGrouping(unittest.TestCase):
+    def test_token_budget_and_cap(self):
+        rows = [{"id": i, "text": "x" * n}
+                for i, n in enumerate([40, 4000, 80, 6000, 120] * 20)]
+        groups = sb.group_rows(rows, max_group=32)
+        self.assertEqual(sum(len(g) for g in groups), len(rows))
+        for g in groups:
+            self.assertLessEqual(len(g), 32)
+            longest = max(len(r["text"]) for r in g)
+            if len(g) > 1:
+                self.assertLessEqual(longest // 4 * len(g), 16384)
+
+
 class TestPinnedModel(unittest.TestCase):
     def test_pinned_identity(self):
         self.assertEqual(sb.MODEL_REV,
