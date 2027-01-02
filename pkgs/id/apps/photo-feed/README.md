@@ -1,4 +1,4 @@
-# Photo Feed Photo Feed
+# Photo Feed
 
 Multi-platform Roc photo & media feed (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 
@@ -20,7 +20,7 @@ Declared in `app.toml` and `core/App.roc`:
 - **Identity & genres:** `id = "photo-feed"`, `name = "Photo Feed"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program & web interface:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/photo-feed"`), `wasm_bundle = "web/photo-feed-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
-- **Purity, permissions & wants:** `app.toml:22-23` declares `purity = "impure"`, `permissions = ["media.put"]`; `core/App.roc:865-871` emits `wants = |model| if model.local_only { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"media\"],\"requests\":[]}" }` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `media` events unless launched in offline preview mode, without yet emitting `media.put` requests) and defines 18 inline `expect` tests (feed, MIME/size refusal, snapshot, arcade win and lose playthroughs via buttons/text, hint/next/lab, mid-challenge snapshot + legacy IG1 restore, idle preservation, plus regressions for hint debt/withheld reveal, seed rotation + seed snapshot, state-aware button labels/case-insensitive commands/rotated restart, tampered-snapshot/grade-band handling, junk-input zero-change, debt surviving restart/quit/restore with the hint cap, eased loss + revealed-answer non-replay, and byte-identical default/legacy encodes with reachable-state snapshot bounds)
+- **Purity, permissions & wants:** `app.toml:22-23` declares `purity = "impure"`, `permissions = ["media", "blob.put"]`; `core/App.roc:883-892` wraps `id_raw_wants` with `OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))` and emits `{"v":1,"subscribe":[],"requests":[]}` when `model.local_only` is true or `{"v":1,"subscribe":["media"],"requests":[]}` in live mode per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `media` events unless launched in offline preview mode, without emitting `blob.put` requests) and defines 20 inline `expect` tests (`L1118-1571`; `records` `L894-900`, `snapshot` `L915-928`, `restore` `L930-931`) (feed, MIME/size refusal, snapshot, arcade win and lose playthroughs via buttons/text, hint/next/lab, mid-challenge snapshot + legacy IG1 restore, idle preservation, plus regressions for hint debt/withheld reveal, seed rotation + seed snapshot, state-aware button labels/case-insensitive commands/rotated restart, tampered-snapshot/grade-band handling, junk-input zero-change, debt surviving restart/quit/restore with the hint cap, eased loss + revealed-answer non-replay, and byte-identical default/legacy encodes with reachable-state snapshot bounds)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are standalone build scripts (invoking `roc build`, `wasm-opt`/`wasm-tools`, and `wasm-size-budget.sh` directly rather than `build-midway.sh`).
 
 From the repository root inside the pinned `pkgs/id` Nix development shell:
@@ -40,25 +40,26 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app photo-feed
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`, `core/App.roc:130-140`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program`, `core/App.roc:135-145`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`, `core/App.roc:130-140`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:135-145`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`, `core/App.roc:142-147`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:147-152`) targeting the native `x64musl` and `arm64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capabilities (`core/App.roc:865-871`)**: emits
+- **Wants & capabilities (`core/App.roc:883-892`)**: wraps `id_raw_wants` with
+  `OptionalCap.filter_wants_caps` and emits
   `{"v":1,"subscribe":[],"requests":[]}` when `model.local_only` is true (offline preview seed `18446744073709551615`),
   otherwise `{"v":1,"subscribe":["media"],"requests":[]}` per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md);
-  `app.toml:22-23` declares `purity = "impure"` and `permissions = ["media.put"]`
-  (currently subscribing to `media` without emitting `media.put` requests).
+  `app.toml:22-23` declares `purity = "impure"` and `permissions = ["media", "blob.put"]`
+  (currently subscribing to `media` without emitting `blob.put` requests).
 
 ## Offline preview
 
