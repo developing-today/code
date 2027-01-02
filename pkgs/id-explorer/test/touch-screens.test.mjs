@@ -441,9 +441,10 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
   let nextId = 1;
   const timeouts = new Map();
   const intervals = new Map();
-  const fakeSetTimeout = fn => { const id = nextId++; timeouts.set(id, fn); return id; };
+  const timeoutDelays = [], intervalDelays = [];
+  const fakeSetTimeout = (fn, ms) => { const id = nextId++; timeouts.set(id, fn); timeoutDelays.push(ms); return id; };
   const fakeClearTimeout = id => { timeouts.delete(id); };
-  const fakeSetInterval = fn => { const id = nextId++; intervals.set(id, fn); return id; };
+  const fakeSetInterval = (fn, ms) => { const id = nextId++; intervals.set(id, fn); intervalDelays.push(ms); return id; };
   const fakeClearInterval = id => { intervals.delete(id); };
 
   const win = {
@@ -686,6 +687,54 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
     touch.stop();
     assert.equal(intervals.size, 0);
     surface.remove();
+  }
+
+  // Tetromino Well: explicit horizontal DAS 210ms and ARR 160ms,
+  // with rotation/drop edge-triggered and no timer after release/pause.
+  {
+    setPadStyle("dpad");
+    const records = { phase:"in_progress", topped_out:false, paused:false, score:0, lines:0, current_piece:"T", next_three:["I","O","S"] };
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const sent=[];
+    const touch=createTouch("tetromino-well",{send:c=>sent.push(c),active:()=>true});
+    const text=Array.from({length:20},(_,i)=>`${i+1}|..........|`).join("\n");
+    touch.paint(surface,records,text);
+    const root=surface.childNodes[0];
+    const button=name=>surface.querySelectorAll("button").find(b=>b.getAttribute("aria-label")===name);
+    const left=button("Left"), up=button("Up"), down=button("Down");
+    assert.ok(left&&up&&down);
+    timeouts.clear(); intervals.clear(); timeoutDelays.length=0; intervalDelays.length=0;
+    root.dispatchEvent(ptr("pointerdown",{target:left,pointerId:1}));
+    assert.deepEqual(sent,[["a"]]);
+    assert.equal(timeoutDelays.at(-1),210);
+    for(const [id,fn] of [...timeouts]) {timeouts.delete(id);fn();}
+    assert.deepEqual(sent,[["a"],["a"]],"first repeat at DAS, not DAS+ARR");
+    assert.equal(intervalDelays.at(-1),160);
+    for(const fn of [...intervals.values()]) fn();
+    assert.deepEqual(sent,[["a"],["a"],["a"]]);
+    root.dispatchEvent(ptr("pointerup",{target:left,pointerId:1}));
+    root.dispatchEvent(ptr("click",{target:left,detail:1}));
+    assert.equal(intervals.size,0);
+    assert.equal(sent.length,3,"no compatible-click extra command");
+    for(const [b,command] of [[up,"q"],[down,"drop"]]) {
+      // The renderer may already have a 180ms refused-command notice
+      // pending. A nonrepeat press must not add another timeout or interval.
+      const pending = [...timeouts.keys()];
+      const count = sent.length;
+      root.dispatchEvent(ptr("pointerdown",{target:b,pointerId:2}));
+      assert.deepEqual([...timeouts.keys()],pending,"rotation/drop never arms a hold timeout");
+      assert.equal(intervals.size,0);
+      assert.equal(sent.length,count,"edge action waits for compatible click");
+      root.dispatchEvent(ptr("pointerup",{target:b,pointerId:2}));
+      root.dispatchEvent(ptr("click",{target:b,detail:1}));
+      assert.equal(sent.length,count+1);
+      assert.deepEqual(sent.at(-1),[command]);
+    }
+    assert.equal(sent.length,5);
+    touch.paint(surface,{...records,paused:true},text);
+    assert.ok(!button("Left")&&!button("Down"),"paused well has no repeated movement target");
+    touch.stop(); surface.remove();
   }
 
   // 4. Sparse arrays, null/non-string row entries, and null board in tileAt/drawTiles never throw or produce NaN
