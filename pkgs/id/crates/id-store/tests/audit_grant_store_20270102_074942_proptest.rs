@@ -260,7 +260,9 @@ proptest! {
         let update_res = store.update(owner, |set| {
             set.insert_root(read_grant(&grant_name, foreign_issuer, reader, obj_byte))
         });
-        prop_assert!(matches!(update_res, Err(GrantStoreError::ForeignRoot { .. })));
+        let update_is_foreign_root =
+            matches!(update_res, Err(GrantStoreError::ForeignRoot { .. }));
+        prop_assert!(update_is_foreign_root);
 
         let Ok(after) = store.load(owner) else {
             return Err(TestCaseError::fail("load after foreign root rejection failed"));

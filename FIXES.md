@@ -4730,3 +4730,52 @@ No local cargo run (CI verifies).
   `LifecycleError::AlreadyEnrolled` (`b01_key_lifecycle.rs:175-192`),
   and `active_generations_at` collects generations whose window covers
   `at` (`b01_key_lifecycle.rs:331-337`), so `[1]` at the enroll time.
+
+## Drive fix-forward lane B — set fix12b48-id-store-1 (PR #37202)
+
+Verify run 53282016126 (tag r48store1v1): both stems `TEST_RC=101`
+(1 compile error each, no test ran); `CLIPPY_RC_id-store=101` stopped
+in dependencies — `id-grants` (lib) `clippy::redundant_feature_names`
+("test-support" feature, baseline #35382) and `id-core` (lib) 8 errors
+in `cbor_date.rs` / `qr.rs` — pre-existing baseline, not fixed here per
+lane scope, and clippy never reached these test files. Test-side fix
+only; no production code changed, no public API widened, no assertion
+weakened. No local cargo run (CI verifies).
+
+- **audit_grant_store_20270102_074942_proptest** (test :263):
+  `error: invalid format string: expected \`}\`, found \`.\`` — `prop_assert!`
+  stringifies its expression into a format string, so the struct-pattern
+  rest `ForeignRoot { .. }` inside it does not parse. Fix: hoist the
+  `matches!` into `let update_is_foreign_root = …;` (same pattern as the
+  `save_matches` / `is_duplicate_refusal` hoists already in this file)
+  and `prop_assert!(update_is_foreign_root)`. Production premise
+  unchanged: `ForeignRoot { owner, grant }`
+  (`pkgs/id/crates/id-store/src/grant_store.rs:64-70`, Display
+  grant_store.rs:85-88 naming owner and grant); `save` writes via
+  `write_set` in one transaction (grant_store.rs:166-171) and `update`
+  applies the change then `write_set` before commit, early return
+  dropping the transaction uncommitted (grant_store.rs:181-201);
+  `check_roots` refuses a root (`parent.is_none()`) whose issuer is not
+  the owner with exactly that variant (grant_store.rs:224-236), so a
+  foreign root inserted through `update` is refused and the stored row
+  is left as it was.
+- **audit_removal_visibility_20270102_064752_proptest** (test :97):
+  `error[E0382]: borrow of partially moved value: rec` —
+  `prop_assert_eq!(rec.content_id, content_id)` moves the `String`
+  field out of `rec`, then `rec.visibility()` at :102 borrows the
+  partially moved record. Fix: borrow both sides,
+  `prop_assert_eq!(&rec.content_id, &content_id)`; assertion unchanged.
+  Production premise unchanged: `content_id: String`
+  (`pkgs/id/crates/id-store/src/removal_visibility.rs:68-70`), `kept`
+  sets `concurrent_with_removal: true` and `hide: None`
+  (removal_visibility.rs:89-101), so `visibility()` — `Hidden` exactly
+  when concurrent and a hide directive is present
+  (removal_visibility.rs:109-115) — is `Visible` and `is_visible()`
+  (removal_visibility.rs:118-120) is true, as asserted.
+
+Own-path clippy audited by hand for both files (clippy never reached
+them): no `unwrap`/`expect`/`panic`, no `as` casts, no other
+`prop_assert!` brace/format hazards (the remaining struct-pattern
+`matches!` uses are already hoisted into bindings), and no other
+move-then-borrow sites (other `prop_assert_eq!` moves are last uses or
+already borrowed).
