@@ -19,9 +19,11 @@ use id_caps::conformance_kit::run_core_conformance_kit;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{RESERVED_EXTENSIONS, validate_platform_declaration};
 use id_caps::session_synth::platforms::{
-    BuiltinSurface, all_builtin_surface_declarations, cli_terminal_platform_declaration,
-    default_surface_identity, gemini_surface_platform_declaration, gopher_platform_declaration,
-    platform_aliases_match, verify_all_builtin_surfaces_conformance, web_html_platform_declaration,
+    BuiltinSurface, all_builtin_surface_declarations, android_platform_declaration,
+    bevy_platform_declaration, cli_terminal_platform_declaration, default_surface_identity,
+    gemini_surface_platform_declaration, godot_platform_declaration, gopher_platform_declaration,
+    hw_shell_platform_declaration, native_desktop_platform_declaration, platform_aliases_match,
+    verify_all_builtin_surfaces_conformance, web_html_platform_declaration,
     web_wasm_platform_declaration, world_session_platform_declaration,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
@@ -204,6 +206,13 @@ proptest! {
             BuiltinSurface::Gemini => gemini_surface_platform_declaration(id, epoch, issued_at),
             BuiltinSurface::Gopher => gopher_platform_declaration(id, epoch, issued_at),
             BuiltinSurface::WorldSession => world_session_platform_declaration(id, epoch, issued_at),
+            BuiltinSurface::Bevy => bevy_platform_declaration(id, epoch, issued_at),
+            BuiltinSurface::Godot => godot_platform_declaration(id, epoch, issued_at),
+            BuiltinSurface::Android => android_platform_declaration(id, epoch, issued_at),
+            BuiltinSurface::HwShell => hw_shell_platform_declaration(id, epoch, issued_at),
+            BuiltinSurface::NativeDesktop => {
+                native_desktop_platform_declaration(id, epoch, issued_at)
+            }
         };
         prop_assert_eq!(dispatched, direct);
     }
