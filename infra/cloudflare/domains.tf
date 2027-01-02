@@ -5,8 +5,9 @@
 # DNS by: (1) adding its zone + records to this root (import blocks
 # for anything already live), (2) flipping nameservers at Porkbun,
 # (3) adding it to var.cloudflare_managed_domains in the same PR.
-# Registrar stays Porkbun unless Drew rules otherwise per domain.
-# LLC set source list: infra/dns/domains.txt (keep the two in sync).
+# Registrar stays Porkbun: Drew ruled 2027-01-02 "just move dns
+# not reg", superseding the registrar-transfer go in #37260.
+# Source list: infra/dns/domains.txt (keep the two in sync).
 #
 # Personal set: Drew ruled 2027-01-02 "do personal too" (DNS only,
 # registrar Porkbun). The 8 personal domains are live as zones in
@@ -111,5 +112,12 @@ output "dns_migration_status" {
     remaining              = sort(setsubtract(local.porkbun_domains, var.cloudflare_managed_domains))
     personal_pending_split = sort(local.personal_porkbun_domains)
     personal_account_set   = var.personal_cloudflare_account_id != ""
+  }
+}
+
+output "registrar_status" {
+  description = "Registrar stays Porkbun for every domain (Drew 2027-01-02: DNS only, not registrar; supersedes #37260)."
+  value = {
+    stays_porkbun = sort(local.porkbun_domains)
   }
 }

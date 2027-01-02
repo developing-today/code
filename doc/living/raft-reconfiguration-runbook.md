@@ -141,6 +141,6 @@ disjoint-majority failure this runbook exists to prevent.
 
 This living runbook does not define its own cron trigger or systemd timer. Repository-wide documentation and build validation workflows that cover `doc/living/` and consensus-backed packages are tracked in Surface 4 of the canonical [Fleet Schedule Registry](../fleet-schedule-registry.md):
 
-- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — scheduled daily at `17 7 * * *` (07:17 UTC).
+- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) — triggered on `push` to `main`, scheduled daily at `17 7 * * *` (07:17 UTC), and `workflow_dispatch`.
 - [`code-book-docs.yml`](../../.github/workflows/code-book-docs.yml) — triggered on `push` to `main`, scheduled daily at `17 7 * * *` (07:17 UTC), and `workflow_dispatch`.
 - [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) — scheduled daily at `17 8 * * *` (08:17 UTC).
