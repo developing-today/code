@@ -32,7 +32,7 @@ None. All 8 checked claims across these 4 research chapters hold against `HEAD` 
 Recurring ID documentation, check, and drift-census jobs adjacent to this docs-vs-code drift audit slice are tracked in [doc/fleet-schedule-registry.md](../../fleet-schedule-registry.md):
 
 - **Surface 4 (GitHub Actions schedules):**
-  - `id-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `id-docs.yml` (`pull_request`, `push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
   - `id-check.yml` (`41 8 * * *` daily UTC + `workflow_dispatch`).
   - `code-book-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `drift-census.yml` (`17 8 * * *` daily UTC + `workflow_dispatch`).

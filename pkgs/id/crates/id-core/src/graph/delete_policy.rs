@@ -6,8 +6,10 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(test)]
 use p2panda_core::SigningKey;
 
+#[cfg(test)]
 use super::deletion::{DeletionError, DeletionStateMachine, TransitionOutcome};
 
 /// Authority that signed the clear marker a server policy evaluates.
@@ -66,6 +68,7 @@ pub fn authorizes_clear_delete(
 ///
 /// Missing policies, unconfigured authorities, and markers inside their
 /// grace period are deferred without changing state or appending evidence.
+#[cfg(test)]
 pub(crate) fn apply_clear_policy(
     state: &mut DeletionStateMachine,
     actor: &str,

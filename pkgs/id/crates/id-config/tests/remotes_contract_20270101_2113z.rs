@@ -41,8 +41,14 @@ fn fanout_remote_predicates_match_configured_fields() {
 fn effective_timeout_ms_follows_three_tier_fallback_and_clamps_to_deadline() {
     // Tier 1: remote timeout_ms wins over peer and default, clamped to deadline.
     let explicit = remote("peer-a", 0, false, Some(2_000), None);
-    assert_eq!(explicit.effective_timeout_ms(Some(500), 1_000, 5_000), 2_000);
-    assert_eq!(explicit.effective_timeout_ms(Some(500), 1_000, 1_200), 1_200);
+    assert_eq!(
+        explicit.effective_timeout_ms(Some(500), 1_000, 5_000),
+        2_000
+    );
+    assert_eq!(
+        explicit.effective_timeout_ms(Some(500), 1_000, 1_200),
+        1_200
+    );
     assert_eq!(explicit.effective_timeout_ms(None, 300, 2_000), 2_000);
 
     // Tier 2: peer timeout_ms wins when remote omits timeout_ms.

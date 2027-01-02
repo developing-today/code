@@ -26,21 +26,21 @@ Source: [Eigen vs. BLAS/LAPACK, AMD Zen 5](https://libeigen.gitlab.io/benchmarks
 
 ### Quantitative Results
 
-| Operation / Regime | Eigen (`5.0.1-dev`) | OpenBLAS `0.3.32` | AMD AOCL `5.2.0` | Intel oneMKL `2025.3` | Notes / Takeaway |
-| --- | --- | --- | --- | --- | --- |
-| `GEMM` (`n = 1024`, double / float) | **149 / 307 GFLOP/s** | 122 / 287 GFLOP/s | 93 / 284 GFLOP/s | 68 / 135 GFLOP/s | Eigen leads double at `n=1024`; oneMKL hits generic non-AVX-512 AMD path |
-| `DOT` double call overhead (`n = 2`) | **0.52 ns/call** | 3.9 ns/call | 8.7 ns/call | 4.2 ns/call | Inlined Eigen avoids ~7.5–16.7× dynamic BLAS call overhead |
-| `AXPY` double (`n = 2..32`) | 3.0–4.3 ns floor (0.8–1.5 ns cycling 64 vecs) | — | — | — | Store-forwarding / latency floor at tiny sizes |
-| `NRM2` (`stableNorm()` vs `?nrm2`, double) | **2.0–5.1× OpenBLAS**, **4.0–10.5× oneMKL** (`n > 16`) | ~5.0 GFLOP/s | Vectorized (Eigen `0.96–2.9×`) | ~2.5 GFLOP/s | `NORM` (`x.norm()`, not overflow-safe) is `6.5–44×` OpenBLAS/oneMKL |
-| Small `GEMM` double (`n ≤ 16` geomean) | Baseline (1.0×) | **1.48× slower** | **2.87× slower** | **3.78× slower** | Register-blocked inline paths dominate tiny matrices |
-| Medium-small `GEMM` double (`n = 24–128`) | 126–153 GFLOP/s | Eigen `1.03×` | Eigen `1.02×` | Eigen `2.50×` | Convergence with tuned OpenBLAS/AOCL |
-| `SYTRF` (Bunch-Kaufman, double, `n > 16`) | **1.04–2.41× faster** | — | — | — | Beats all three BLAS/LAPACK arms |
-| `PSTRF` (`LDLT` vs `?pstrf`, double, `n > 16`) | **1.16–2.47× faster** | — | — | — | Consistent lead across tested sizes |
-| `GELS` (double) | **0.96–2.95×** | — | — | — | Broad parity-to-lead |
-| `TRMM` (double, `m = 1536..4096`) | 113–123 GFLOP/s | Eigen `0.98–1.06×` | Eigen `0.88–0.92×` | — | Order `2–4` is `2.2–3.7×` OpenBLAS |
-| Single-RHS `GETRS` / `POTRS` (double) | **1.03–2.52×** / **1.1–5.95×** | — | — | — | Strong advantage for small/single-RHS solves |
-| `GEEV` (double, `n = 192–1024`) | 12.7 GFLOP/s (`n=1024`) | **36.6 GFLOP/s** | — | — | Eigen trails (`0.58–0.81×`) |
-| `GEQP3` (double, `4096×4096`) | 6.0 GFLOP/s | **13.9 GFLOP/s** | **14.1 GFLOP/s** | — | Eigen trails (`0.43×`) |
+| Operation / Regime                             | Eigen (`5.0.1-dev`)                                    | OpenBLAS `0.3.32`  | AMD AOCL `5.2.0`               | Intel oneMKL `2025.3` | Notes / Takeaway                                                         |
+| ---------------------------------------------- | ------------------------------------------------------ | ------------------ | ------------------------------ | --------------------- | ------------------------------------------------------------------------ |
+| `GEMM` (`n = 1024`, double / float)            | **149 / 307 GFLOP/s**                                  | 122 / 287 GFLOP/s  | 93 / 284 GFLOP/s               | 68 / 135 GFLOP/s      | Eigen leads double at `n=1024`; oneMKL hits generic non-AVX-512 AMD path |
+| `DOT` double call overhead (`n = 2`)           | **0.52 ns/call**                                       | 3.9 ns/call        | 8.7 ns/call                    | 4.2 ns/call           | Inlined Eigen avoids ~7.5–16.7× dynamic BLAS call overhead               |
+| `AXPY` double (`n = 2..32`)                    | 3.0–4.3 ns floor (0.8–1.5 ns cycling 64 vecs)          | —                  | —                              | —                     | Store-forwarding / latency floor at tiny sizes                           |
+| `NRM2` (`stableNorm()` vs `?nrm2`, double)     | **2.0–5.1× OpenBLAS**, **4.0–10.5× oneMKL** (`n > 16`) | ~5.0 GFLOP/s       | Vectorized (Eigen `0.96–2.9×`) | ~2.5 GFLOP/s          | `NORM` (`x.norm()`, not overflow-safe) is `6.5–44×` OpenBLAS/oneMKL      |
+| Small `GEMM` double (`n ≤ 16` geomean)         | Baseline (1.0×)                                        | **1.48× slower**   | **2.87× slower**               | **3.78× slower**      | Register-blocked inline paths dominate tiny matrices                     |
+| Medium-small `GEMM` double (`n = 24–128`)      | 126–153 GFLOP/s                                        | Eigen `1.03×`      | Eigen `1.02×`                  | Eigen `2.50×`         | Convergence with tuned OpenBLAS/AOCL                                     |
+| `SYTRF` (Bunch-Kaufman, double, `n > 16`)      | **1.04–2.41× faster**                                  | —                  | —                              | —                     | Beats all three BLAS/LAPACK arms                                         |
+| `PSTRF` (`LDLT` vs `?pstrf`, double, `n > 16`) | **1.16–2.47× faster**                                  | —                  | —                              | —                     | Consistent lead across tested sizes                                      |
+| `GELS` (double)                                | **0.96–2.95×**                                         | —                  | —                              | —                     | Broad parity-to-lead                                                     |
+| `TRMM` (double, `m = 1536..4096`)              | 113–123 GFLOP/s                                        | Eigen `0.98–1.06×` | Eigen `0.88–0.92×`             | —                     | Order `2–4` is `2.2–3.7×` OpenBLAS                                       |
+| Single-RHS `GETRS` / `POTRS` (double)          | **1.03–2.52×** / **1.1–5.95×**                         | —                  | —                              | —                     | Strong advantage for small/single-RHS solves                             |
+| `GEEV` (double, `n = 192–1024`)                | 12.7 GFLOP/s (`n=1024`)                                | **36.6 GFLOP/s**   | —                              | —                     | Eigen trails (`0.58–0.81×`)                                              |
+| `GEQP3` (double, `4096×4096`)                  | 6.0 GFLOP/s                                            | **13.9 GFLOP/s**   | **14.1 GFLOP/s**               | —                     | Eigen trails (`0.43×`)                                                   |
 
 ### Key ABI & Performance Engineering Findings
 

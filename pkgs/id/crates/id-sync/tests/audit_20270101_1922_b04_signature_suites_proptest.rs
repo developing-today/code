@@ -1,13 +1,18 @@
 //! Property-based tests for federation slice `b04_signature_suites`.
 
-#[allow(dead_code, missing_docs, clippy::all, clippy::pedantic, clippy::nursery)]
+#[allow(
+    dead_code,
+    missing_docs,
+    clippy::all,
+    clippy::pedantic,
+    clippy::nursery
+)]
 #[path = "../src/federation/slices/b04_signature_suites.rs"]
 mod b04;
 
 use b04::{
-    known_suite, signing_preimage, SuiteRegistry, ED25519_PUBLIC_KEY_LEN,
-    ED25519_SIGNATURE_LEN, KNOWN_SUITES, SIGNATURE_DOMAIN_PREFIX,
-    SUITE_ED25519_DET_CBOR_V1,
+    ED25519_PUBLIC_KEY_LEN, ED25519_SIGNATURE_LEN, KNOWN_SUITES, SIGNATURE_DOMAIN_PREFIX,
+    SUITE_ED25519_DET_CBOR_V1, SuiteRegistry, known_suite, signing_preimage,
 };
 use proptest::prelude::*;
 

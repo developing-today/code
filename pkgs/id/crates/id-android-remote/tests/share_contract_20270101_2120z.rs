@@ -61,7 +61,13 @@ fn share_frame_rejects_invalid_names_lifetimes_and_overflow() {
     assert!(share_frame(ShareKind::Watch, "Ada\nLovelace", 1, 0).is_err());
     assert!(share_frame(ShareKind::Watch, "Ada\tLovelace", 1, 0).is_err());
     assert!(
-        share_frame(ShareKind::Watch, &"x".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err()
+        share_frame(
+            ShareKind::Watch,
+            &"x".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
     );
     assert!(share_frame(ShareKind::Play, "Ada", 0, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", MAX_SHARE_HOURS + 1, 0).is_err());
@@ -85,7 +91,10 @@ fn shared_capability_parses_invite_and_rejects_malformed_frames() -> Result<(), 
     );
 
     assert!(shared_capability(&json!({"type": "pong"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "G"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "G"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "cap"})).is_err());
     Ok(())
 }

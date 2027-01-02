@@ -86,10 +86,8 @@ fn outcome_strategy() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (100u16..600u16, "[a-z0-9 ]{0,16}").prop_map(|(status, message)| SinkOutcome::Refused {
-            status,
-            message,
-        }),
+        (100u16..600u16, "[a-z0-9 ]{0,16}")
+            .prop_map(|(status, message)| SinkOutcome::Refused { status, message }),
         "[a-z0-9 ]{0,16}".prop_map(|error| SinkOutcome::Unreachable { error }),
     ]
 }
