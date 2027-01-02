@@ -405,6 +405,14 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     ],
   },
   {
+    // #35226/#37138: hosted Atlas ingestion publish (shard-landing
+    // writer + GitHub estate leg). Reads only the Atlas Turso write
+    // token over OIDC; GitHub reads use the Actions token.
+    workflow: "atlas-ingestion.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-rw-token"],
+  },
+  {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
     // the internal-content Turso token and the Workers AI-capable
     // Cloudflare token over OIDC (both verified live 2027-01-02;
