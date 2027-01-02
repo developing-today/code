@@ -219,3 +219,72 @@ rerank?, queue_heavy?, venue_hits?, requestor?, sensitivity?}`
   browser > IP geo, all attached) ride the response; the trace is
   stored+embedded. `queue_heavy: true` auto-queues a held Colab
   batch (manual release only). Core/design: `pkgs/id-search/`.
+- **Streaming is the default client path.** `POST /search/venues/stream`
+  (ai:decision) returns `text/event-stream`; `POST /search/venues` also
+  streams when `stream: true` or the request `Accept`s
+  `text/event-stream`, while `stream:false` (or absent with no SSE
+  Accept) keeps the JSON response compatible. SSE events arrive in order
+  as stages complete: `start`, `preprocess`, `venue` (one per venue as it
+  completes, with status/hits and that venue's results), `global` (fused
+  result + global-usage weights + optional Luna rerank), `personal`
+  (per-user layer), `final` (full payload, same shape as the JSON
+  response plus `cache`/`personalization`). A failing venue is reported
+  in-band in its `venue` event and never kills the stream; auth/validation
+  errors (400/403) are returned as JSON before the stream starts.
+- **Personalization inputs** (all optional): `user_id` (or
+  `requestor.id`), `user_additions` (user preprocess additions appended
+  after global preprocess; the global stage sees both), and
+  `personalization {activity[], previous_result_ids[], clicked_ids[],
+history_ids[], global_weights{}}`. Pipeline: global preprocess + user
+  additions → global rerank → personalized rerank. The global stage
+  applies normalised public-usage weights at scale 0.02 **before** the
+  personal stage; the personal stage applies history/click/previous boosts
+  (slight, 7-day decayed) **after** the global rerank; optional
+  `personal_rerank: true` Luna-reorders the personal top-20 with a named
+  fallback. Every result carries a `provenance` signals array (venues plus
+  `global-usage`, `personal-history`, `previous-search`, `click` as
+  applicable) alongside the existing `venues`/`ranks`.
+- **Split cache** (METER KV, TTL ~300s, fail soft): a global entry keyed by
+  effective query+venues+limit+weights hash is shared by everyone; the
+  personal entry is keyed user+global key+history hash and cached per user.
+  Personal data never lives inside the global entry. Caching is used only
+  when the request is `isCacheable`, has no client `venue_hits`, and is not
+  sensitivity-blocked; the response/stream `final` carries
+  `cache:{global, personal}` = `hit|miss|bypass`.
+- **Activity + leaderboard**: `POST /search/activity` (ai:decision)
+  `{user_id, item_id, kind, value?, visibility?}` records an aggregate;
+  public by default feeds the global weights, private personalizes only its
+  owner and is excluded from global. Kinds: click, view, interaction,
+  playtime, score, replay, search, app_open. Variables decay on read (30-day
+  global / 7-day personal half-life, log1p value, per-kind weights). Owner's
+  search reads stored aggregates and merges inline personalization.
+  `GET /search/leaderboard` (ai:decision) returns the top public items from
+  global aggregates (bounded `limit`, max 100). Activity writes `503` with
+  a named error when METER KV is absent; searches fail soft.
+
+## Launchpad doc viewer backend (2027-01-02, #37583 / #37553)
+
+- `GET /api/doc?repo=<owner/name>&ref=<sha-or-ref>&path=<path>` — the
+  one unauthenticated route: public data only (Atlas public filter),
+  served from the unauthenticated GitHub API, so private/missing
+  repos and paths are a plain 404 JSON. Optional `GITHUB_TOKEN`
+  secret raises the GitHub rate limit only; visibility is checked
+  first and a private repo still 404s.
+- File → `{repo, ref, sha, path, text, license, language, size,
+  source, permalink, dynamic_main}` (`ref=main` resolves to `sha`;
+  permalink `/doc/<repo>/main/<sha>/<path>`, dynamic
+  `/doc/<repo>/main/<path>`, source = GitHub blob URL at the sha).
+  Dir → `{entries: [full paths], readme, license, source, ...}`.
+  This is the contract `pkgs/id-search/launchpad/web/app.js`
+  `maybeDocView()` consumes.
+- `license` is a best-effort expr tree (`["lic",id]` |
+  `["and",[...]]` | `["or",[...]]`, mirroring `id_search.licenses`)
+  from `LICENSE*`/`COPYING`/`NOTICE` files at the repo root and each
+  ancestor dir of the path: filename + content SPDX-ish detection
+  (Apache-2.0, MIT, BlueOak-1.0.0, …), AND of the distinct ids found,
+  `null` when none.
+- Guards: repo/ref/path validated (no `..` traversal), 1 MB size cap
+  (413), binary/non-UTF-8 refused (415), GitHub rate limit surfaced
+  as 429. Responses edge-cached (`s-maxage` 300 for moving refs,
+  86400 for sha-pinned) and GitHub fetches CF-cached, to protect the
+  unauthenticated GitHub budget.

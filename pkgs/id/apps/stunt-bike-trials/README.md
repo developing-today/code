@@ -16,19 +16,19 @@ Declared in `app.toml`:
 - `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/stunt-bike-trials-web.wasm"`
 - `purity`: `"impure"`, `permissions`: `["time.tick"]`
-- `wants`: returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `running` and `state == riding`, and `"{}"` otherwise.
+- `wants`: wraps `id_raw_wants` with `OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))` (`game/Game.roc:895-905`) and returns `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`80` ms on `"hard"`, `100` ms default, `120` ms on `"easy"`) while `running` and `state == riding`, and `"{}"` otherwise.
 
 ### Manifest (`app.toml`) Audit
 
-| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                           |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app.id` / `name` / `version`             | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0`                                                                   | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L956`, `L988`; `42` inline `expect` checks)                                           |
-| `app.primary_genre` / `genres`            | `arcade` / `["arcade", "simulation"]`                                                                                 | Matches arcade catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                               |
-| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:62-72`)                                                             |
-| `interfaces.web`                          | `mode = "adapter"`, `route = "/stunt-bike-trials"`                                                                    | [`web/main.roc`](web/main.roc) (`L15`) exposes `Game.program`; builds `web/stunt-bike-trials-web.wasm`                                                   |
-| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:73-78`); standalone build scripts in `program/`, `web/`, `stdio/` |
-| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                            |
-| `platforms.purity` / `permissions`        | `impure` / `["time.tick"]` (`app.toml:22-23`)                                                                         | Matches `wants` (`game/Game.roc:895-905`, via `OptionalCap.filter_wants_caps` wrapping `id_raw_wants`) subscribing to `time.tick:<ms>` (`80`/`100`/`120` by difficulty) while `running` and `state == riding`, else `"{}"`                              |
+| Field                                     | Declared in `app.toml`                                                                                                | Source & Contract Verification                                                                                                                                                                                             |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.id` / `name` / `version`             | `stunt-bike-trials` / `Stunt Bike Trials` / `0.1.0`                                                                   | Matches `app_id` in `records()` ([`game/Game.roc`](game/Game.roc) `L956`, `L988`; `42` inline `expect` checks)                                                                                                             |
+| `app.primary_genre` / `genres`            | `arcade` / `["arcade", "simulation"]`                                                                                 | Matches arcade catalog metadata in [`app.toml`](app.toml) (`app.toml:6-7`)                                                                                                                                                 |
+| `program.kind` / `source`                 | `roc-world` / `program/`                                                                                              | [`program/main.roc`](program/main.roc) (`L8`) exposes `Game.program` (`game/Game.roc:62-72`)                                                                                                                               |
+| `interfaces.web`                          | `mode = "adapter"`, `route = "/stunt-bike-trials"`                                                                    | [`web/main.roc`](web/main.roc) (`L15`) exposes `Game.program`; builds `web/stunt-bike-trials-web.wasm`                                                                                                                     |
+| `platforms.supported`                     | 8 targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) | [`stdio/main.roc`](stdio/main.roc) (`L8`) exposes `Game.stdio_program` (`game/Game.roc:73-78`); standalone build scripts in `program/`, `web/`, `stdio/`                                                                   |
+| `platforms.default_surface` / `line_mode` | `text` / `true`                                                                                                       | Text-first line-oriented command interface in `game/Game.roc`                                                                                                                                                              |
+| `platforms.purity` / `permissions`        | `impure` / `["time.tick"]` (`app.toml:22-23`)                                                                         | Matches `wants` (`game/Game.roc:895-905`, via `OptionalCap.filter_wants_caps` wrapping `id_raw_wants`) subscribing to `time.tick:<ms>` (`80`/`100`/`120` by difficulty) while `running` and `state == riding`, else `"{}"` |
 
 ## Controls
 
@@ -105,7 +105,7 @@ bounds the history (at most 20000 short entries) before replaying it from
 any command does not apply or the replayed history, time, or hash disagrees.
 `snapshot()` (`game/Game.roc:1038-1039`) wraps `snapshot_body(model)` with
 `HistorySave.with_note(..., "notice", model.notice)` so the current notice line
-is persisted alongside the replay body, and `restore()` (`L1012-1013`) preserves
+is persisted alongside the replay body, and `restore()` (`L1124`, wrapping `id_raw_restore` at `L1131`) preserves
 it via `HistorySave.keep_note(...)`; a rejected command leaves `snapshot_body`
 (seed, history, time, and hash) unchanged while updating the persisted `"notice"`.
 
@@ -154,9 +154,10 @@ independent JavaScript port after every command.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity**: `game/Game.roc:895-905` returns
-  `"{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` while
-  `model.running and model.state == riding` and `"{}"` otherwise (100 ms `time.tick`
+- **Wants & capability parity**: `game/Game.roc:895-905` wraps `id_raw_wants` with
+  `OptionalCap.filter_wants_caps` and returns
+  `"{\"v\":1,\"subscribe\":[\"time.tick:<ms>\"],\"requests\":[]}"` (`80`/`100`/`120` ms by difficulty) while
+  `model.running and model.state == riding` and `"{}"` otherwise (`time.tick`
   subscription per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "impure"`, `permissions = ["time.tick"]`;
   `Game.program` at `game/Game.roc:62-72`, `Game.stdio_program` at `game/Game.roc:73-78`,
@@ -175,10 +176,10 @@ independent JavaScript port after every command.
 
 ### Manifest (`app.toml`) Audit
 
-- **Run:** `20270102-120605z` (`2027-01-02T12:06:05Z` / `2027-01-02T06:06:05-06:00`)
-- **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
-- **Selection seed:** `Gemini|2027-01-02T12:06:05Z`
-- **Base SHA:** `c0503a1888af4f98e5f38f92fd7b88f4553a447c`
+- **Run:** `20270102-190124z` (`2027-01-02T19:01:24Z` / `2027-01-02T13:01:24-06:00`)
+- **Model:** `Gemini (executing runtime exposes only the generic model name Gemini)`
+- **Selection seed:** `Gemini|2027-01-02T19:01:24Z|2027-01-02T13:01:24-0600`
+- **Base SHA:** `3bd5b71082711b17040eb1b2aa499a0dce45fb8f`
 - **Parity:** `id = "stunt-bike-trials"`, `name = "Stunt Bike Trials"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "simulation"]`, `purity = "impure"`, `permissions = ["time.tick"]`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/stunt-bike-trials-web.wasm"`; verified against `game/Game.roc` (1,477 lines, 42 col-0 `expect` checks at `L1187-1468`, `program` `L62-72`, `stdio_program` `L73-78`, `wants` `L895-905` via `OptionalCap.filter_wants_caps` wrapping `id_raw_wants` emitting `time.tick:<ms>` while riding or `{}`, `records` `L945-995` with `app_id: "stunt-bike-trials"` at `L956,988`), platform entrypoints (`program/main.roc:8`, `web/main.roc:15`, `stdio/main.roc:8`), and build scripts (`program/build.sh:16`, `web/build.sh:16`, `stdio/build.sh:14`).
 - **Notes:** Zero semantic or schema drift found between `app.toml` and `game/Game.roc`.
 - **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

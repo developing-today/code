@@ -55,9 +55,7 @@ const DDL_TTL_MS = 10 * 60 * 1000;
 const ddlSeen = new Map<string, number>();
 
 function isMemoizableDdl(sql: string): boolean {
-  return /^create (table|index|unique index) if not exists\b/i.test(
-    sql.replace(/\s+/g, " ").trim(),
-  );
+  return /^create (table|index|unique index) if not exists\b/i.test(sql.replace(/\s+/g, " ").trim());
 }
 
 /** Test seam: drop the DDL memo between cases. */
@@ -91,10 +89,7 @@ export class Turso {
     fresh.forEach((s) => {
       if (!s.args?.length && isMemoizableDdl(s.sql)) {
         if (ddlSeen.size >= 1024) ddlSeen.delete(ddlSeen.keys().next().value as string);
-        ddlSeen.set(
-          `${this.url}\n${s.sql.replace(/\s+/g, " ").trim().toLowerCase()}`,
-          Date.now() + DDL_TTL_MS,
-        );
+        ddlSeen.set(`${this.url}\n${s.sql.replace(/\s+/g, " ").trim().toLowerCase()}`, Date.now() + DDL_TTL_MS);
       }
     });
     if (fresh.length === stmts.length) return sent;

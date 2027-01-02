@@ -86,7 +86,13 @@ fn join_refusal_precedence_and_display_cover_all_five_variants() -> Result<(), S
 
     // 1. WrongWorld wins over OutsideCeiling and RoleAtCap.
     let wrong_world_grant = make_grant(1, "other-world", "third-world", "scout");
-    let err1 = world.join(wrong_world_grant, new_bridge()?, host_key(), &mut store, NOW);
+    let err1 = world.join(
+        wrong_world_grant,
+        new_bridge()?,
+        host_key(),
+        &mut store,
+        NOW,
+    );
     assert_eq!(
         err1,
         Err(JoinRefusal::WrongWorld {
@@ -99,7 +105,13 @@ fn join_refusal_precedence_and_display_cover_all_five_variants() -> Result<(), S
 
     // 2. OutsideCeiling wins over RoleAtCap.
     let outside_grant = make_grant(2, WORLD, "other-world", "scout");
-    let err2 = world.join(outside_grant, new_bridge()?, host_key(), &mut store, NOW + 1);
+    let err2 = world.join(
+        outside_grant,
+        new_bridge()?,
+        host_key(),
+        &mut store,
+        NOW + 1,
+    );
     assert_eq!(err2, Err(JoinRefusal::OutsideCeiling));
     if let Err(refusal) = err2 {
         assert!(!refusal.to_string().is_empty());

@@ -407,16 +407,8 @@ fn offline_replay_graph_id_domain_separation_and_unauthorized_cross_app_join_fai
         .map_err(|err| format!("parse bm: {err:?}"))?,
         conflicts: Vec::new(),
     };
-    apply_reconciled_to_index_and_bridge(
-        &index,
-        &mut bridge,
-        [3u8; 32],
-        vault_gid,
-        1,
-        &[],
-        &vault,
-    )
-    .map_err(|err| format!("apply vault: {err:?}"))?;
+    apply_reconciled_to_index_and_bridge(&index, &mut bridge, [3u8; 32], vault_gid, 1, &[], &vault)
+        .map_err(|err| format!("apply vault: {err:?}"))?;
     apply_reconciled_to_index_and_bridge(
         &index,
         &mut bridge,

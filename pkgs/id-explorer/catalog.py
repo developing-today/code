@@ -1107,11 +1107,13 @@ def validate_vendored_cartridges_index(
         )
 
 
-VALID_ARTIFACT_KINDS = frozenset({
-    "playable-binary",
-    "playable-source",
-    "non-rom-build-or-doc",
-})
+VALID_ARTIFACT_KINDS = frozenset(
+    {
+        "playable-binary",
+        "playable-source",
+        "non-rom-build-or-doc",
+    }
+)
 
 PLAYABLE_BINARY_EXTS: dict[str, frozenset[str]] = {
     "chip8": frozenset({".ch8"}),
@@ -1147,34 +1149,38 @@ PLAYABLE_SOURCE_EXTS: dict[str, frozenset[str]] = {
 }
 
 
-_MARKDOWN_DOC_DIRS = frozenset({
-    "doc",
-    "docs",
-    "documentation",
-    ".github",
-})
+_MARKDOWN_DOC_DIRS = frozenset(
+    {
+        "doc",
+        "docs",
+        "documentation",
+        ".github",
+    }
+)
 
-_MARKDOWN_DOC_STEMS = frozenset({
-    "readme",
-    "changelog",
-    "changes",
-    "contributing",
-    "license",
-    "copying",
-    "notes",
-    "build",
-    "todo",
-    "history",
-    "authors",
-    "credits",
-    "install",
-    "usage",
-    "guide",
-    "manual",
-    "faq",
-    "security",
-    "code_of_conduct",
-})
+_MARKDOWN_DOC_STEMS = frozenset(
+    {
+        "readme",
+        "changelog",
+        "changes",
+        "contributing",
+        "license",
+        "copying",
+        "notes",
+        "build",
+        "todo",
+        "history",
+        "authors",
+        "credits",
+        "install",
+        "usage",
+        "guide",
+        "manual",
+        "faq",
+        "security",
+        "code_of_conduct",
+    }
+)
 
 
 def _is_markdown_doc_path(rel_path: str) -> bool:

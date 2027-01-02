@@ -66,10 +66,11 @@ async fn recv_session_frame(rx: &mut mpsc::Receiver<String>) -> Value {
 }
 
 #[test]
-fn all_six_builtin_surfaces_conform_and_pure_surfaces_reject_http_and_fs() {
+fn all_builtin_surfaces_conform_and_pure_surfaces_reject_http_and_fs() {
     let id = default_surface_identity(BuiltinSurface::WorldSession);
     let decls = all_builtin_surface_declarations(id, 1, 1_700_000_000);
-    assert_eq!(decls.len(), 6);
+    // The platform roster includes eleven surfaces; retain a fixed census.
+    assert_eq!(decls.len(), 11);
     for decl in &decls {
         validate_platform_declaration(decl, None).unwrap();
         let report = run_core_conformance_kit(decl, &PROVIDER_REGISTRY);

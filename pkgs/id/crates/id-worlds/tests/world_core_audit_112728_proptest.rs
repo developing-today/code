@@ -57,9 +57,7 @@ fn restore_and_restore_replica_reject_mismatched_world_id_header() {
         version: JOURNAL_VERSION,
     }];
     assert!(WorldCore::restore("expected-world", WorldLimits::default(), entries.clone()).is_err());
-    assert!(
-        WorldCore::restore_replica("expected-world", WorldLimits::default(), entries).is_err()
-    );
+    assert!(WorldCore::restore_replica("expected-world", WorldLimits::default(), entries).is_err());
 }
 
 #[test]
@@ -88,11 +86,8 @@ fn restore_and_restore_replica_replay_portal_grants_identically() -> anyhow::Res
         WorldLimits::default(),
         entries.clone(),
     )?;
-    let replica = WorldCore::restore_replica(
-        "portal-replay-112728",
-        WorldLimits::default(),
-        entries,
-    )?;
+    let replica =
+        WorldCore::restore_replica("portal-replay-112728", WorldLimits::default(), entries)?;
 
     assert_eq!(primary.core.world_id(), "portal-replay-112728");
     assert_eq!(replica.core.world_id(), "portal-replay-112728");

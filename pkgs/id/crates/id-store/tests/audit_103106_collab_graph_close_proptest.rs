@@ -8,9 +8,7 @@
 //! and `ClosedSession` invariants.
 
 use ed25519_dalek::SigningKey;
-use id_store::collab_graph::{
-    Descriptor, DocumentLog, Session, SessionClose, SessionRecord,
-};
+use id_store::collab_graph::{Descriptor, DocumentLog, Session, SessionClose, SessionRecord};
 use id_store::talk_page::{ChangeKind, OpLogRange};
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -55,8 +53,8 @@ fn make_doc_and_log(
     let doc_id = desc
         .id()
         .map_err(|err| TestCaseError::fail(format!("Descriptor::id failed: {err}")))?;
-    let dir = TempDir::new()
-        .map_err(|err| TestCaseError::fail(format!("TempDir::new failed: {err}")))?;
+    let dir =
+        TempDir::new().map_err(|err| TestCaseError::fail(format!("TempDir::new failed: {err}")))?;
     let log = DocumentLog::open(dir.path().join("collab_close.redb"))
         .map_err(|err| TestCaseError::fail(format!("DocumentLog::open failed: {err}")))?;
     let pm = json!({

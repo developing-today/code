@@ -30,13 +30,13 @@ Unlike Temporal (which separates client, orchestrator server, and worker cluster
 
 ### 3.1 Four-Way Durable Execution Comparison (Late 2026)
 
-| Dimension | DBOS Transact (`v5.9` TS / `3.6` Py / `0.6` Rust) | Temporal (`v1.30`) | Restate (`1.8`) | Cloudflare Workflows |
-| --- | --- | --- | --- | --- |
-| **Runtime Footprint** | Embedded library + existing Postgres | External cluster + DB | Dedicated Rust server (Raft/journal) | Managed Workers runtime |
-| **License / Open-Core** | MIT library; Conductor & Suspend Mode commercial | MIT core; Temporal Cloud | BSL 1.1 server; MIT SDKs | Proprietary managed SaaS |
-| **Dual-Write Elimination** | Native (app + workflow in same PG txn) | No (separate event store) | Virtual Object state co-located | D1/DO separate from Workflow state |
-| **Rust Support (2026)** | Early (`0.6`) | GA Rust SDK | Mature Rust SDK | Workers Rust/Wasm |
-| **Best Fit** | Postgres-first apps, low-ops teams | High-scale enterprise orchestration | Fine-grained agent tool loops | Cloudflare-native edge pipelines |
+| Dimension                  | DBOS Transact (`v5.9` TS / `3.6` Py / `0.6` Rust) | Temporal (`v1.30`)                  | Restate (`1.8`)                      | Cloudflare Workflows               |
+| -------------------------- | ------------------------------------------------- | ----------------------------------- | ------------------------------------ | ---------------------------------- |
+| **Runtime Footprint**      | Embedded library + existing Postgres              | External cluster + DB               | Dedicated Rust server (Raft/journal) | Managed Workers runtime            |
+| **License / Open-Core**    | MIT library; Conductor & Suspend Mode commercial  | MIT core; Temporal Cloud            | BSL 1.1 server; MIT SDKs             | Proprietary managed SaaS           |
+| **Dual-Write Elimination** | Native (app + workflow in same PG txn)            | No (separate event store)           | Virtual Object state co-located      | D1/DO separate from Workflow state |
+| **Rust Support (2026)**    | Early (`0.6`)                                     | GA Rust SDK                         | Mature Rust SDK                      | Workers Rust/Wasm                  |
+| **Best Fit**               | Postgres-first apps, low-ops teams                | High-scale enterprise orchestration | Fine-grained agent tool loops        | Cloudflare-native edge pipelines   |
 
 ### 3.2 Performance & Verified Failure Modes
 
