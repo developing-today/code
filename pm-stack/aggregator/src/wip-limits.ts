@@ -34,11 +34,11 @@ export const WIP_CAPS = wipCaps as WipCapConfig;
  * unless the single configuration file provides an override. */
 export function summarizeWipLanes(
   board: BoardItem[],
-  projectPool: ProjectPoolItem[] = [],
+  projectPool: readonly ProjectPoolItem[] | Map<string, ProjectPoolItem> = [],
   config: WipCapConfig = WIP_CAPS,
 ): WipLaneSummary[] {
   const visible = applyBoardDonePolicy(board).filter((item) => item.status !== "done");
-  const poolByRef = new Map(projectPool.map((item) => [item.ref, item]));
+  const poolByRef = projectPool instanceof Map ? projectPool : new Map(projectPool.map((item) => [item.ref, item]));
   const lanes = new Map<string, { items: BoardItem[]; projects: Map<string, number>; epics: Map<string, number> }>();
   for (const lane of Object.keys(config.laneCaps)) {
     lanes.set(lane, { items: [], projects: new Map(), epics: new Map() });

@@ -61,6 +61,7 @@ describe("configured WIP caps (#1281 step 1)", () => {
     expect(initial).toMatchObject({ lane: "in-progress", count: 2, cap: 10, overCap: false });
     expect(initial.projects[0]).toMatchObject({ key: PROJECT, count: 2, cap: 1, overCap: true });
     expect(initial.epics[0]).toMatchObject({ key: EPIC, count: 2, cap: 1, overCap: true });
+    expect(summarizeWipLanes(board, new Map(pool.map((item) => [item.ref, item])), config)[0]).toEqual(initial);
 
     const changed: WipCapConfig = {
       ...config,
