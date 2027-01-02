@@ -91,7 +91,7 @@ buildNpmPackage {
 
   # Keep this in sync with the vendored lock, including security updates.
   # Run scripts/refresh-nix-dep-pins.sh --only pkgs/command-code.
-  npmDepsHash = "sha256-zM1FcjxTXmwv0MGCwwLYTamy6yGUALg8GZYURXmHrIk=";
+  npmDepsHash = "sha256-buIhou3YdzuQVW+AlB4hSFZ1wbgfxuJ3AerAtYo0F34=";
 
   npmFlags = [
     "--ignore-scripts"

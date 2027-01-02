@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 52: Crates `id-caps` and `id-core` Module Docs
 
-- **Snapshot commit**: `e8c9fe53beb97732ff30a169357490b91c633703` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
-- **Generated (UTC)**: `2027-01-01T13:31:00Z` (originally `2026-12-29T06:44:00Z`)
+- **Snapshot commit**: `e64296daed7a591dfcf40cdacf0c8089439ce621` (initial snapshot `5fcf846e23eb504d43f5d20c0ae797739c33fb94`)
+- **Generated (UTC)**: `2027-01-02T02:46:00Z` (originally `2026-12-29T06:44:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`e8c9fe53be`, 2027-01-01 UTC):** Re-audited statically against `e8c9fe53beb97732ff30a169357490b91c633703` (`compiled_by_producer: false`). All five drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`) remain open verbatim (`id-caps/Cargo.toml:10-12` still says `json_unique only`, `id-caps/src/lib.rs` still omits `hash_profile` and 6/81 `pub mod` items, and `id-core/src/lib.rs:20-23` still omits `hash_profile` and 11/122 `pub mod` items); live tallies remain **4 holds | 5 drifted | 0 unverifiable**.
+> **Status update (`e64296daed`, 2027-01-02 UTC):** Re-audited statically against `e64296daed7a591dfcf40cdacf0c8089439ce621` (`compiled_by_producer: false`). All five drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`) remain open verbatim (`id-caps/Cargo.toml:10-12` still says `json_unique only`, `id-caps/src/lib.rs` still omits `hash_profile` and 6/81 `pub mod` items, and `id-core/src/lib.rs:20-23` still omits `hash_profile` and 11/122 `pub mod` items); live tallies remain **4 holds | 5 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -33,7 +33,7 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `e8c9fe53beb97732ff30a169357490b91c633703` (2027-01-01 UTC; live tallies: **4** holds | **5** drifted | **0** unverifiable):
+Verified at `e64296daed7a591dfcf40cdacf0c8089439ce621` (2027-01-02 UTC; live tallies: **4** holds | **5** drifted | **0** unverifiable):
 
 - **Open drifts (`CC-01`, `CC-02`, `CC-03`, `CC-06`, `CC-07`)**: [`pkgs/id/crates/id-caps/Cargo.toml`](../../../pkgs/id/crates/id-caps/Cargo.toml) lines 10–12 still cite `json_unique only`; [`pkgs/id/crates/id-caps/src/lib.rs`](../../../pkgs/id/crates/id-caps/src/lib.rs) still omits `hash_profile` and 6 of 81 `pub mod` items; and [`pkgs/id/crates/id-core/src/lib.rs`](../../../pkgs/id/crates/id-core/src/lib.rs) still omits `hash_profile` from its `id-caps` dependency list (lines 20–23) and 11 of 122 `pub mod` items from `## Module map`.
 - **Canonical living specifications**: [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md`](../../../pkgs/id/examples/roc-world/ABI.md), [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md), and [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml).

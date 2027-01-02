@@ -51,7 +51,26 @@ function halls(state) {
 
 const location=item=>item.kind+"@"+item.x+","+item.y;
 const samePlace=(a,b)=>a.x===b.x && a.y===b.y;
-const rolledLine={"pig-picnic":3,"shutter-nine":0,"fleet-five":1,"summit-dice":4};
+// Read confirmed counters from the guest's semantic row, not a fixed row
+// number that can change when a game adds goals, help or a new dashboard.
+const rollPatterns={
+  "pig-picnic":[/^Rounds: P1 \d+ - \d+ P2   Rolls: \d+\/\d+ \(Total (\d+)\)/,
+    /^Die [0-6] +Rolls (\d+)\/60$/],
+  "shutter-nine":[/^Dice \[[1-6]\] \[(?:[1-6]|-)\]  Tgt \d+ \| .*\bT:(\d+)\s*$/],
+  "fleet-five":[/^Voy (\d+)\/\d+ .+? Roll (\d+)\/3\b/,/^Roll (\d+)$/],
+  "summit-dice":[/^SUMMIT DICE Lv\d+ +Score \d+ +Pitch (\d+)\/\d+\b/],
+};
+function rollStamp(id,view) {
+  const patterns=rollPatterns[id];
+  if(!patterns) return null;
+  for(const pattern of patterns) {
+    const rows=view.split("\n").map(row=>row.startsWith("| ")&&row.endsWith(" |")?row.slice(2,-2).trimEnd():row);
+    const matches=rows.map(row=>pattern.exec(row)).filter(Boolean);
+    if(matches.length===1) return matches[0].slice(1).join("/");
+    if(matches.length>1) return null;
+  }
+  return null;
+}
 
 // The same face can come up twice. Use the visible throw counter when
 // available to animate those rolls, while keeping locked dice stationary.
@@ -61,9 +80,8 @@ export function planMotion(id,before,after) {
   const focus=before.items.find(p=>p.selected);
   const previousActor=value=>before.items.find(p=>p.kind==="actor" && p.value===value);
   const effects=[];
-  const throwLine=rolledLine[id];
-  const rolled=throwLine!==undefined &&
-    before.view.split("\n")[throwLine]!==after.view.split("\n")[throwLine];
+  const previousRoll=rollStamp(id,before.view), nextRoll=rollStamp(id,after.view);
+  const rolled=previousRoll!==null && nextRoll!==null && previousRoll!==nextRoll;
   const add=(type,to,from=to,ms=210)=>effects.push({type,to,from,ms});
   for (const item of after.items) {
     const {kind,value,selected}=item;

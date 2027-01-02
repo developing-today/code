@@ -9,7 +9,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 - An event's time and its title are multi-value registers. An edit names the heads its writer had seen. Two writers who move or rename the same event without seeing each other leave two heads: the calendar shows the later one, marks the event as in conflict and lists it under `conflicts`. The next edit by anyone who has seen both heads resolves it.
 - Each writer owns the events they create and grants others one level on their own calendar: `none`, `freebusy`, `details` or `edit`. A viewer sees, per owner, nothing, a busy block, or the event. Conflict reports in the command output and records expose event identifiers only to viewers with detail or edit access and to the owner. Only the owner and people with `edit` can move, rename or delete an owner's event. Grants are read from the merged log, so revoking `edit` also withdraws the edits made under it.
 - `freebusy` prints the viewer's projection as an RFC 5545 `VFREEBUSY`. Overlapping busy blocks are merged, so the output does not reveal how many events sit behind a block.
-- Pure and deterministic (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`). Snapshot and restore carry every replica's log.
+- Pure and deterministic (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`). Snapshot and restore carry every replica's log. Unsupported CALS-family versions or structurally complete unknown operation types are retained byte-for-byte in a read-only recovery state instead of silently dropping data.
 - Arcade challenge mode (`play`/`challenge`): six escalating multiple-choice rounds over grant levels, sync union, Lamport order, conflict heads, free/busy merging, and revocation, with score/streak, lives/tries that shrink as the level rises, staged hints, one-step undo that never refunds spent hints/tries/lives/points, and a win/lose grade (S-F). Challenge prompts are fixed hypotheticals that never name a live event, uid, or title, so a `freebusy`/`none` viewer's campaign leaks nothing the projection would not show; a nonzero init seed rotates each round's options (seed 0 is canonical). The view always carries a state-aware `Buttons:` row whose labels are exactly the typed commands (dead buttons omitted), the HUD and `challenge` records/snapshot key appear only during or after a campaign, junk input is a loud `ERROR:` that changes nothing but `last_msg`, legacy snapshots restore with the challenge off, and challenge snapshots are accepted only inside the reachable score/lives/tries/streak envelope for their level.
 
 ## Manifest Contract (`app.toml`)
@@ -36,7 +36,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Limits of this slice
 
-All replicas live in one app instance, and `sync` stands in for the network. Times are UTC, to the minute. Recurrence and `.ics` import live in `cal-personal`; time zones and `schedule.at` alarms are later slices of #21552. `DTSTAMP` repeats the period start, since the app has no clock.
+All replicas live in one app instance, and `sync` stands in for the network. Times are UTC, to the minute. Finite UTC daily/weekly recurrence is supported in Shared Calendar as one atomic time/series register. Rich iCalendar import, named-wall-time recurring rules and detached instance edits remain in Personal Calendar or later slices; Shared has no host alarms. `DTSTAMP` repeats the period start, since the app has no clock.
 
 ## Commands
 
@@ -45,6 +45,7 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title>`
 - `move <uid> <YYYY-MM-DD> <HH:MM> <minutes>`
 - `add-ixdtf <uid> <timestamp> <minutes> <title>`, `move-ixdtf <uid> <timestamp> <minutes>`: shared exact-minute profile of [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html), e.g. `2024-02-29T09:00:00Z[UTC]`. Accepts `Z`, `+00:00` or `-00:00` with `[UTC]` or `[Etc/UTC]`, optionally critical (`[!UTC]`). Also accepts the same pinned 2025b current-rule named-zone subset as Calendar Personal and converts to exact UTC (both instances of a repeated minute are representable). Refuses nonzero seconds, inconsistent numeric offsets, unknown or pre-rule zones and extra suffixes rather than guessing. The named annotation itself is not stored. The existing UTC operation log, permissions and snapshot format are unchanged.
+- `repeat <uid> daily|weekly <count> [interval]`, `repeat <uid> off`: a finite UTC series uses the same owner and atomic time MVR as a single event. Count includes DTSTART (1–366), interval is bounded to 366 days, and moves preserve the winning rule. CALS2 retains all competing heads and repeat-off history; unaffected single-event snapshots remain CALS1. Projections include overlapping instances; free/busy clips, merges and permission-filters them. No detached instance edit or named-wall-time recurrence yet.
 - `rename <uid> <title>`
 - `delete <uid>`
 - `grant <name> none|freebusy|details|edit`
