@@ -36,6 +36,8 @@
  * leg absent, named in /providers, never a silent substitution.
  */
 
+import { DEFAULT_GPU_TUNING, reviewCadence, reviewDue, tuneGpu, type GpuObservations, type GpuTuningConfig } from "./gpu-tuning";
+
 export interface Env {
   AI: Ai;
   METER?: KVNamespace;
@@ -170,7 +172,11 @@ export function periodKey(period: string, d = new Date()): string {
 const uid = () => `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+  const body = new TextEncoder().encode(JSON.stringify(data));
+  return new Response(body, {
+    status,
+    headers: { "content-type": "application/json", "content-length": String(body.byteLength) },
+  });
 }
 const err = (status: number, message: string) => json({ error: { message } }, status);
 
@@ -357,7 +363,8 @@ async function recordQuery(env: Env, r: QueryRecord): Promise<void> {
     if (capped.length > 8192) {
       capped = JSON.stringify({ ...r, params: "[truncated]", meta: { ...r.meta, redaction: { params: {} } } });
     }
-    capped = capped.slice(0, 8192);
+    if (capped.length > 8192)
+      capped = JSON.stringify({ ...r, params: "[truncated]", routing: [], meta: { ...r.meta, redaction: { params: {} } } });
   }
   await kvPut(env, `query:${r.ts}:${r.id}`, capped, 60 * 60 * 24 * 30);
   await meterAdd(env, `spend:${today()}:${r.provider}`, r.cost_usd);
@@ -1548,11 +1555,32 @@ export async function runChecks(env: Env): Promise<Record<string, unknown>> {
 // --- batch (submit/retrieve over the same pools) -------------------------------
 interface BatchJob {
   id: string;
-  state: "accumulating" | "done" | "failed";
+  state: "accumulating" | "held" | "queued" | "claimed" | "done" | "failed";
   created_at: string;
   items: { id: string; kind: Kind; payload: any }[];
   results?: Record<string, unknown>;
   error?: string;
+  /** "colab" = external runner claims via /batch/claim (Drew 2027-01-02). */
+  target?: "pool" | "colab";
+  claimed_by?: string;
+  /** SHA-256 hex of the claim token; the token itself is never stored. */
+  claim_token_hash?: string;
+  lease_expires_at?: string;
+  /** Manual-trigger gate (Drew 2027-01-02): colab jobs land "held"
+   * and are claimable only after an explicit ai:admin release. */
+  released_by?: string;
+  released_at?: string;
+  completed_by?: string;
+  completed_at?: string;
+}
+const BATCH_TTL = 60 * 60 * 24 * 7;
+async function saveBatch(env: Env, job: BatchJob): Promise<void> {
+  await kvPut(env, `batch:${job.id}`, JSON.stringify(job), BATCH_TTL);
+}
+/** Public view: never leak the claim-token hash. */
+function batchView(job: BatchJob): BatchJob {
+  const { claim_token_hash: _h, ...rest } = job;
+  return rest as BatchJob;
 }
 async function runKind(env: Env, kind: Kind, payload: any): Promise<unknown> {
   // Reuse route handlers by direct dispatch through fetch().
@@ -1581,8 +1609,20 @@ async function processBatch(env: Env, job: BatchJob): Promise<BatchJob> {
   }
   job.state = "done";
   job.results = results;
-  await kvPut(env, `batch:${job.id}`, JSON.stringify(job), 60 * 60 * 24 * 7);
+  await saveBatch(env, job);
   return job;
+}
+
+async function gpuTuningConfig(env: Env): Promise<GpuTuningConfig> {
+  const raw = await kvGet(env, "gpu:tuning");
+  let cfg = { ...DEFAULT_GPU_TUNING };
+  if (raw) {
+    try {
+      cfg = { ...cfg, ...(JSON.parse(raw) as Partial<GpuTuningConfig>) };
+    } catch { /* defaults */ }
+  }
+  cfg.max_runtime_seconds = Math.min(cfg.max_runtime_seconds || 1800, 1800);
+  return cfg;
 }
 
 // --- routes ---------------------------------------------------------------------
@@ -1603,9 +1643,9 @@ async function listKv(env: Env, prefix: string, limit: number): Promise<unknown[
     .sort()
     .reverse()
     .slice(0, limit);
+  const values = await Promise.all(names.map((n) => env.METER!.get(n)));
   const out: unknown[] = [];
-  for (const n of names) {
-    const v = await env.METER.get(n);
+  for (const v of values) {
     if (v) {
       try {
         out.push(JSON.parse(v));
@@ -1826,10 +1866,121 @@ const worker = {
         const b = await bodyJson(req);
         const items = Array.isArray(b.items) ? (b.items as BatchJob["items"]) : [];
         if (!items.length || items.length > 500) return err(400, "batch submit needs 1..500 items {id, kind, payload}");
-        const job: BatchJob = { id: uid(), state: "accumulating", created_at: new Date().toISOString(), items };
-        await kvPut(env, `batch:${job.id}`, JSON.stringify(job), 60 * 60 * 24 * 7);
-        if (ctx) ctx.waitUntil(processBatch(env, job));
-        return json({ job_id: job.id, state: job.state, items: items.length }, 202);
+        const target = b.target === "colab" ? "colab" : "pool";
+        if (target === "colab") {
+          // Colab is an external Google runtime: blocked sensitivity
+          // tiers and secret-named params never leave for it.
+          for (const it of items) {
+            const payload = (it.payload ?? {}) as Record<string, unknown>;
+            if (BLOCKED_TIERS.has(sensitivityOf(payload)) || containsSecretKey(payload))
+              return err(400, "colab batch refuses secret/local-only/sensitive items (external runtime)");
+          }
+        }
+        const job: BatchJob = {
+          id: uid(),
+          state: target === "colab" ? "held" : "accumulating",
+          created_at: new Date().toISOString(),
+          items,
+          target,
+        };
+        await saveBatch(env, job);
+        if (target === "pool" && ctx) ctx.waitUntil(processBatch(env, job));
+        return json({ job_id: job.id, state: job.state, target, items: items.length,
+          ...(target === "colab" ? { manual_release_required: true, release: `POST /batch/${job.id}/release (ai:admin)` } : {}) }, 202);
+      }
+      // External runner (Colab notebook) claim/complete. KV has no CAS,
+      // so claim is lease + hashed token: a lost race surfaces as a
+      // 409 on complete, and an expired lease makes the job claimable
+      // again. Poll no faster than ~15s (one KV list per claim).
+      if (path === "/batch/claim" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:batch")))
+          return err(403, "this token does not hold the ai:batch capability");
+        if (!env.METER) return err(503, "batch queue needs the METER KV binding");
+        const b = await bodyJson(req).catch(() => ({}) as Record<string, unknown>);
+        const runner = String(b.runner_id ?? "colab").slice(0, 128);
+        const kinds = Array.isArray(b.kinds) ? b.kinds.map(String) : null;
+        const lease = Math.max(60, Math.min(3600, Number(b.lease_seconds ?? 900) || 900));
+        const { keys } = await env.METER.list({ prefix: "batch:", limit: 1000 });
+        const now = Date.now();
+        const candidates: BatchJob[] = [];
+        for (const k of keys) {
+          const raw = await kvGet(env, k.name);
+          if (!raw) continue;
+          let job: BatchJob;
+          try { job = JSON.parse(raw) as BatchJob; } catch { continue; }
+          if (job.target !== "colab") continue;
+          const claimable =
+            job.state === "queued" ||
+            (job.state === "claimed" && Date.parse(job.lease_expires_at ?? "") < now);
+          if (!claimable) continue;
+          if (kinds && !job.items.every((i) => kinds.includes(i.kind))) continue;
+          candidates.push(job);
+        }
+        candidates.sort((a, b2) => a.created_at.localeCompare(b2.created_at));
+        const job = candidates[0];
+        if (!job) return json({ job: null, poll_after_seconds: 15 });
+        const claimToken = crypto.randomUUID() + crypto.randomUUID();
+        job.state = "claimed";
+        job.claimed_by = runner;
+        job.claim_token_hash = await sha256hex(claimToken);
+        job.lease_expires_at = new Date(now + lease * 1000).toISOString();
+        await saveBatch(env, job);
+        await emitEvent(env, "batch.claimed", `Colab runner ${runner} claimed batch ${job.id} (${job.items.length} items)`, { job_id: job.id, runner });
+        return json({
+          job: { job_id: job.id, items: job.items, created_at: job.created_at },
+          claim_token: claimToken,
+          lease_expires_at: job.lease_expires_at,
+        });
+      }
+      // Manual-trigger gate: releasing a held colab job is the only
+      // way it becomes claimable. No cron/queue-depth auto-release.
+      const releaseMatch = path.match(/^\/batch\/([\w-]+)\/release$/);
+      if (releaseMatch && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin")))
+          return err(403, "releasing a colab batch is a manual trigger and needs the ai:admin capability");
+        const raw = await kvGet(env, `batch:${releaseMatch[1]}`);
+        if (!raw) return err(404, "no such batch job (results expire after 7 days)");
+        const job = JSON.parse(raw) as BatchJob;
+        if (job.target !== "colab") return err(400, "only colab-target jobs are held for manual release");
+        if (job.state !== "held") return err(409, `batch job is ${job.state}, not held`);
+        const b = await bodyJson(req).catch(() => ({}) as Record<string, unknown>);
+        job.state = "queued";
+        job.released_by = String(b.released_by ?? "manual").slice(0, 128);
+        job.released_at = new Date().toISOString();
+        await saveBatch(env, job);
+        await emitEvent(env, "batch.released", `Colab batch ${job.id} manually released (${job.items.length} items)`, { job_id: job.id, released_by: job.released_by });
+        return json({ job_id: job.id, state: job.state, released_by: job.released_by, released_at: job.released_at });
+      }
+      const completeMatch = path.match(/^\/batch\/([\w-]+)\/complete$/);
+      if (completeMatch && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:batch")))
+          return err(403, "this token does not hold the ai:batch capability");
+        const raw = await kvGet(env, `batch:${completeMatch[1]}`);
+        if (!raw) return err(404, "no such batch job (results expire after 7 days)");
+        const job = JSON.parse(raw) as BatchJob;
+        const b = await bodyJson(req);
+        if (job.state === "done") return json({ job_id: job.id, state: "done", already: true });
+        if (job.state !== "claimed") return err(409, `batch job is ${job.state}, not claimed`);
+        const given = String(b.claim_token ?? "");
+        if (!given || (await sha256hex(given)) !== job.claim_token_hash)
+          return err(409, "claim token does not match the current lease (job may have been reclaimed)");
+        const results = (b.results ?? {}) as Record<string, unknown>;
+        if (typeof results !== "object" || Array.isArray(results))
+          return err(400, "complete needs results: {<item_id>: <result>}");
+        const ids = new Set(job.items.map((i) => i.id));
+        for (const id of Object.keys(results))
+          if (!ids.has(id)) return err(400, `result for unknown item id "${id}"`);
+        const missing = [...ids].filter((id) => !(id in results));
+        if (missing.length && b.partial !== true)
+          return err(400, `missing results for ${missing.length} items (pass partial:true to accept)`);
+        job.state = "done";
+        job.results = results;
+        job.completed_by = job.claimed_by;
+        job.completed_at = new Date().toISOString();
+        delete job.claim_token_hash;
+        await saveBatch(env, job);
+        await emitEvent(env, "batch.completed", `Colab runner ${job.completed_by} completed batch ${job.id}`, { job_id: job.id, items: job.items.length });
+        return json({ job_id: job.id, state: "done", items: job.items.length, results: Object.keys(results).length });
       }
       const batchMatch = path.match(/^\/batch\/([\w-]+)(\/retrieve)?$/);
       if (batchMatch && (req.method === "GET" || req.method === "POST")) {
@@ -1839,7 +1990,7 @@ const worker = {
         if (!raw) return err(404, "no such batch job (results expire after 7 days)");
         let job = JSON.parse(raw) as BatchJob;
         if (job.state === "accumulating") job = await processBatch(env, job);
-        return json(job);
+        return json(batchView(job));
       }
 
       if (path === "/cache/clear" && req.method === "POST") {
@@ -1933,11 +2084,58 @@ const worker = {
           },
         });
       }
+      if (path === "/gpu-tuning" && req.method === "GET") {
+        if (!(await authorized(env, req, "ai:usage")))
+          return err(403, "this token does not hold the ai:usage capability");
+        const config = await gpuTuningConfig(env);
+        return json({ config, cadence: reviewCadence(config), review_due: reviewDue(config) });
+      }
+      if (path === "/gpu-tuning" && req.method === "POST") {
+        if (!(await authorized(env, req, "ai:admin")))
+          return err(403, "this token does not hold the ai:admin capability");
+        const b = await bodyJson(req);
+        const o = (b.observations ?? {}) as Record<string, unknown>;
+        const num = (k: string) => (typeof o[k] === "number" && Number.isFinite(o[k]) ? (o[k] as number) : NaN);
+        const observations: GpuObservations = {
+          idle_billed_ratio: num("idle_billed_ratio"),
+          queue_wait_p95_seconds: num("queue_wait_p95_seconds"),
+          utilization: num("utilization"),
+        };
+        if (Object.values(observations).some((v) => Number.isNaN(v)))
+          return err(400, "gpu-tuning needs observations {idle_billed_ratio, queue_wait_p95_seconds, utilization} as numbers");
+        const before = await gpuTuningConfig(env);
+        const gst = await gpuState(env);
+        const billed = num("billed_seconds");
+        const calls = num("calls");
+        const zeroBilled =
+          observations.utilization === 0 &&
+          ((Number.isFinite(billed) && billed === 0) ||
+            (Number.isFinite(calls) && calls === 0) ||
+            (!gst.on && gst.spend_month_usd === 0));
+        // Zero billed activity: utilization 0 is absence of evidence,
+        // not inefficiency; do not raise the start threshold.
+        const tuned = zeroBilled ? { ...before } : tuneGpu(before, observations);
+        tuned.max_runtime_seconds = Math.min(tuned.max_runtime_seconds, 1800);
+        if (b.reviewed === true) tuned.last_review_on = today();
+        await kvPut(env, "gpu:tuning", JSON.stringify(tuned));
+        await emitEvent(env, "gpu.tuning", `GPU tuning review: min_queue_to_start ${before.min_queue_to_start} -> ${tuned.min_queue_to_start}${zeroBilled ? " (zero billed activity; unchanged)" : ""}`, {
+          before, after: tuned, observations, zero_billed: zeroBilled,
+        });
+        return json({ config: tuned, cadence: reviewCadence(tuned), review_due: reviewDue(tuned), zero_billed: zeroBilled });
+      }
       if (path === "/queries" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage")))
           return err(403, "this token does not hold the ai:usage capability");
         const limit = Math.min(200, Number(url.searchParams.get("limit") ?? "50") || 50);
-        return json({ queries: await listKv(env, "query:", limit) });
+        const rows = (await listKv(env, "query:", limit)) as Record<string, unknown>[];
+        // Summary by default: full records carry up to 8 KB of params
+        // each and truncated in transit above ~8 KB total (#37476).
+        // ?full=1 returns the stored record verbatim.
+        const queries =
+          url.searchParams.get("full") === "1"
+            ? rows
+            : rows.map(({ params: _p, meta: _m, ...rest }) => rest);
+        return json({ queries });
       }
       if (path === "/events" && req.method === "GET") {
         if (!(await authorized(env, req, "ai:usage")))
@@ -1947,7 +2145,7 @@ const worker = {
       }
       return err(
         404,
-        "routes: POST /rerank /embed /decision /batch/submit /usage /pool /check /cache/clear, GET /providers /pool /queries /events /cache /batch/:id /health",
+        "routes: POST /rerank /embed /decision /batch/submit /batch/claim /batch/:id/release /batch/:id/complete /usage /pool /check /cache/clear /gpu-tuning, GET /providers /pool /queries /events /cache /gpu-tuning /batch/:id /health",
       );
     } catch (e) {
       const status = e instanceof ProviderError ? e.status : 500;

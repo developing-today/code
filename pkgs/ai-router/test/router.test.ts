@@ -407,3 +407,92 @@ describe("gcp gpu reality check", () => {
     expect(h.gemini).toBe("disabled");
   });
 });
+
+describe("gpu-tuning route + queries size (#37476)", () => {
+  const get = (path: string, token = "good") =>
+    new Request(`https://ai-router.test${path}`, { headers: { authorization: `Bearer ${token}` } });
+  it("GET defaults, POST zero-billed does not raise threshold, persists + review date", async () => {
+    const { e, kv } = kvEnv();
+    const g = await worker.fetch(get("/gpu-tuning"), e);
+    expect(g.status).toBe(200);
+    expect(((await g.json()) as any).config.max_runtime_seconds).toBe(1800);
+    const p = await worker.fetch(
+      post("/gpu-tuning", { observations: { idle_billed_ratio: 0, queue_wait_p95_seconds: 0, utilization: 0 }, reviewed: true }),
+      e,
+    );
+    const body = (await p.json()) as any;
+    expect(body.zero_billed).toBe(true);
+    expect(body.config.min_queue_to_start).toBe(10);
+    expect(body.config.last_review_on).toBe(new Date().toISOString().slice(0, 10));
+    expect(JSON.parse(kv.get("gpu:tuning")!).min_queue_to_start).toBe(10);
+    expect([...kv.keys()].some((k) => k.startsWith("event:"))).toBe(true);
+  });
+  it("POST with billed activity tunes bounded, cap stays 1800; narrow token refused", async () => {
+    const { e, kv } = kvEnv();
+    kv.set("gpu:state", JSON.stringify({ on: false, month: new Date().toISOString().slice(0, 7), spend_month_usd: 5 }));
+    const p = await worker.fetch(
+      post("/gpu-tuning", { observations: { idle_billed_ratio: 0.9, queue_wait_p95_seconds: 0, utilization: 0.1 }, reviewed: true }),
+      e,
+    );
+    const body = (await p.json()) as any;
+    expect(body.config.min_queue_to_start).toBeGreaterThan(10);
+    expect(body.config.max_runtime_seconds).toBeLessThanOrEqual(1800);
+    expect((await worker.fetch(post("/gpu-tuning", { observations: {} }, "narrow"), e)).status).toBe(403);
+    expect((await worker.fetch(post("/gpu-tuning", { observations: { utilization: 0 } }), e)).status).toBe(400);
+  });
+  it("/queries summary strips params/meta, full=1 keeps them, content-length exact", async () => {
+    const { e, kv } = kvEnv();
+    for (let i = 0; i < 20; i++)
+      kv.set(`query:2027-01-02T00:00:${String(i).padStart(2, "0")}Z:${i}`, JSON.stringify({ id: String(i), params: "x".repeat(4000), meta: { a: 1 }, latency_ms: 1 }));
+    const r = await worker.fetch(get("/queries?limit=20"), e);
+    const text = await r.text();
+    expect(Number(r.headers.get("content-length"))).toBe(new TextEncoder().encode(text).byteLength);
+    const body = JSON.parse(text);
+    expect(body.queries).toHaveLength(20);
+    expect(body.queries[0].params).toBeUndefined();
+    expect(text.length).toBeLessThan(8192);
+    const full = (await (await worker.fetch(get("/queries?limit=2&full=1"), e)).json()) as any;
+    expect(full.queries[0].params.length).toBe(4000);
+  });
+});
+
+describe("colab batch claim/complete", () => {
+  // Oracle: README colab contract — queued target, lease claim,
+  // hashed token, complete validates ids, sensitivity guard.
+  it("submit colab -> claim -> complete -> retrieve", async () => {
+    const { e } = kvEnv();
+    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"] } }] }), e);
+    expect(sub.status).toBe(202);
+    const { job_id, state } = (await sub.json()) as any;
+    expect(state).toBe("held");
+    // manual-trigger gate: unreleased job is not claimable
+    expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
+    const rel = await worker.fetch(post(`/batch/${job_id}/release`, { released_by: "drew" }), e);
+    expect(rel.status).toBe(200);
+    expect(((await rel.json()) as any).state).toBe("queued");
+    const claim = await worker.fetch(post("/batch/claim", { runner_id: "colab-1" }), e);
+    const cj = (await claim.json()) as any;
+    expect(cj.job.job_id).toBe(job_id);
+    expect(cj.claim_token).toBeTruthy();
+    // second claim: nothing left
+    expect(((await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any).job).toBeNull();
+    // wrong token refused
+    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: "nope", results: { a: [1] } }), e)).status).toBe(409);
+    const done = await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { a: { vectors: [[0.1]] } } }), e);
+    expect(done.status).toBe(200);
+    const got = (await (await worker.fetch(new Request(`https://x/batch/${job_id}`, { headers: { authorization: "Bearer good" } }), e)).json()) as any;
+    expect(got.state).toBe("done");
+    expect(got.results.a.vectors).toEqual([[0.1]]);
+    expect(got.claim_token_hash).toBeUndefined();
+  });
+  it("refuses sensitive colab items and unknown result ids", async () => {
+    const { e } = kvEnv();
+    expect((await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "embed", payload: { texts: ["x"], sensitivity: "local-only" } }] }), e)).status).toBe(400);
+    const sub = await worker.fetch(post("/batch/submit", { target: "colab", items: [{ id: "a", kind: "decision", payload: {} }] }), e);
+    const { job_id } = (await sub.json()) as any;
+    await worker.fetch(post(`/batch/${job_id}/release`, {}), e);
+    const cj = (await (await worker.fetch(post("/batch/claim", {}), e)).json()) as any;
+    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
+    expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
+  });
+});

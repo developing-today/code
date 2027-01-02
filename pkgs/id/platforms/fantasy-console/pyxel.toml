@@ -30,7 +30,7 @@ companions = []
 upstream_name = "Pyxel"
 tier = "clean-room-subset"
 guest_format = "Pyxel application archive / script (.pyxapp, .py)"
-scope = "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; event-driven WebAudio tone synthesis). Not an ID/Roc app platform."
+scope = "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; event-driven WebAudio tone synthesis). Not an ID app platform."
 
 [components.display]
 kind = "framebuffer"

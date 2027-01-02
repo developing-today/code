@@ -620,11 +620,16 @@
     {
       "id": "id.scripts.platform-matrix",
       "paths": ["pkgs/id/scripts/test_check_platform_matrix.py"],
-      "invocation": "python3 pkgs/id/scripts/test_check_platform_matrix.py",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "nix-shell pkgs/id-explorer/starter-tools.nix --run 'cd pkgs/id; source examples/roc-toolchain.sh; bash packages/id-sprites/ensure-gallery.sh; python3 -B scripts/test_check_platform_matrix.py -v'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps and Seed Germination Planner fixture",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185, 37454],
-      "reason": "Real Roc stdio probes require pinned runtime tooling; continue venue validation in #37454."
+      "notes": "Real platform probes in the existing release-stage pinned Roc shell; generate the stock sprite catalog first. No new job."
     },
     {
       "id": "id.scripts.static-caps",
@@ -657,11 +662,16 @@
     {
       "id": "id.scripts.generated-holistic-matrix",
       "paths": ["pkgs/id/scripts/test_generate_holistic_matrix.py"],
-      "invocation": "python3 pkgs/id/scripts/test_generate_holistic_matrix.py",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "python3 -B pkgs/id/scripts/test_generate_holistic_matrix.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185, 37454],
-      "reason": "The dated default matrix currently drifts; resolve current-vs-historical report policy in #37454 before enabling a gate."
+      "notes": "Fresh report roundtrip and strict drift detection; the same existing offline job generates, checks and retains the current checkout census with its revision. Dated audit snapshot remains historical."
     },
     {
       "id": "id.scripts.generated-ram-watch",
