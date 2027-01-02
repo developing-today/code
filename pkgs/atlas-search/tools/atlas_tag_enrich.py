@@ -205,12 +205,20 @@ DDL = [
      " filled_topics INTEGER, filled_projects INTEGER)", ()),
 ]
 
-PAGE_SQL = """
-SELECT s.id, s.title, l.topics, l.projects,
-  (SELECT substr(group_concat(text, ' '), 1, 4000) FROM
-     (SELECT text FROM messages WHERE session_id = s.id ORDER BY seq LIMIT 6)) AS head
+SESSIONS_SQL = """
+SELECT s.id, s.title, s.source_path, l.kind, l.client, l.topics, l.projects
 FROM sessions s JOIN session_labels l ON l.session_id = s.id
-{where} ORDER BY s.id LIMIT ? OFFSET ?
+ORDER BY s.id LIMIT ? OFFSET ?
+"""
+# No index on messages(session_id) exists in the content stores and
+# CREATE INDEX timed out server-side (>120s, rolled back, 2027-01-02),
+# so per-session head lookups are full scans. One GROUP BY scan paged
+# by session_id is the cheap shape: ~119s per 20k sessions measured.
+HEAD_SQL = """
+SELECT session_id,
+       substr(group_concat(substr(text, 1, 700), ' '), 1, 2500) AS head
+FROM messages WHERE seq < 4
+GROUP BY session_id ORDER BY session_id LIMIT ? OFFSET ?
 """
 
 
@@ -225,24 +233,48 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
     started = datetime.now(timezone.utc).isoformat()
     if execute:
         pipeline(host, token, DDL)
-    where = ""
+    stamped_ids: set[str] = set()
     if only_untagged and execute:
-        where = ("WHERE NOT EXISTS (SELECT 1 FROM enrichment_tags e "
-                 f"WHERE e.session_id = s.id AND e.method = '{METHOD}')")
-    scanned = written = filled_topics = filled_projects = tagged = 0
-    tag_counts: collections.Counter = collections.Counter()
-    offset = 0
+        off = 0
+        while True:
+            rows = query(host, token,
+                         "SELECT session_id FROM enrichment_tags WHERE method=?"
+                         " ORDER BY session_id LIMIT 20000 OFFSET ?", (METHOD, off))
+            if not rows:
+                break
+            stamped_ids.update(r["session_id"] for r in rows)
+            off += len(rows)
+            if len(rows) < 20000:
+                break
+    sessions: dict[str, dict] = {}
+    off = 0
     while True:
-        page = 500
-        rows = query(host, token, PAGE_SQL.format(where=where), (page, offset))
+        rows = query(host, token, SESSIONS_SQL, (20000, off))
         if not rows:
             break
-        offset += len(rows)
+        for r in rows:
+            sessions[r["id"]] = r
+        off += len(rows)
+        if len(rows) < 20000:
+            break
+    total = len(sessions)
+    scanned = written = filled_topics = filled_projects = tagged = skipped = 0
+    tag_counts: collections.Counter = collections.Counter()
+    seen: set[str] = set()
+
+    def emit(batch: list[tuple[dict, str]]) -> None:
+        nonlocal scanned, written, filled_topics, filled_projects, tagged, skipped
         stmts = []
         now = datetime.now(timezone.utc).isoformat()
-        for r in rows:
+        for r, head in batch:
+            if r["id"] in stamped_ids:
+                skipped += 1
+                continue
             scanned += 1
-            tags, scores = tag_record(r.get("title") or "", r.get("head") or "")
+            title = r.get("title") or ""
+            context = " ".join(str(r.get(k) or "") for k in
+                               ("source_path", "kind", "client", "topics", "projects"))
+            tags, scores = tag_record(title, f"{context} {head}")
             tag_counts.update(tags)
             if tags:
                 tagged += 1
@@ -257,29 +289,45 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
                               " AND (topics IS NULL OR topics IN ('','[]','null'))",
                               (json.dumps(coarse_topics(tags)), r["id"])))
             if empty_json(r.get("projects")):
-                projs = project_hits(r.get("title") or "", r.get("head") or "")
+                projs = project_hits(title, f"{context} {head}")
                 if projs:
                     filled_projects += 1
                     stmts.append(("UPDATE session_labels SET projects=? WHERE session_id=?"
                                   " AND (projects IS NULL OR projects IN ('','[]','null'))",
                                   (json.dumps(projs), r["id"])))
+            written += 1
         if execute:
             for i in range(0, len(stmts), 200):
                 pipeline(host, token, stmts[i:i + 200])
-            written += len(rows)
-        if scanned % 10000 < page:
-            print(f"[{tier}] scanned={scanned} tagged={tagged}", flush=True)
+
+    off = 0
+    while True:
+        rows = query(host, token, HEAD_SQL, (20000, off))
+        if not rows:
+            break
+        batch = []
+        for r in rows:
+            sess = sessions.get(r["session_id"])
+            if sess is not None:
+                seen.add(r["session_id"])
+                batch.append((sess, r.get("head") or ""))
+        emit(batch)
+        off += len(rows)
+        print(f"[{tier}] heads={off} scanned={scanned} tagged={tagged} "
+              f"filled_topics={filled_topics} filled_projects={filled_projects}",
+              flush=True)
         if limit and scanned >= limit:
             break
-        if len(rows) < page:
+        if len(rows) < 20000:
             break
+    if not limit:
+        emit([(r, "") for sid, r in sessions.items() if sid not in seen])
     finished = datetime.now(timezone.utc).isoformat()
     if execute:
         pipeline(host, token, [(
             "INSERT OR REPLACE INTO enrichment_runs VALUES (?,?,?,?,?,?,?,?)",
             (run_id, METHOD, started, finished, scanned, written,
              filled_topics, filled_projects))])
-    total = query(host, token, "SELECT COUNT(*) n FROM sessions")[0]["n"]
     stamped = 0
     if execute:
         stamped = query(host, token,
@@ -287,6 +335,7 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
                         (METHOD,))[0]["n"]
     return {"tier": tier, "run_id": run_id, "execute": execute,
             "sessions_total": total, "scanned": scanned, "written": written,
+            "skipped_already_stamped": skipped,
             "tagged_nonempty": tagged, "filled_topics": filled_topics,
             "filled_projects": filled_projects, "stamped_total": stamped,
             "remaining_unstamped": total - stamped if execute else None,
