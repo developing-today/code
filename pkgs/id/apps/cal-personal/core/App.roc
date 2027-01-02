@@ -1834,7 +1834,8 @@ exact_date_property = |prop| {
 exact_named_property : Property, Stamp -> Bool
 exact_named_property = |prop, stamp| {
     bytes = Str.to_utf8(prop.value)
-    stamp.zone != "" and !stamp.all_day and List.len(bytes) == 15 and RocText.byte_at(bytes, 13) == 48 and RocText.byte_at(bytes, 14) == 48 and named_wall_valid(stamp.zone, stamp.minute)
+    kind = upper_str(param_value(prop, "VALUE"))
+    stamp.zone != "" and !stamp.all_day and (kind == "" or kind == "DATE-TIME") and List.len(bytes) == 15 and RocText.byte_at(bytes, 13) == 48 and RocText.byte_at(bytes, 14) == 48 and named_wall_valid(stamp.zone, stamp.minute)
 }
 
 named_wall_valid : Str, U64 -> Bool
@@ -4019,6 +4020,7 @@ expect {
     variants = [
         ["RECURRENCE-ID;TZID=America/New_York:20260308T023000", "STATUS:CANCELLED"],
         ["RECURRENCE-ID;TZID=Europe/Berlin:20260307T023000", "STATUS:CANCELLED"],
+        ["RECURRENCE-ID;VALUE=DATE;TZID=America/New_York:20260307T023000", "STATUS:CANCELLED"],
         ["RECURRENCE-ID;TZID=America/New_York:20260307T023000", "DTSTART;TZID=America/New_York:20260308T023000"],
     ]
     List.all(variants, |props| {
@@ -4026,4 +4028,19 @@ expect {
         m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
         m.last_msg == "IMPORTED added=1 replaced=0 skipped=1 reasons=recurrence_id" and List.all(m.events, |e| List.is_empty(e.exceptions))
     })
+}
+
+
+# At the autumn fold, the master chooses the first instance per the pinned
+# rule; a named cancellation uses that identity, not the second UTC instant.
+# A move spanning the clock change uses elapsed DTEND duration.
+expect {
+    lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:fold", "DTSTART;TZID=America/New_York:20261031T013000", "DURATION:PT30M", "RRULE:FREQ=DAILY;COUNT=3", "END:VEVENT", "BEGIN:VEVENT", "UID:fold", "RECURRENCE-ID;TZID=America/New_York:20261101T013000", "STATUS:CANCELLED", "END:VEVENT", "BEGIN:VEVENT", "UID:fold", "RECURRENCE-ID;TZID=America/New_York:20261031T013000", "DTSTART;TZID=America/New_York:20261101T003000", "DTEND;TZID=America/New_York:20261101T023000", "END:VEVENT", "END:VCALENDAR"]
+    m = import_ics(init(0), Str.to_utf8(Str.join_with(lines, "\r\n")))
+    got = window_occurrences(m.events, local_at(2026, 10, 31, 0, 0), local_at(2026, 11, 3, 0, 0))
+    m.last_msg == "IMPORTED added=3 replaced=0 skipped=0"
+    and List.map(got, |o| o.original) == [local_at(2026, 10, 31, 5, 30), local_at(2026, 11, 2, 6, 30)]
+    and List.map(got, |o| o.start) == [local_at(2026, 11, 1, 4, 30), local_at(2026, 11, 2, 6, 30)]
+    and List.map(got, |o| o.duration) == [180, 30]
+    and snapshot(restore(snapshot(m))) == snapshot(m)
 }
