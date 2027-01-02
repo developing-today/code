@@ -72,3 +72,60 @@ def test_rerank_opt_in():
     assert rerank(ranked, {}, "q") == ranked  # off by default
     out = rerank(ranked, {}, "q", model_fn=lambda q, docs: ["c", "a", "b"])
     assert [d for d, _ in out] == ["c", "a", "b"]
+
+
+def test_label_point_halved():
+    from search_query import LABEL_POINT
+
+    assert LABEL_POINT == 0.01
+
+
+def test_luna_preprocess_and_fallback():
+    from search_query import preprocess_nl_luna
+
+    q = preprocess_nl_luna(
+        "login stuff",
+        lambda t, labels: {
+            "terms": ["session"],
+            "kind": "file",
+            "labels": ["auth", "bogus"],
+        },
+    )
+    assert q.kind == "file" and q.label_boosts == [{"label": "auth", "factor": 2.0}]
+    q2 = preprocess_nl_luna("login files", lambda t, l: 1 / 0)
+    assert q2.terms  # deterministic fallback
+
+
+def test_classifier_suggestions_gated():
+    from search_query import (
+        classifier_prompt,
+        parse_classifier_output,
+        review_label_suggestions,
+        SCHEMAS,
+    )
+
+    assert "auth" in classifier_prompt("x") and "suggested_labels" in classifier_prompt(
+        "x"
+    )
+    out = parse_classifier_output(
+        {
+            "classifications": [
+                {"dimension": "topic", "label": "auth", "confidence": 0.9},
+                {"dimension": "topic", "label": "quantum", "confidence": 0.8},
+            ]
+        }
+    )
+    assert (
+        len(out["classifications"]) == 1
+        and out["suggested_labels"][0]["label"] == "quantum"
+    )
+    assert (
+        review_label_suggestions(out["suggested_labels"], "policy")[0]["decision"]
+        == "pending"
+    )
+    v = review_label_suggestions(
+        out["suggested_labels"],
+        "policy",
+        lambda s, p, sch: [{"decision": "approve", "reason": "recurring"}],
+    )
+    assert v[0]["decision"] == "approve" and "quantum" in SCHEMAS["topic"]["labels"]

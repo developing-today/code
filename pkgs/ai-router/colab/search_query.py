@@ -90,6 +90,8 @@ class Query:
     kind: str = "both"
     path_glob: str | None = None
     classification_only: bool = False  # separate classification search
+    rerank: str | None = None  # "luna" opt-in final rerank
+    preprocess: str | None = None  # "luna" NL rewrite (cheap vs index)
 
 
 _TOKEN = re.compile(r'"([^"]+)"|(\S+)')
@@ -138,6 +140,10 @@ def parse_query(text: str) -> Query:
             q.kind = tok[5:]
         elif tok.startswith("path:"):
             q.path_glob = tok[5:]
+        elif tok.startswith("preprocess:"):
+            q.preprocess = tok[11:] or None
+        elif tok.startswith("rerank:"):
+            q.rerank = tok[7:] or None
         elif tok:
             q.terms.append(
                 {
@@ -230,7 +236,8 @@ def preprocess_nl(text: str) -> Query:
 # i.e. the eval-tested configuration is what runs; per-query weights
 # and term/label factors multiply on top.
 RRF_K, FTS_WEIGHT, VECTOR_WEIGHT = 10, 1.0, 1.0
-LABEL_POINT = 0.02  # one classification-boost match, ~ a mid-rank RRF hit
+LABEL_POINT = 0.01  # halved 2027-01-02: label++ = +0.02, label+++ = +0.04
+TERM_POINT = 0.01  # term++ = +0.01, term+++ = +0.03, term-- = -0.005
 
 
 def rrf_merge(
@@ -265,6 +272,14 @@ def apply_boosts(scores: dict, docs: dict, query: Query) -> list:
         for b in query.label_boosts:
             if b["label"] in labels:
                 score += LABEL_POINT * b["factor"] * labels[b["label"]]
+        text = (
+            docs.get(doc_id, {}).get("summary", "")
+            + " "
+            + docs.get(doc_id, {}).get("path", "")
+        ).lower()
+        for t in query.terms:
+            if t["factor"] != 1.0 and t["text"].lower() in text:
+                score += TERM_POINT * (t["factor"] - 1.0)
         out.append((doc_id, round(score, 6)))
     return sorted(out, key=lambda x: -x[1])
 
@@ -306,3 +321,150 @@ def rerank(
     reordered = [(d, by_id[d]) for d in order if d in by_id]
     reordered += [x for x in head if x[0] not in set(order)]
     return reordered + tail
+
+
+# Luna rerank via ai-router POST /search/rerank: router pins
+# gpt-6-luna, reasoning effort low, provider OpenAI (single-attempt
+# pool leg, deterministic identity fallback server-side). NOT
+# /decision: its live contract is {state, questions} -> {answers}
+# with no model/effort/prompt pin (verified prod 2027-01-02).
+# Token by caller, never stored here.
+LUNA_MODEL, LUNA_EFFORT = "gpt-6-luna", "low"
+
+
+def luna_model_fn(router_url: str, token: str):
+    import json, urllib.request
+
+    def call(query_text, docs):
+        req = urllib.request.Request(
+            router_url.rstrip("/") + "/search/rerank",
+            data=json.dumps(
+                {
+                    "query": query_text,
+                    "documents": [{"id": d, "summary": s[:300]} for d, s in docs],
+                }
+            ).encode(),
+            headers={
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = json.load(r)
+        return body["order"]
+
+    return call
+
+
+# --- Luna NL preprocessing: wired in, cheap vs the index search ---
+# Deterministic rules remain fallback; model_fn = router
+# POST /search/preprocess (gpt-6-luna low pinned server-side,
+# deterministic fallback there too). Any failure falls back to rules.
+def preprocess_nl_luna(text: str, model_fn=None) -> Query:
+    if model_fn is None:
+        return preprocess_nl(text)
+    try:
+        intent = model_fn(
+            text, sorted({l for d in SCHEMAS.values() for l in d["labels"]})
+        )
+        kind = intent.get("kind")
+        q = Query(
+            kind=kind if kind in ("file", "dir", "both") else "both", preprocess="luna"
+        )
+        for t in intent.get("terms", []):
+            q.terms.append(
+                {
+                    "text": str(t),
+                    "factor": 1.0,
+                    "required": False,
+                    "excluded": False,
+                    "phrase": False,
+                }
+            )
+        for lab in intent.get("labels", []):
+            if any(lab in d["labels"] for d in SCHEMAS.values()):
+                q.label_boosts.append({"label": lab, "factor": 2.0})
+        return q if q.terms or q.label_boosts else preprocess_nl(text)
+    except Exception:
+        return preprocess_nl(text)
+
+
+def luna_preprocess_fn(router_url: str, token: str):
+    import json, urllib.request
+
+    def call(text, labels):
+        req = urllib.request.Request(
+            router_url.rstrip("/") + "/search/preprocess",
+            data=json.dumps({"text": text, "labels": labels}).encode(),
+            headers={
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = json.load(r)
+        return {
+            "terms": body.get("terms", []),
+            "kind": body.get("kind"),
+            "labels": body.get("labels", []),
+        }
+
+    return call
+
+
+# --- Classifier: knows FULL label list, may suggest new labels ---
+# Suggestions never enter enum directly: larger LLM reviews against
+# LABEL_POLICY.md (versioned); only approved additions bump version.
+def classifier_prompt(text: str) -> str:
+    dims = "\n".join(
+        f"{d} (v{v['version']}): {', '.join(v['labels'])}"
+        for d, v in SCHEMAS.items()
+        if v["labels"]
+    )
+    return (
+        "Classify the content. Use ONLY these labels:\n"
+        + dims
+        + "\nReply ONLY JSON {classifications:[{dimension,label,"
+        "confidence}],suggested_labels:[{dimension,label,rationale}]}. "
+        "Suggest a new label ONLY when no existing label fits a "
+        "recurring concept; suggestions are reviewed, not applied.\n" + text[:8000]
+    )
+
+
+def parse_classifier_output(obj: dict) -> dict:
+    known, suggested = [], list(obj.get("suggested_labels", []))
+    for c in obj.get("classifications", []):
+        if valid_label(c.get("dimension", ""), c.get("label", "")):
+            known.append(c)
+        else:
+            suggested.append(
+                {
+                    "dimension": c.get("dimension"),
+                    "label": c.get("label"),
+                    "rationale": "emitted by classifier",
+                }
+            )
+    return {"classifications": known, "suggested_labels": suggested}
+
+
+REVIEW_MODEL, REVIEW_EFFORT = "gpt-6-sol", "medium"  # larger than Luna
+
+
+def review_label_suggestions(
+    suggestions: list, policy_text: str, model_fn=None
+) -> list:
+    """Larger-LLM gate. model_fn(suggestions, policy, schemas) ->
+    verdicts [{decision:approve|reject|merge,merge_into?,reason}].
+    No model = all pending, never auto-approved."""
+    if not suggestions:
+        return []
+    if model_fn is None:
+        return [dict(s, decision="pending") for s in suggestions]
+    verdicts = model_fn(suggestions, policy_text, SCHEMAS)
+    out = []
+    for s, v in zip(suggestions, verdicts):
+        out.append(dict(s, **v))
+        if v.get("decision") == "approve":
+            register_label(s["dimension"], s["label"])
+            SCHEMAS[s["dimension"]]["version"] += 1
+    return out

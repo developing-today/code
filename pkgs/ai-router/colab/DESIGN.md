@@ -89,18 +89,28 @@ computes, exports, completes, exits; session released immediately.
   (parent .7, grandparent .49, root .7^depth), nearest wins, own beats
   inherited, source/from/distance recorded, filterable.
 - Classification: multiple versioned schemas (topic/sensitivity/kind/
-  language), expandable by registry entry, no code change.
+  language), expandable by registry entry, no code change. Classifier
+  sees the full label list and may suggest new labels; suggestions are
+  gated by a larger LLM (gpt-6-sol, medium) against LABEL_POLICY.md
+  (versioned, v1) — never applied directly.
 - Query language (`search_query.py`): terms, "phrases", +required,
-  -excluded, label:x filter, -label:x exclude, label:x++ boost points,
+  -excluded, label:x filter, -label:x exclude, label:x++ boost points
+  (LABEL_POINT 0.01, halved 2027-01-02),
   kind:file|dir|both, path:glob, term++/+++ boost x2/x4, term--/---
   derank x.5/x.25, term^2.5 manual factor. Classification-only search
   is a separate mode (label confidence ranking, no text signal).
 - NL preprocessing: deterministic rules extract kind intent + label
   hints (synonyms) + drop filler; explicit syntax passes through.
-  LLM rewrite optional, never required.
+  Luna rewrite wired via ai-router `POST /search/preprocess`
+  (gpt-6-luna, effort low, pinned server-side; deterministic fallback
+  on any failure — LLM rewrite optional, never required).
 - Scoring: not raw highest. BM25 + Snowflake merged by RRF rank
   (production atlas-core fusion.rs; rrf_k=10, weights 1/1 from
   query-parameters-v1.json — the eval-tested config), label boosts
   add points post-fusion, excludes drop.
-- Luna rerank: opt-in hook, off by default, top-20 reorder only,
-  never filters, privacy pre-filter already applied.
+- Luna rerank: opt-in, off by default, top-20 reorder only, never
+  filters, privacy pre-filter already applied. Wired via ai-router
+  `POST /search/rerank` (gpt-6-luna low; identity-order fallback).
+  `/decision` is NOT the Luna door: its contract is
+  {state, questions} -> {answers}, no model/effort/prompt pin
+  (verified prod 2027-01-02).
