@@ -1291,6 +1291,27 @@
       "note": "Pi adapter feasibility record: tool access through the existing MCP server, no Pi-specific plugin needed; the Pi counterpart of the Claude Code feasibility record"
     },
     {
+      "path": "docs/adapters/native-agent-relay-audit.md",
+      "chapter": "research-and-findings",
+      "role": "chapter-source",
+      "lines": 31,
+      "note": "native agent interface parity census and evidence gaps; findings only, not a claim that an external MCP relay is live"
+    },
+    {
+      "path": "docs/hosted-relay-capability-contract.md",
+      "chapter": "designs",
+      "role": "chapter-source",
+      "lines": 58,
+      "note": "hosted capability evidence and coverage contract; does not declare universal provider support"
+    },
+    {
+      "path": "docs/managed-relay-grant-authority.md",
+      "chapter": "designs",
+      "role": "chapter-source",
+      "lines": 112,
+      "note": "managed-relay grant authority proposal and rollout gates; no live grant issuance or runtime support is claimed"
+    },
+    {
       "path": "docs/record-and-replay.md",
       "chapter": "designs",
       "role": "chapter-source",
