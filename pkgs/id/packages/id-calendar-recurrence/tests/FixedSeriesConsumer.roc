@@ -81,3 +81,8 @@ expect match FixedSeries.window_with_changes(rule, [], 1, 1) {
     Err(FixedSeries.ProjectionFailure.Series(FixedSeries.Failure.InvalidWindow)) => Bool.True
     _ => Bool.False
 }
+
+expect match FixedSeries.window_with_changes(rule, List.repeat({ recurrence_id: 100, action: Cancel }, 367), 0, 1) {
+    Err(FixedSeries.ProjectionFailure.Change(TooMany)) => Bool.True
+    _ => Bool.False
+}

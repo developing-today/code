@@ -56,6 +56,8 @@ FixedSeries := {}.{
     window_with_changes = |rule, changes, from, to| {
         if to <= from {
             Err(ProjectionFailure.Series(Failure.InvalidWindow))
+        } else if List.len(changes) > 366 {
+            Err(ProjectionFailure.Change(TooMany))
         } else if List.any(changes, |c| match c.action {
             Cancel => Bool.False
             Replace(replacement) => replacement.duration < 1 or replacement.duration > 14 * 1440
