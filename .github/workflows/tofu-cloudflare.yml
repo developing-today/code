@@ -290,7 +290,14 @@ jobs:
           DOOR_LOOKUP="$lookup" python3 - <<'PYEOF'
           import json, os, sys
           data = json.loads(os.environ["DOOR_LOOKUP"])
-          entries = {e["name"]: e["value"] for e in data.get("entries", [])}
+          # Door entries are {name, found, value?}: found=false carries no
+          # value key (secrets-door.ts handleActionsSecretsLookup), so
+          # .get() -- e["value"] KeyErrors on any name absent from the
+          # door store (cloudflare.account-id; runs 53285828640,
+          # 53287795605). This fix (#37229) was clobbered by 47dba4a78
+          # merging from a stale base; re-landing. Missing names fall
+          # through to the Fleet/BWS/repo-secret resolver below.
+          entries = {e["name"]: e.get("value", "") for e in data.get("entries", [])}
           mapping = {
               "cloudflare.api-token-account-wide": "DOOR_CF_API_TOKEN",
               "cloudflare.account-id": "DOOR_CF_ACCOUNT_ID",
