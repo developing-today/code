@@ -69,15 +69,7 @@
         "C": 0,
         "halted": false
       },
-      "registersKeys": [
-        "A",
-        "P",
-        "SP",
-        "X",
-        "Y",
-        "mapper",
-        "scanline"
-      ],
+      "registersKeys": ["A", "P", "SP", "X", "Y", "mapper", "scanline"],
       "registers": {
         "A": 0,
         "X": 32,
@@ -89,11 +81,7 @@
       },
       "memorySize": 65536,
       "vramSize": 245760,
-      "memoryRegions": [
-        "wram",
-        "sram",
-        "prg_rom"
-      ]
+      "memoryRegions": ["wram", "sram", "prg_rom"]
     },
     "audioPcmSamples": 1470
   },

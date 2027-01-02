@@ -321,11 +321,7 @@ test("pmServiceProxyRoute skips empty leading CF_Authorization cookie", async ()
 // /api/pools/:id, /api/enroll-links/:slug) forward empty body without injecting
 // a content-type header, while preserving CSRF/Access headers and query strings.
 test("oracle: M5A-2 PM UI bodyless DELETE and telemetry/preview query routes proxy cleanly", async () => {
-  const deletePaths = [
-    "/api/pools/builders/members/amd-6",
-    "/api/pools/builders",
-    "/api/enroll-links/lab-box",
-  ];
+  const deletePaths = ["/api/pools/builders/members/amd-6", "/api/pools/builders", "/api/enroll-links/lab-box"];
   for (const path of deletePaths) {
     const calls: Request[] = [];
     const req = new Request(origin + path, {

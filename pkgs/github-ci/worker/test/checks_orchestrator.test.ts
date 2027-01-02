@@ -213,7 +213,9 @@ describe("getEnrolledCheckRepos", () => {
 
   it("honors explicit CHECK_ORCHESTRATOR_REPOS allowlist override", () => {
     const db = new FakeCheckDb();
-    const enrolled = getEnrolledCheckRepos(makeEnv(db, { CHECK_ORCHESTRATOR_REPOS: "dezren39/nix, developing-today/code" }));
+    const enrolled = getEnrolledCheckRepos(
+      makeEnv(db, { CHECK_ORCHESTRATOR_REPOS: "dezren39/nix, developing-today/code" }),
+    );
     expect([...enrolled]).toEqual(["dezren39/nix", "developing-today/code"]);
   });
 });

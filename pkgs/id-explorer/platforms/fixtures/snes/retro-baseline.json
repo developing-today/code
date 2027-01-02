@@ -50,17 +50,7 @@
       "sp": 8191,
       "halted": false,
       "flags": {},
-      "registersKeys": [
-        "A",
-        "D",
-        "DBR",
-        "E",
-        "P",
-        "PBR",
-        "SP",
-        "X",
-        "Y"
-      ],
+      "registersKeys": ["A", "D", "DBR", "E", "P", "PBR", "SP", "X", "Y"],
       "registers": {
         "A": 129,
         "X": 1792,
@@ -74,11 +64,7 @@
       },
       "memorySize": 131072,
       "vramSize": 65536,
-      "memoryRegions": [
-        "WRAM",
-        "VRAM",
-        "SRAM"
-      ]
+      "memoryRegions": ["WRAM", "VRAM", "SRAM"]
     },
     "audioPcmSamples": 1470
   },

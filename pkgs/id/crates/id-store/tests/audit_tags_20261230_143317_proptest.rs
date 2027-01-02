@@ -41,12 +41,12 @@ fn multibyte_string() -> impl Strategy<Value = String> {
         prop_oneof![
             Just('a'),
             Just('z'),
-            Just('é'),        // 2-byte UTF-8
-            Just('Ω'),        // 2-byte UTF-8
-            Just('α'),        // 2-byte UTF-8
-            Just('中'),       // 3-byte UTF-8
-            Just('€'),        // 3-byte UTF-8
-            Just('\u{1F680}') // 4-byte UTF-8
+            Just('é'),         // 2-byte UTF-8
+            Just('Ω'),         // 2-byte UTF-8
+            Just('α'),         // 2-byte UTF-8
+            Just('中'),        // 3-byte UTF-8
+            Just('€'),         // 3-byte UTF-8
+            Just('\u{1F680}')  // 4-byte UTF-8
         ],
         0..=48,
     )
