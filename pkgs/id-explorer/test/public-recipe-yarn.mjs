@@ -42,7 +42,16 @@ for (const [id,cases] of [
     assert.equal(cold.view(),view);
     cold.update(1,invalid);
     assert.equal(cold.records().ok,false,invalid);
-    assert.equal(cold.snapshot(),snap,"invalid input rewrote accepted state");
+    // Keep-status intentionally persists the error notice separately.
+    const state = value => value.replace(/\n#status [01] [^\n]*$/, "");
+    const refused = cold.snapshot();
+    assert.equal(state(refused),state(snap),"invalid input rewrote accepted calculation");
+    assert.deepEqual(cold.records().lines,records.lines);
+    const refusedCold=await WebWasmApp.fromModule(module,71n);
+    refusedCold.restore(refused);
+    assert.equal(refusedCold.snapshot(),refused);
+    assert.deepEqual(refusedCold.records(),cold.records());
+    assert.equal(refusedCold.view(),cold.view());
     assert.deepEqual(JSON.parse(cold.wantsRaw()),{});
     console.log(JSON.stringify({id,version,sha,command,coldRestore:true,invalidPreserved:true}));
   }
