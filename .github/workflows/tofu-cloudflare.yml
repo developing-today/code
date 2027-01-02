@@ -4,21 +4,18 @@ name: tofu-cloudflare
 #
 # Non-destructive OpenTofu validation, live import-inventory check, plan, and
 # guarded apply workflow for infra/cloudflare (#28198, #25899, #25896).
-# Triggers (Drew, 2027-01-02 — IaC + GHA): pull_request touching this
-# root runs validate (fmt/validate/tests; production credentials
-# never enter PR jobs, so the credentialed plan runs pre-apply on
-# merge and daily as drift); push to main touching it applies against
-# R2 remote state; a daily schedule runs drift detection
-# (import-check + plan). workflow_call/workflow_dispatch remain for
-# explicit modes. Credentials come from the Secrets Door over Actions
-# OIDC on main-ref events; PRs never receive production credentials.
+# CI policy permits PR-derived triggers only for its named exceptions.
+# Branch validation is still available without production credentials via
+# workflow_dispatch/workflow_call with mode=validate and source_ref set to
+# the exact branch SHA. Main pushes touching this root continue to apply
+# against R2 remote state; the daily schedule runs drift detection
+# (import-check + plan). Credentials are still obtained only in the
+# existing non-validate steps; this change does not alter apply guards.
+#
+# See #37210: direct pull_request triggering was not a documented exception
+# and blocked the required policy check on unrelated PRs.
 
 on:
-  pull_request:
-    paths:
-      - "infra/cloudflare/**"
-      - ".github/workflows/tofu-cloudflare.yml"
-      - ".github/scripts/check-tofu-plan-safe.py"
   push:
     branches: [main]
     paths:
@@ -131,7 +128,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          # Event-derived defaults: PR = plan, push main = apply,
+          # Event-derived defaults: defensive PR = validate, push main = apply,
           # schedule = drift (import-check). Explicit inputs win.
           if [[ -z "${INPUT_MODE:-}" ]]; then
             case "$EVENT_NAME" in
@@ -220,6 +217,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile infra/cloudflare/import_inventory.py .github/scripts/check-tofu-plan-safe.py
           python3 -I infra/cloudflare/test_import_inventory.py -v
+          python3 -I infra/cloudflare/test_switchover.py -v
           bash .github/scripts/check-tofu-plan-safe.test.sh
 
       - name: Install OpenTofu (pinned, checksum-verified)
@@ -284,16 +282,32 @@ jobs:
           oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
           echo "::add-mask::$oidc_token"
           lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
-            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=cloudflare.api-token-account-wide,cloudflare.account-id,cloudflare.r2-access-key-id,cloudflare.r2-secret-access-key")"
-          printf '%s' "$lookup" | python3 - <<'PYEOF'
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=cloudflare.api-token-account-wide,cloudflare.account-id,cloudflare.r2-access-key-id,cloudflare.r2-secret-access-key,cloudflare.personal-api-token,cloudflare.personal-account-id")"
+          # NOTE: the lookup body must NOT be piped into `python3 -`:
+          # the heredoc owns stdin (it is the program), so a pipe is
+          # discarded and json.load(sys.stdin) reads EOF -- the empty-
+          # body JSONDecodeError in runs 53283666521/53284065499/
+          # 53285015641. Pass the body via the environment instead.
+          DOOR_LOOKUP="$lookup" python3 - <<'PYEOF'
           import json, os, sys
-          data = json.load(sys.stdin)
-          entries = {e["name"]: e["value"] for e in data.get("entries", [])}
+          data = json.loads(os.environ["DOOR_LOOKUP"])
+          # Door entries are {name, found, value?}: found=false carries no
+          # value key (secrets-door.ts handleActionsSecretsLookup), so
+          # .get() -- e["value"] KeyErrors on any name absent from the
+          # door store (cloudflare.account-id; runs 53285828640,
+          # 53287795605). This fix (#37229) was clobbered by 47dba4a78
+          # merging from a stale base; re-landing. Missing names fall
+          # through to the Fleet/BWS/repo-secret resolver below.
+          entries = {e["name"]: e.get("value", "") for e in data.get("entries", [])}
           mapping = {
               "cloudflare.api-token-account-wide": "DOOR_CF_API_TOKEN",
               "cloudflare.account-id": "DOOR_CF_ACCOUNT_ID",
               "cloudflare.r2-access-key-id": "DOOR_R2_ACCESS_KEY_ID",
               "cloudflare.r2-secret-access-key": "DOOR_R2_SECRET_ACCESS_KEY",
+              # Dual-account (#37268): optional until #37263 lands;
+              # absent names stay empty and personal resources gate off.
+              "cloudflare.personal-api-token": "TF_VAR_personal_cloudflare_api_token",
+              "cloudflare.personal-account-id": "TF_VAR_personal_cloudflare_account_id",
           }
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
               for name, env_name in mapping.items():
@@ -301,7 +315,9 @@ jobs:
                   if value:
                       print(f"::add-mask::{value}")
                       fh.write(f"{env_name}<<__EOF_SECRET__\n{value}\n__EOF_SECRET__\n")
-          print("Secrets door credential fetch: names only, values masked.")
+          present = sorted(n for n in mapping if entries.get(n))
+          missing = sorted(n for n in mapping if not entries.get(n))
+          print(f"Secrets door credential fetch: present={present} missing={missing} (names only, values masked).")
           PYEOF
 
       - name: Resolve credentials (Fleet/BWS with repo-secret fallback)
@@ -507,7 +523,9 @@ jobs:
           dns_records = []
           rulesets = []
           zone_settings = []
+          zone_dnssec = []
           cert_packs = []
+          workers_routes = []
           for z in zones:
               zid = z["id"]
               for rec in probe_list(f"/zones/{zid}/dns_records"):
@@ -522,9 +540,16 @@ jobs:
                   if isinstance(st, dict):
                       st.setdefault("zone_id", zid)
                       zone_settings.append(st)
+              dnssec_res = probe_result(f"/zones/{zid}/dnssec", allow_404=True)
+              if isinstance(dnssec_res, dict):
+                  dnssec_res.setdefault("zone_id", zid)
+                  zone_dnssec.append(dnssec_res)
               for cp in probe_list(f"/zones/{zid}/ssl/certificate_packs", allow_404=True):
                   cp.setdefault("zone_id", zid)
                   cert_packs.append(cp)
+              for wr in probe_list(f"/zones/{zid}/workers/routes", allow_404=True):
+                  wr.setdefault("zone_id", zid)
+                  workers_routes.append(wr)
 
           r2_buckets = []
           r2_custom_domains = []
@@ -566,9 +591,11 @@ jobs:
               "dns_records": dns_records,
               "rulesets": rulesets,
               "zone_settings": zone_settings,
+              "zone_dnssec": zone_dnssec,
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
               "workers_custom_domains": workers_custom_domains,
+              "workers_routes": workers_routes,
               "certificate_packs": cert_packs,
               "permission_denied": permission_denied,
           }

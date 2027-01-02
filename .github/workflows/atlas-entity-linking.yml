@@ -1,0 +1,89 @@
+name: atlas entity linking
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #37138 entity lane: after-the-fact Atlas entity extraction/linking,
+# hosted. Every 6 hours (offset from atlas-enrichment.yml :37 and
+# atlas-summaries.yml :47) a bounded batch of unstamped eligible
+# chunks is scanned by the deterministic dictionary/regex extractor
+# (pkgs/atlas-search/tools/entity_link_batch.py, PR #37164/#37195):
+# $0 spend, no GCP/Gemini, no Workers AI neurons, no model call --
+# ambiguous proper phrases link as named entities with their surface
+# preserved; a Clef-flash disambiguation pass, if ever scheduled,
+# must be sensitivity-gated and capped separately. Only
+# personal/internal/public chunks are read; local-only/secret tiers
+# are never read and the secret store is never opened. Entity graph
+# edges (chunk_entity_links) and idempotent per-chunk stamps
+# (entity_link_state) are written back to the same shard
+# (atlas-core-internal-content), so each run resumes where the last
+# stopped and newly ingested chunks are picked up automatically.
+# The token is fetched per run over Actions OIDC (grant in
+# pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
+# staged as a GitHub secret. Output is counts only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: "Max chunks this run"
+        default: "50000"
+      dry_run:
+        description: "Dry run (census only, no writes)"
+        type: boolean
+        default: false
+      full_rescan:
+        description: "Scan from id 0 (reclassified-chunk repair)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "47 1,7,13,19 * * *"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: atlas-entity-linking
+  cancel-in-progress: false
+
+jobs:
+  link:
+    name: "full (main tier): atlas entity linking batch"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the entity linking unit tests
+        working-directory: pkgs/atlas-search/tools/tests
+        run: python3 -m unittest test_entity_link_batch -v
+      - name: Fetch token through the secrets door OIDC grant
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r .value)"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.atlas-core-internal-content-token")"
+          turso_token="$(printf '%s' "$lookup" | jq -r '.value // (.entries[] | select(.name=="turso.atlas-core-internal-content-token") | .value)')"
+          test -n "$turso_token" && test "$turso_token" != "null"
+          echo "::add-mask::$turso_token"
+          echo "ATLAS_TURSO_TOKEN=$turso_token" >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup turso_token
+      - name: Census before
+        run: python3 pkgs/atlas-search/tools/entity_link_batch.py --report-only
+      - name: Run entity linking batch
+        env:
+          BATCH: ${{ inputs.batch || '50000' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          FULL_RESCAN: ${{ inputs.full_rescan || false }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry run: census only, no writes"
+            exit 0
+          fi
+          extra=""
+          if [ "$FULL_RESCAN" = "true" ]; then extra="--full-rescan"; fi
+          python3 pkgs/atlas-search/tools/entity_link_batch.py --batch "$BATCH" $extra

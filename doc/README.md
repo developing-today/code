@@ -4,7 +4,11 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Atlas neuron allocation re-cut, cycle-3 lane 8/8 (#37138)](2027-01-02T11-52-00Z_audit_atlas-neuron-allocation/README.md) — 10,000/day free allocation split by lane, per-run caps enforced in workflows + code defaults, today's actuals vs cap, quality deltas vs baseline.
+- [Atlas tagging-loop scheduling lane (#37138)](2027-01-02T10-39-32Z_report_atlas-tagging-schedule/README.md) — hosted 6-hourly topic/tag stamps, batch submit/retrieve cross-session, caps, spot-check; 98/100 bounded batch tagged at $0.
+- [Atlas enrichment quality/audit + scheduling registry, lane 8/8 (#37138)](2027-01-02T10-33-00Z_audit_atlas-enrichment-quality-schedule/README.md) — coverage/violations/stale audit, staggered free-tier loop map, classify loop retargeted.
 - [Atlas constant ingestion + after-the-fact enrichment programme (#37138)](2027-01-02T08-45-00Z_programme_atlas-enrichment/README.md) — corpus static since 2026-12-29, hosted enrichment loop slice 1, GCP Ultra credits plan.
+- [Atlas publish critical path, lane 1 (#35226)](2027-01-02T10-29-44Z_lane_atlas-publish-35226/README.md) — hosted shard-landing writer + GitHub estate leg, hourly, $0/free routes.
 - [Search coverage and download size for the ID book (#36101)](2027-01-01T09-13-17Z_design_id_book_search/2027-01-01T09-13-17Z_design_id_book_search.md)
 - [mcpx OAuth standards audit, hosted-approval (RFC 8628) & programmatic enrollment (#35075, #35123)](2026-12-29T07-45-00Z_audit_mcpx-oauth-standards/README.md) — 10-item MCP authorization standards audit with live probe evidence, plus designs for CIMD, RFC 8628 device-flow hosted approval, and Secrets-Door-delivered admin-programmatic enrollment.
 - [A private native host for graph.get (#32432)](2026-12-28T14-41-39Z_design_native_graph_dispatch/2026-12-28T14-41-39Z_design_native_graph_dispatch.md)

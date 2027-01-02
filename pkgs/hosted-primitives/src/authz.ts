@@ -61,6 +61,13 @@ export const MCPX_CANONICAL_SCOPES = [
   "id:write",
   // PM Read API scope (shared with PM_CANONICAL_SCOPES)
   "pm:read",
+  // AI router scopes (#37170)
+  "ai:rerank",
+  "ai:embed",
+  "ai:decision",
+  "ai:batch",
+  "ai:usage",
+  "ai:admin",
   // Multi-host control plane scopes
   "hosts:read",
   "hosts:write",
@@ -804,8 +811,8 @@ const FLEET_PR_WRITE_TOOLS = new Set([
 
 /**
  * Derive canonical MCPX scopes from granted tool names/patterns when a grant omits
- * explicit `scopes`. Covers all 43 canonical MCPX scopes (including all 20 `fleet:*`
- * scopes for `fleet.*` and all 43 for `*`).
+ * explicit `scopes`. Covers all 49 canonical MCPX scopes (including all 20 `fleet:*`
+ * scopes for `fleet.*` and all 49 for `*`).
  */
 export function deriveScopesFromToolPatterns(patterns: readonly string[]): string[] {
   const scopes = new Set<string>();
