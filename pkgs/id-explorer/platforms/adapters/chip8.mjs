@@ -58,7 +58,7 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
       tier: "cartridge-runtime",
       guestFormat: "CHIP-8 bytecode ROM (.ch8)",
       scope:
-        "Pure Roc CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID/Roc app platform.",
+        "Pure CHIP-8 bytecode VM (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs CHIP-8 bytecode only; not an ID app platform.",
     },
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
@@ -78,7 +78,7 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
       tier: "cartridge-runtime",
       guestFormat: "Super-CHIP bytecode ROM (.ch8)",
       scope:
-        "Pure Roc Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID/Roc app platform.",
+        "Pure Super-CHIP bytecode VM (128x64 hi-res 1bpp, 4 KiB RAM, 3584 B ROM cap). Runs Super-CHIP bytecode only; not an ID app platform.",
     },
     maxRomBytes: CHIP8_MAX_ROM_BYTES,
     maxMemoryBytes: CHIP8_MEM_BYTES,
@@ -98,7 +98,7 @@ export const CHIP8_PROFILE_LIMITS = deepFreeze({
       tier: "cartridge-runtime",
       guestFormat: "XO-CHIP bytecode ROM (.ch8)",
       scope:
-        "Pure Roc XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID/Roc app platform.",
+        "Pure XO-CHIP bytecode VM (128x64 2-plane 4-color, 64 KiB RAM, 65024 B ROM cap, 16 B audio pattern). Runs XO-CHIP bytecode only; not an ID app platform.",
     },
     maxRomBytes: XOCHIP_MAX_ROM_BYTES,
     maxMemoryBytes: XOCHIP_MEM_BYTES,

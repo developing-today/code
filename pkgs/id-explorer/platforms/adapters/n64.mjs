@@ -55,7 +55,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
     scope:
-      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",

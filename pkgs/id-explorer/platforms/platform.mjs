@@ -450,6 +450,35 @@ async function renderDirectory() {
   document.body.dataset.ready = "directory";
 }
 
+export function stripDuplicateNonPlatformClause(scope) {
+  const rawScope = String(scope || "").trim();
+  if (!rawScope) return "";
+  const trailingNoticeSuffixRe =
+    /not an ID(?:\/Roc)? app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+  let end = rawScope.length;
+  const trimTrailingSep = () => {
+    while (
+      end > 0 &&
+      (rawScope[end - 1] === "." || rawScope[end - 1] === ";" || /\s/u.test(rawScope[end - 1]))
+    ) {
+      end -= 1;
+    }
+  };
+  trimTrailingSep();
+  while (end > 0) {
+    const windowStart = Math.max(0, end - 640);
+    const tail = rawScope.slice(windowStart, end);
+    const match = trailingNoticeSuffixRe.exec(tail);
+    if (!match) break;
+    const matchStart = windowStart + match.index;
+    if (matchStart > 0 && !/[\s.;]/u.test(rawScope[matchStart - 1])) break;
+    end = matchStart;
+    trimTrailingSep();
+  }
+  const cleaned = rawScope.slice(0, end);
+  return cleaned ? (/[.!?]$/.test(cleaned) ? cleaned : cleaned + ".") : "";
+}
+
 async function main() {
   const requestedId = new URL(location.href).searchParams.get("id");
   if (!requestedId) {
@@ -476,13 +505,6 @@ async function main() {
   if (clsEl) {
     clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
     clsEl.dataset.rocAppPlatform = String(Boolean(isAppPlatform));
-    const stripDuplicateNonPlatformClause = (scope) => {
-      const trimmed = String(scope || "")
-        .trim()
-        .replace(/(?:[.;]\s*|\s+|^)not an ID(?:\/Roc)? app(?: execution)? platform\.?\s*$/i, "")
-        .trim();
-      return trimmed ? (/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".") : "";
-    };
     if (isCartridgeMachine) {
       const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
       clsEl.textContent =

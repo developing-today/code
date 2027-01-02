@@ -229,7 +229,7 @@ export const PYXEL_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Pyxel application archive / script (.pyxapp, .py)",
     scope:
-      "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform.",
+      "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/pyxel.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/pyxel.mjs",

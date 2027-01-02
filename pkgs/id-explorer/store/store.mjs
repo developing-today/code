@@ -3743,6 +3743,37 @@ export function attachPrivateRelease(stage) {
   return detach;
 }
 
+// BEGIN_NON_PLATFORM_NOTICE_HELPERS
+export function stripTrailingNonPlatformNotice(raw) {
+  const rawScope = String(raw || "").trim();
+  if (!rawScope) return "";
+  const trailingNoticeSuffixRe =
+    /not an ID(?:\/Roc)? app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+  let end = rawScope.length;
+  const trimTrailingSep = () => {
+    while (
+      end > 0 &&
+      (rawScope[end - 1] === "." || rawScope[end - 1] === ";" || /\s/u.test(rawScope[end - 1]))
+    ) {
+      end -= 1;
+    }
+  };
+  trimTrailingSep();
+  while (end > 0) {
+    const windowStart = Math.max(0, end - 640);
+    const tail = rawScope.slice(windowStart, end);
+    const match = trailingNoticeSuffixRe.exec(tail);
+    if (!match) break;
+    const matchStart = windowStart + match.index;
+    if (matchStart > 0 && !/[\s.;]/u.test(rawScope[matchStart - 1])) break;
+    end = matchStart;
+    trimTrailingSep();
+  }
+  const cleaned = rawScope.slice(0, end);
+  return cleaned ? (/[.!?]$/.test(cleaned) ? cleaned : cleaned + ".") : "";
+}
+// END_NON_PLATFORM_NOTICE_HELPERS
+
 function launchGuide(x, privatePreview) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
@@ -3772,11 +3803,7 @@ function launchGuide(x, privatePreview) {
   }
   if ((presenter || cartridgeMachine || fixturePreview) && x.degraded) panel.append(el("p",x.degraded));
   if (cartridgeMachine || fixturePreview) {
-    const trimmedScope = String(x.compatibilityScope || "")
-      .trim()
-      .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i,"")
-      .trim();
-    const cleanScope = trimmedScope ? (/[.!?]$/.test(trimmedScope) ? trimmedScope : trimmedScope+".") : "";
+    const cleanScope = stripTrailingNonPlatformNotice(x.compatibilityScope);
     if (cleanScope) panel.append(el("p",cleanScope));
     panel.append(el("p","Not an ID app platform (promotion requires #21467 conformance)."));
     if (x.consoleRoute && /^\/try\/system\/[a-z0-9-]+\/$/.test(x.consoleRoute)) {
@@ -4782,7 +4809,7 @@ function show() {
   if (isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x)) {
     compatRows.unshift(
       ["Classification",isOfficialCartridgeMachineListing(x) ? "Cartridge machine runtime" : "Fixture / SDK preview"],
-      ["ID/Roc app platform","No (requires #21467 conformance)"],
+      ["ID app platform","No (requires #21467 conformance)"],
     );
     if (x.compatibilityScope) compatRows.push(["Compatibility scope",x.compatibilityScope]);
   }

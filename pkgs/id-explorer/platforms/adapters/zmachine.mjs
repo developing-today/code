@@ -47,7 +47,7 @@ export const ZMACHINE_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Z-code interactive fiction story (.z3, .z5, .z8)",
     scope:
-      "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID/Roc app platform.",
+      "Clean-room Z-Machine 1.1 text-stream subset supporting v3, v5, and v8 only (fail-closed on v1/v2/v4/v6/v7; audio omitted). Turn-stepped story VM only; not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/zmachine.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zmachine.mjs",

@@ -56,7 +56,7 @@ export const PSX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
     scope:
-      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",

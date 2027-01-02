@@ -91,5 +91,5 @@ frame_rate_hz = 30
 iteration = "full-entity-set-per-frame"
 
 [leaderboard]
-canonical_board_id = "system:pico-8:cart:<slug>"
+canonical_board_id = "system:pico8:cart:<slug>"
 replay_schema = "id.vm-replay/v1"

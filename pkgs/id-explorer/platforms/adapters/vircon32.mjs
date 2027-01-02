@@ -58,7 +58,7 @@ export const VIRCON32_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Clean-room V32-CART subset binary (.v32)",
     scope:
-      "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+      "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",

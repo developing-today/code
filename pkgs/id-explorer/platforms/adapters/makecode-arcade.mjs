@@ -64,7 +64,7 @@ export const MAKECODE_ARCADE_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Offline Arcade Block Simulator bundle (.mkcd, schema id.arcade-bundle/v1)",
     scope:
-      "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform.",
+      "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, muted-metadata audio); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/makecode-arcade.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/makecode-arcade.mjs",

@@ -154,7 +154,7 @@ export const NES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "iNES 1.0 / NES 2.0 homebrew ROM (.nes)",
     scope:
-      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID/Roc app platform.",
+      "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, 2A03 5-channel APU 44.1 kHz stereo PCM). Runs supported NES homebrew ROMs only; not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/nes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/nes.mjs",

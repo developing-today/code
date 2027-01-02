@@ -77,7 +77,12 @@
         "jumpQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/8ceattourny-d1/?sha256=72a854014078",
       "boardId": "system:chip8:cart:8ceattourny-d1"
@@ -108,7 +113,12 @@
         "jumpQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/8ceattourny-d2/?sha256=9956030d69df",
       "boardId": "system:chip8:cart:8ceattourny-d2"
@@ -139,7 +149,12 @@
         "jumpQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/8ceattourny-d3/?sha256=3172d439a787",
       "boardId": "system:chip8:cart:8ceattourny-d3"
@@ -206,7 +221,12 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/caveexplorer/?sha256=45e7470121c0",
       "boardId": "system:chip8:cart:caveexplorer"
@@ -239,7 +259,14 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2",
+        "hex8": "Key 8",
+        "hexb": "Key B",
+        "hexc": "Key C",
+        "hexd": "Key D",
+        "hexe": "Key E",
+        "hexf": "Key F"
       },
       "deepLink": "/try/system/chip8/cart/chipquarium/?sha256=233e35651ce2",
       "boardId": "system:chip8:cart:chipquarium"
@@ -272,7 +299,12 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/chipwar/?sha256=a1eef7d9d4fd",
       "boardId": "system:chip8:cart:chipwar"
@@ -338,7 +370,8 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex5": "Key 5"
       },
       "deepLink": "/try/system/chip8/cart/dinorun/?sha256=7663be25d36d",
       "boardId": "system:chip8:cart:dinorun"
@@ -403,7 +436,11 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/chip8/cart/flightrunner/?sha256=982b4799ec82",
       "boardId": "system:chip8:cart:flightrunner"
@@ -499,7 +536,13 @@
         "loadStoreQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexc": "Key C"
       },
       "deepLink": "/try/system/chip8/cart/glitchghost/?sha256=2ca92a710e20",
       "boardId": "system:chip8:cart:glitchghost"
@@ -562,7 +605,8 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex5": "Key 5"
       },
       "deepLink": "/try/system/chip8/cart/knumberknower/?sha256=c9da4677a9d8",
       "boardId": "system:chip8:cart:knumberknower"
@@ -591,7 +635,12 @@
         "vfOrderQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/masquer8/?sha256=7a5214ffb089",
       "boardId": "system:chip8:cart:masquer8"
@@ -661,7 +710,23 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "seg16"
+        "touchInputMode": "seg16",
+        "hex0": "Key 0",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexa": "Key A",
+        "hexb": "Key B",
+        "hexc": "Key C",
+        "hexd": "Key D",
+        "hexe": "Key E",
+        "hexf": "Key F"
       },
       "deepLink": "/try/system/chip8/cart/mini-lights-out/?sha256=4a26361e2e0e",
       "boardId": "system:chip8:cart:mini-lights-out"
@@ -690,7 +755,12 @@
         "vfOrderQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/octoachip8story/?sha256=9ffb79961b47",
       "boardId": "system:chip8:cart:octoachip8story"
@@ -1070,7 +1140,12 @@
         "vfOrderQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/pumpkindressup/?sha256=27853797c78f",
       "boardId": "system:chip8:cart:pumpkindressup"
@@ -1099,7 +1174,12 @@
         "vfOrderQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/rps/?sha256=42e6c179c296",
       "boardId": "system:chip8:cart:rps"
@@ -1168,7 +1248,11 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "swipe"
+        "touchInputMode": "swipe",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/chip8/cart/snek/?sha256=09f67a5ef6f3",
       "boardId": "system:chip8:cart:snek"
@@ -1201,7 +1285,12 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9",
+        "hexe": "Key E"
       },
       "deepLink": "/try/system/chip8/cart/tank/?sha256=7ad2da93a858",
       "boardId": "system:chip8:cart:tank"
@@ -1234,7 +1323,8 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hexa": "Key A"
       },
       "deepLink": "/try/system/chip8/cart/tick/?sha256=4b6eef53b626",
       "boardId": "system:chip8:cart:tick"
@@ -1265,7 +1355,12 @@
         "jumpQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "seg16"
+        "touchInputMode": "seg16",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/chip8/cart/tombstontipp/?sha256=f3d2e3590aa6",
       "boardId": "system:chip8:cart:tombstontipp"
@@ -1298,7 +1393,13 @@
         "vBlankQuirks": true
       },
       "keyMap": {
-        "touchInputMode": "swipe"
+        "touchInputMode": "swipe",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/chip8/cart/wdl/?sha256=63f9c2180ec7",
       "boardId": "system:chip8:cart:wdl"
@@ -1331,7 +1432,12 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/superchip/cart/applejak/?sha256=fa492cec4474",
       "boardId": "system:superchip:cart:applejak"
@@ -1397,7 +1503,12 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/superchip/cart/bulb/?sha256=35201913e99b",
       "boardId": "system:superchip:cart:bulb"
@@ -1428,7 +1539,12 @@
         "jumpQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/superchip/cart/chipcross/?sha256=3912bc5273d5",
       "boardId": "system:superchip:cart:chipcross"
@@ -1461,7 +1577,9 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "swipe"
+        "touchInputMode": "swipe",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/superchip/cart/dodge/?sha256=3609d0a08270",
       "boardId": "system:superchip:cart:dodge"
@@ -1652,7 +1770,12 @@
         "loadStoreQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/superchip/cart/mondrian/?sha256=af8be5d5e5cd",
       "boardId": "system:superchip:cart:mondrian"
@@ -1680,7 +1803,9 @@
         "loadStoreQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/superchip/cart/mrworm/?sha256=70fabd963e66",
       "boardId": "system:superchip:cart:mrworm"
@@ -1713,7 +1838,9 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "swipe"
+        "touchInputMode": "swipe",
+        "hex7": "Key 7",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/superchip/cart/octogon/?sha256=2ec71c4b0cdb",
       "boardId": "system:superchip:cart:octogon"
@@ -1809,7 +1936,12 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/superchip/cart/squad/?sha256=87ae40f16b25",
       "boardId": "system:superchip:cart:squad"
@@ -1915,7 +2047,10 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "gamepad"
+        "touchInputMode": "gamepad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex8": "Key 8"
       },
       "deepLink": "/try/system/xochip/cart/businessiscontagious/?sha256=943cacf9e7af",
       "boardId": "system:xochip:cart:businessiscontagious"
@@ -1948,7 +2083,8 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex6": "Key 6"
       },
       "deepLink": "/try/system/xochip/cart/chickenscratch/?sha256=ee3edc3897f5",
       "boardId": "system:xochip:cart:chickenscratch"
@@ -2013,7 +2149,12 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/xochip/cart/expedition/?sha256=10bb4b3e1900",
       "boardId": "system:xochip:cart:expedition"
@@ -2079,7 +2220,9 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex1": "Key 1",
+        "hex2": "Key 2"
       },
       "deepLink": "/try/system/xochip/cart/garlicscape/?sha256=697ab21a6c03",
       "boardId": "system:xochip:cart:garlicscape"
@@ -2216,7 +2359,16 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex3": "Key 3",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/xochip/cart/octoma/?sha256=fc74f38127c2",
       "boardId": "system:xochip:cart:octoma"
@@ -2249,7 +2401,12 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "swipe"
+        "touchInputMode": "swipe",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/xochip/cart/octopartymix/?sha256=b5edd1928e4b",
       "boardId": "system:xochip:cart:octopartymix"
@@ -2282,7 +2439,16 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex0": "Key 0",
+        "hex1": "Key 1",
+        "hex2": "Key 2",
+        "hex4": "Key 4",
+        "hex5": "Key 5",
+        "hex6": "Key 6",
+        "hex7": "Key 7",
+        "hex8": "Key 8",
+        "hex9": "Key 9"
       },
       "deepLink": "/try/system/xochip/cart/ordinaryidlegarden/?sha256=694e53a93610",
       "boardId": "system:xochip:cart:ordinaryidlegarden"
@@ -2419,7 +2585,12 @@
         "vBlankQuirks": false
       },
       "keyMap": {
-        "touchInputMode": "none"
+        "touchInputMode": "keypad",
+        "hex2": "Key 2 (Up)",
+        "hex4": "Key 4 (Left)",
+        "hex5": "Key 5 (Action)",
+        "hex6": "Key 6 (Right)",
+        "hex8": "Key 8 (Down)"
       },
       "deepLink": "/try/system/xochip/cart/superneatboy/?sha256=fde2a2c9e4c2",
       "boardId": "system:xochip:cart:superneatboy"

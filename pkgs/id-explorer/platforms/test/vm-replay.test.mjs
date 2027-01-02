@@ -5305,6 +5305,136 @@ test("M6 Phase 1 Iter 7 security regressions: forged ZZT systemId/profileId cann
   }
 });
 
+test("T1.03 runtime wiring: createRecordedAdapter and encodeVmReplayToRunFrames invoke adapter.getCanonicalBoardId and adapter.getReplayMetadata (oracle: live adapter contract)", () => {
+  const chip8Mod = loadMod("chip8/core/chip8_core.wasm");
+  const rawChip8 = createChip8Adapter({ profileId: "chip8", coreWasmModule: chip8Mod });
+  const chip8Rom = new Uint8Array([0x60, 0x01, 0x12, 0x00]);
+
+  let boardIdCalls = 0;
+  let replayMetaCalls = 0;
+  const spiedAdapter = {
+    ...rawChip8,
+    getCanonicalBoardId(slug) {
+      boardIdCalls += 1;
+      return rawChip8.getCanonicalBoardId(slug);
+    },
+    getReplayMetadata() {
+      replayMetaCalls += 1;
+      return rawChip8.getReplayMetadata();
+    },
+  };
+
+  const recorded = createRecordedAdapter(spiedAdapter, {
+    cartridgeId: "chip8/beacon",
+  });
+  assert.equal(replayMetaCalls, 1, "createRecordedAdapter must invoke adapter.getReplayMetadata");
+  assert.equal(recorded.getReplayMetadata()?.schema, "id.vm-replay/v1");
+  assert.equal(recorded.getReplayMetadata()?.systemId, "chip8");
+
+  assert.equal(recorded.load(chip8Rom).ok, true);
+  assert.equal(recorded.getCanonicalBoardId(), "system:chip8:cart:beacon");
+  assert.equal(boardIdCalls, 1, "recorded.getCanonicalBoardId() must invoke adapter.getCanonicalBoardId");
+
+  recorded.resume();
+  recorded.runFrame();
+  const rec = recorded.stopRecording();
+
+  const encoded = encodeVmReplayToRunFrames(rec, { adapter: spiedAdapter });
+  assert.equal(boardIdCalls, 2, "encodeVmReplayToRunFrames must invoke adapter.getCanonicalBoardId");
+  assert.equal(replayMetaCalls, 2, "encodeVmReplayToRunFrames must invoke adapter.getReplayMetadata");
+  assert.equal(encoded.header.settings.boardId, "system:chip8:cart:beacon");
+  assert.equal(encoded.header.settings.replayMetadata?.schema, "id.vm-replay/v1");
+  assert.equal(encoded.header.settings.replayMetadata?.systemId, "chip8");
+});
+
+test("Phase 5 Iter 2 regression: vm-replay forwards cartSlug to createWatchEvaluator across live/seek/replay and routes 0-arg & 1-arg wrapped.getCanonicalBoardId consistently (oracle: canonicalBoardId parity & fail-closed slug normalization)", () => {
+  const chip8Mod = loadMod("chip8/core/chip8_core.wasm");
+  const chip8Rom = fs.readFileSync(path.join(FIXTURES_DIR, "chip8/beacon.ch8"));
+  const cartSha = sha256Hex(chip8Rom);
+
+  // Watch descriptor matched by cartridgeSha256 ONLY (omitting cartridgeId!)
+  const shaOnlyWatch = {
+    schema: "id.vm-watch/v1",
+    descriptorId: "test/p5i2-sha-only-watch",
+    systemId: "chip8",
+    cartridgeSha256: cartSha,
+    fields: { pc: { domain: "register", name: "pc", default: 0 } },
+    boards: [{ boardId: "main", sort: "desc", value: { ref: "pc" } }],
+  };
+
+  const makeChip8 = () => createChip8Adapter({ profileId: "chip8", coreWasmModule: chip8Mod });
+  const recorded = createRecordedAdapter(makeChip8(), {
+    cartridgeId: "chip8/beacon",
+    cartridgeSha256: cartSha,
+    watchDescriptor: shaOnlyWatch,
+    keyframeInterval: 2,
+  });
+  assert.equal(recorded.load(chip8Rom).ok, true);
+
+  // 1. Both 0-arg and 1-arg wrapped.getCanonicalBoardId route through resolveAdapterCanonicalBoardId
+  assert.equal(recorded.getCanonicalBoardId(), "system:chip8:cart:beacon");
+  assert.equal(recorded.getCanonicalBoardId("chip8/beacon"), "system:chip8:cart:beacon");
+  assert.equal(recorded.getCanonicalBoardId("beacon"), "system:chip8:cart:beacon");
+  assert.equal(recorded.getCanonicalBoardId("chip8/other-cart"), "system:chip8:cart:other-cart");
+  // Malformed slugs fail closed to null (never throwing)
+  assert.equal(recorded.getCanonicalBoardId("bad slug!"), null);
+  assert.equal(recorded.getCanonicalBoardId(""), null);
+  assert.equal(recorded.getCanonicalBoardId("<script>"), null);
+
+  // Hostile adapter returning XSS or throwing fails closed to null on both 0-arg and 1-arg calls
+  const hostileRaw = makeChip8();
+  const hostileRec = createRecordedAdapter(
+    {
+      ...hostileRaw,
+      getCanonicalBoardId: () => "<script>alert(1)</script>",
+    },
+    { cartridgeId: "chip8/beacon" },
+  );
+  assert.equal(hostileRec.getCanonicalBoardId(), null);
+  assert.equal(hostileRec.getCanonicalBoardId("chip8/beacon"), null);
+
+  const throwingRec = createRecordedAdapter(
+    {
+      ...hostileRaw,
+      getCanonicalBoardId: () => {
+        throw new Error("boom");
+      },
+    },
+    { cartridgeId: "chip8/beacon" },
+  );
+  assert.equal(throwingRec.getCanonicalBoardId(), null);
+  assert.equal(throwingRec.getCanonicalBoardId("chip8/beacon"), null);
+
+  // 2. cartSlug forwarded into createWatchEvaluator in live, seekToFrame, and replayVmRecording
+  recorded.resume();
+  recorded.runFrame();
+  recorded.runFrame();
+  recorded.runFrame();
+
+  assert.equal(recorded.getLiveWatchHud()?.canonicalBoardId, "system:chip8:cart:beacon");
+
+  // Seek to frame 1 (re-creates evaluator without keyframe at frame 1) and back to frame 3
+  assert.equal(recorded.seekToFrame(1).ok, true);
+  assert.equal(recorded.getLiveWatchHud()?.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.equal(recorded.seekToFrame(3).ok, true);
+  assert.equal(recorded.getLiveWatchHud()?.canonicalBoardId, "system:chip8:cart:beacon");
+
+  const rec = recorded.stopRecording();
+  assert.equal(rec.watchResult?.canonicalBoardId, "system:chip8:cart:beacon");
+
+  const rep = replayVmRecording({
+    adapter: makeChip8(),
+    romBytes: chip8Rom,
+    recording: rec,
+    watchDescriptor: shaOnlyWatch,
+    verifyCheckpoints: true,
+  });
+  assert.equal(rep.ok, true, `expected sha-only watch replay ok, got ${rep.code}: ${rep.reason}`);
+  assert.equal(rep.watchResult?.canonicalBoardId, "system:chip8:cart:beacon");
+  assert.deepEqual(rep.watchResult, rec.watchResult);
+});
+
+
 
 
 

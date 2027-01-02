@@ -401,7 +401,7 @@ const seeds = [
       rocAppPlatform: true,
       upstreamName: "Web Runtime",
       compatibilityTier: "id-roc-catalog",
-      compatibilityScope: "Browser WebWasmApp host running ordinary ID/Roc catalog apps compiled to Wasm32.",
+      compatibilityScope: "Browser WebWasmApp host running ordinary ID catalog apps compiled to Wasm32.",
     } : {}),
     platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],

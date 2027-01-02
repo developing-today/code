@@ -60,7 +60,7 @@ export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "Classic ZZT world file (.zzt)",
     scope:
-      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID/Roc app platform.",
+      "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, muted-metadata audio, no DOS binaries). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/zzt.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/zzt.mjs",

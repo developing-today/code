@@ -1766,7 +1766,7 @@ test(
       };
 
       const disclosureSentence =
-        "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+        "Not an ID app platform (promotion requires #21467 conformance).";
       const allNonAppIds = [
         ...EXPECTED_2_CARTRIDGE_PREVIEWS,
         ...EXPECTED_5_FIXTURE_SUBSETS,
@@ -1838,7 +1838,7 @@ test(
           `${fixId} #detail missing #21467 non-platform disclosure`,
         );
         assert.equal(
-          (detailText.match(/not an id\/roc app/gi) || []).length,
+          (detailText.match(/not an id(?:\/roc)? app/gi) || []).length,
           1,
           `${fixId} #detail must state non-platform disclosure strictly once`,
         );
@@ -1875,9 +1875,9 @@ test(
           `${fixId} Compatibility table Classification must be Fixture / SDK preview`,
         );
         assert.equal(
-          compat["ID/Roc app platform"],
+          compat["ID app platform"],
           "No (requires #21467 conformance)",
-          `${fixId} Compatibility table ID/Roc app platform must be No (requires #21467 conformance)`,
+          `${fixId} Compatibility table ID app platform must be No (requires #21467 conformance)`,
         );
         assert.ok(
           typeof compat["Compatibility scope"] === "string" &&
@@ -2083,7 +2083,7 @@ test(
         );
         const { facts: platCompat } = await readCompatFacts();
         assert.equal(
-          platCompat["ID/Roc app platform"],
+          platCompat["ID app platform"],
           undefined,
           `${platId} Compatibility table must not mark it as non-platform`,
         );
@@ -2154,7 +2154,7 @@ test(
           `${machineId} #detail missing #21467 non-platform disclosure`,
         );
         assert.equal(
-          (detailText.match(/not an id\/roc app/gi) || []).length,
+          (detailText.match(/not an id(?:\/roc)? app/gi) || []).length,
           1,
           `${machineId} #detail must state non-platform disclosure strictly once`,
         );
@@ -2204,9 +2204,9 @@ test(
           `${machineId} Compatibility table Classification must be Cartridge machine runtime`,
         );
         assert.equal(
-          compat["ID/Roc app platform"],
+          compat["ID app platform"],
           "No (requires #21467 conformance)",
-          `${machineId} Compatibility table ID/Roc app platform must be No (requires #21467 conformance)`,
+          `${machineId} Compatibility table ID app platform must be No (requires #21467 conformance)`,
         );
         assert.ok(
           typeof compat["Compatibility scope"] === "string" &&
@@ -2256,7 +2256,7 @@ test(
           targetRe: /Desktop preview/i,
           runtimeKind: "fixture-subset",
           rocAppPlatform: "false",
-          clsMatchRe: /^Single-app desktop preview\b/i,
+          clsMatchRe: /^Desktop presenter preview\b/i,
           expectReady: false,
         },
         {
@@ -2264,7 +2264,7 @@ test(
           targetRe: /Desktop preview/i,
           runtimeKind: "fixture-subset",
           rocAppPlatform: "false",
-          clsMatchRe: /^Single-app desktop preview\b/i,
+          clsMatchRe: /^Desktop presenter preview\b/i,
           expectReady: false,
         },
         {
@@ -2272,7 +2272,7 @@ test(
           targetRe: /Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: true,
         },
         {
@@ -2280,7 +2280,7 @@ test(
           targetRe: /Semantic HTML\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
         {
@@ -2288,7 +2288,7 @@ test(
           targetRe: /Linux x86-64\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
         {
@@ -2296,7 +2296,7 @@ test(
           targetRe: /Plaza ABI v1\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
         {
@@ -2304,7 +2304,7 @@ test(
           targetRe: /Gopher\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
         {
@@ -2312,7 +2312,7 @@ test(
           targetRe: /Gemini\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
         {
@@ -2320,7 +2320,7 @@ test(
           targetRe: /Telnet\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
         {
@@ -2328,7 +2328,7 @@ test(
           targetRe: /SSH\s*·\s*Local session/i,
           runtimeKind: "id-roc-platform",
           rocAppPlatform: "true",
-          clsMatchRe: /^ID\/Roc app platform\b/,
+          clsMatchRe: /^ID app platform\b/,
           expectReady: false,
         },
       ];
@@ -2405,23 +2405,23 @@ test(
         if (spec.rocAppPlatform === "false") {
           assert.doesNotMatch(
             clsText,
-            /^ID\/Roc app platform/i,
-            `${spec.id} #classification must not start with 'ID/Roc app platform'`,
+            /^ID(?:\/Roc)? app platform/i,
+            `${spec.id} #classification must not start with 'ID app platform'`,
           );
           assert.ok(
             clsText.includes(disclosureSentence),
             `${spec.id} #classification missing #21467 disclosure: ${clsText}`,
           );
           assert.equal(
-            (clsText.match(/not an id\/roc app/gi) || []).length,
+            (clsText.match(/not an id(?:\/roc)? app/gi) || []).length,
             1,
             `${spec.id} #classification must state non-platform disclosure strictly once: ${clsText}`,
           );
         } else {
           assert.doesNotMatch(
             clsText,
-            /Not an ID\/Roc app platform/i,
-            `${spec.id} #classification must not claim 'Not an ID/Roc app platform'`,
+            /Not an ID(?:\/Roc)? app platform/i,
+            `${spec.id} #classification must not claim 'Not an ID app platform'`,
           );
         }
 
@@ -2478,11 +2478,11 @@ test(
       assert.ok(info.meta.includes(sys.compatibility.tier));
       assert.ok(info.meta.includes(sys.compatibility.guestFormat));
       assert.ok(
-        info.scope.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
+        info.scope.includes("Not an ID app platform (promotion requires #21467 conformance)."),
         `${sys.systemId}: classification scope missing #21467 non-platform disclosure`,
       );
       assert.equal(
-        (info.scope.match(/not an id\/roc app/gi) || []).length,
+        (info.scope.match(/not an id(?:\/roc)? app/gi) || []).length,
         1,
         `${sys.systemId}: non-platform disclosure must appear strictly once (no duplication)`,
       );
