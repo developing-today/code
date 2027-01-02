@@ -685,7 +685,9 @@ fn verify_accepts_mirror_and_reports_mismatch() {
     })
     .unwrap();
     assert!(!bad.valid);
-    assert!(bad.checks.iter().any(|c| !c.ok && c.name.contains(&first)));
+    // Check names carry the plan source (layout:<path> wins the
+    // shared bundles/* path), so match on the published rel path.
+    assert!(bad.checks.iter().any(|c| !c.ok && c.name.contains(rel)));
 
     // Missing file.
     std::fs::remove_file(&p).unwrap();
