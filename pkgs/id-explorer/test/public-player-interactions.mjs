@@ -66,9 +66,20 @@ async function main(version) {
             const form = panel.locator("form");
             const round = panel.getByRole("button", { name: "Round", exact: true });
             if (width === 390) await round.tap(); else await round.click();
-            const precision = form.getByLabel("Decimal places", { exact: true });
-            const rounding = form.getByLabel("Rounding mode", { exact: true });
-            const expression = form.getByLabel("Expression", { exact: true });
+            assert.equal(await round.getAttribute("aria-pressed"), "true", "Round action selected");
+            // A wrapped select's label text can include its option text.
+            // Bind each control through its exact visible label span and
+            // check the explicit HTML label association instead.
+            const field = async (name, tag) => {
+              const label = form.locator("label").filter({ has: page.getByText(name, { exact: true }) });
+              assert.equal(await label.count(), 1, name);
+              const input = label.locator(tag);
+              assert.equal(await label.getAttribute("for"), await input.getAttribute("id"), name + " label association");
+              return input;
+            };
+            const precision = await field("Decimal places", "select");
+            const rounding = await field("Rounding mode", "select");
+            const expression = await field("Expression", "input");
             await precision.selectOption("2");
             await rounding.selectOption("half-up");
             await expression.fill("9.995");
