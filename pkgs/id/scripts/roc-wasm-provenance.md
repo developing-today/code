@@ -129,3 +129,14 @@ a receipt whose staged Wasm is absent are rejected before output. Partial
 receipt coverage remains honest: absent sidecars do not invent a compiler
 digest. This is an opt-in transport endpoint, not a claim that older
 cached releases or normal catalog producers already emit receipts.
+
+For a clean, reviewed app web recipe, `build-app apps/calc-basic/web
+"$work/bundle"` uses its ordinary build.sh and records the fresh final Wasm.
+The absolute resolved ROC entrypoint, source entry and recipe are checked
+before/after. The schema 2 bundle names final shipped bytes, not a raw
+compiler artifact, full dependency closure or a signed attestation; it
+relies on the reviewed recipe honoring ROC. Existing app output is refused
+so an old cached module cannot be restamped. Copy the verified bundle's
+module.wasm to the selected staged <app>-web.wasm and provenance.json to
+the dedicated <app>-web.provenance.json receipt directory for graph intake.
+This opt-in recipe mode does not alter normal shard builds or cache keys.
