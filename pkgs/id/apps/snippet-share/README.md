@@ -56,19 +56,19 @@ node pkgs/id/apps/snippet-share/test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capability protocol (`core/App.roc:85`)**: returns `wants = |_model| "{}"`
+- **Capability protocol (`core/App.roc:87-88`)**: returns `wants = |_model| "{}"`
   per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
   [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
 
 ## Manifest Drift Audit
 
-Audited at base `64b6f0b5b7613e24d73da6c3c1af359d9e4597ec` (run `20270101-205715z`, model `Gemini`, `2027-01-01T20:57:15Z` / `2027-01-01T14:57:15-06:00`, seed `Gemini|2027-01-01T20:57:15Z|2027-01-01T14:57:15-06:00`):
+Audited at base `663af9fa8cc915acc67e05cdf5c98450175118f9` (run `20270102-181122z`, model `Gemini (executing runtime only exposes the generic name Gemini)`, `2027-01-02T18:11:22Z` / `2027-01-02T12:11:22-06:00`, seed `Gemini|2027-01-02T18:11:22Z`; `compiled_by_producer: false`):
 
-- **Manifest:** `app.toml` parses cleanly (`tomllib`).
-- **Identity:** `id = "pastebin-snippet"`, `name = "Pastebin & Snippet Share"`, `version = "0.1.0"`.
+- **Manifest:** `pkgs/id/apps/snippet-share/app.toml` parses cleanly (`tomllib`).
+- **Identity:** `id = "snippet-share"`, `name = "Snippet Share"`, `version = "0.1.0"` (matching `title = "Snippet Share"` at `core/App.roc:76` and `app_id = "snippet-share"` at `core/App.roc:77`).
 - **Classification:** `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`.
-- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"`, `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/pastebin-snippet"`.
-- **Platforms:** 8 declared (`roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pastebin-snippet-web.wasm"`.
+- **Program & Interface:** `program.kind = "roc-world"`, `program.source = "program/"` (`program/main.roc:10` -> `App.program` `core/App.roc:10–20` via `Panel.keep_status`; `program/build.sh:16` -> `snippet-share.wasm`), `interfaces.web.mode = "adapter"`, `interfaces.web.route = "/snippet-share"` (`web/main.roc:10`; `web/build.sh:16` -> `snippet-share-web.wasm`).
+- **Platforms:** 8 declared (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/snippet-share-web.wasm"` (`stdio/main.roc:10` -> `App.stdio_program` `core/App.roc:22–31`; `stdio/build.sh:14` -> `snippet-share-stdio`).
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []`.
-- **Source Verification (`core/App.roc`):** `wants = |_model| "{}"` (lines 85-85); **48** inline `expect` blocks.
-- **Drift Result:** **0 code/manifest drift** detected between `app.toml` and `core/App.roc`.
+- **Source Verification (`core/App.roc`):** 1,086 lines; `wants = |_model| "{}"` (`L87–88`); `records` (`L102–108`, appending `transclude_refs`); `snapshot` (`L823–824`), `restore` (`L836–837`); **50** col-0 inline `expect` blocks (`L208–1083`).
+- **Discrepancy Flagged:** `app.toml:5` description states `"Store text and code snippets under their SHA-256 hash"`, whereas `core/App.roc` (`L3`, `L34`, `L78`) hashes snippets with `hash.Blake3` (`BLAKE3`). Tracked in `EXPOSITION.md` / `PROPOSED_ISSUES.md` for coordinated `app.toml` + `pkgs/id-explorer/src/packaged.json` update.
