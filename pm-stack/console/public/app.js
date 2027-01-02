@@ -746,8 +746,26 @@ async function viewLive() {
       return;
     }
     list.replaceChildren(
-      ...commands.map((command) =>
-        card(
+      ...commands.map((command) => {
+        const detail = h("div", { class: "meta", hidden: true });
+        let loaded = false;
+        const toggle = async () => {
+          detail.hidden = !detail.hidden;
+          if (detail.hidden || loaded || !command.seq) return;
+          loaded = true;
+          detail.textContent = "Loading parameters…";
+          try {
+            const res = await fetch(`/api/mcp/commands/${command.seq}`, { headers: { accept: "application/json" }, cache: "no-store" });
+            const data = await res.json();
+            const c = data.command || {};
+            detail.replaceChildren(
+              h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
+              h("pre", {},
+                c.params == null ? "No parameters were recorded for this event." : JSON.stringify(c.params, null, 2)),
+            );
+          } catch { detail.textContent = "Parameters could not be read just now."; loaded = false; }
+        };
+        const el = card(
           h(
             "div",
             { class: "row" },
@@ -770,8 +788,13 @@ async function viewLive() {
               .filter(Boolean)
               .join(" · "),
           ),
-        ),
-      ),
+          detail,
+        );
+        el.style.cursor = "pointer";
+        el.title = "Show parameters";
+        el.addEventListener("click", toggle);
+        return el;
+      }),
     );
   };
   const load = async () => {
@@ -2113,6 +2136,140 @@ function viewAsk(sub) {
 
 // ---- more --------------------------------------------------------------
 
+/** The installed Android build, as the app itself told this page when it
+ * opened it (`?appVersion=…&appCode=…`, put there by PmLauncherActivity),
+ * kept on this device so later opens still know it. A build from before
+ * that reporting existed says nothing, and that is said plainly rather
+ * than guessed at. Pure for the tests: `search` is the page's query,
+ * `stored` what this device kept last time (or null). */
+export function installedApp(search, stored) {
+  const clean = (name, code) =>
+    typeof name === "string" && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(name) && Number.isSafeInteger(code) && code > 0
+      ? { name, code }
+      : null;
+  try {
+    const params = new URLSearchParams(search || "");
+    const told = clean(params.get("appVersion"), Number(params.get("appCode")));
+    if (told) return told;
+  } catch {
+    // No readable query: fall through to what was kept.
+  }
+  try {
+    const kept = typeof stored === "string" ? JSON.parse(stored) : stored;
+    return clean(kept?.name, kept?.code);
+  } catch {
+    return null;
+  }
+}
+
+/** What the update check says, in plain words, from the installed build
+ * (or null when this build does not report itself) and the newest
+ * released build (or null when none is published / none could be read).
+ * `state` is what the screen acts on: only "update" offers the install. */
+export function appUpdateSaid(installed, release) {
+  if (!release) return { state: "no-release", text: "No released build could be read, so there is nothing to compare against yet." };
+  if (!installed)
+    return {
+      state: "unknown-installed",
+      text: `Newest available: ${release.name} (${release.code}). This installed build does not report its own version here — open “Icon color and updates” in the app, or install the newest build below, and this screen will show both versions from then on.`,
+    };
+  if (release.code > installed.code)
+    return { state: "update", text: `Update available: ${release.name} (${release.code}). Installed on this phone: ${installed.name} (${installed.code}).` };
+  return { state: "current", text: `Up to date. Installed on this phone: ${installed.name} (${installed.code}). Newest available: ${release.name} (${release.code}).` };
+}
+
+/** The native icon-colour-and-updates screen, reached the way Chrome in
+ * the app actually follows: an intent address naming the package, with
+ * this screen as the fallback. A bare `pmconsole://appearance` link is
+ * silently dropped by the Trusted Web Activity, which is why the old
+ * link appeared to do nothing. */
+export function appearanceUrl(pkg, fallback) {
+  return `intent://appearance#Intent;scheme=pmconsole;package=${pkg || "today.developing.pmconsole"};S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
+}
+
+/** The last update check this screen made: what it found, or why it
+ * could not. Kept between draws so redrawing More does not re-ask, and
+ * so a failure stays on screen instead of vanishing. */
+let appCheck = { state: "idle", release: null, error: "", at: null };
+
+function installedHere() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem("pm-app-installed");
+  } catch {
+    stored = null;
+  }
+  const installed = installedApp(typeof location === "undefined" ? "" : location.search, stored);
+  if (installed) {
+    try {
+      localStorage.setItem("pm-app-installed", JSON.stringify(installed));
+    } catch {
+      // Not kept: the address still says it on this open.
+    }
+  }
+  return installed;
+}
+
+/** Ask what the newest released build is. `fresh` is the force-check:
+ * the edge asks GitHub again instead of answering from its ten-minute
+ * copy. Failures land in appCheck.error and are shown, never swallowed. */
+async function checkAppUpdate(fresh) {
+  if (appCheck.state === "checking") return;
+  appCheck = { ...appCheck, state: "checking", error: "" };
+  draw();
+  try {
+    if (!me.edge) throw new Error("this page is served straight from the laptop, which does not read the release — use “Icon color and updates” in the app");
+    const got = await api(fresh ? "android?fresh=1" : "android");
+    if (offline) throw new Error("no connection — showing the last answer this device kept, if any");
+    if (got?.trouble && !got?.release) throw new Error(`GitHub could not be asked: ${got.trouble}`);
+    appCheck = { state: "done", release: got?.release || null, error: got?.trouble ? `GitHub could not be asked just now (${got.trouble}); this is the last build it described.` : "", at: Date.now() };
+  } catch (error) {
+    appCheck = { ...appCheck, state: "error", error: error.message || String(error), at: Date.now() };
+  }
+  draw();
+}
+
+/** The App update card at the bottom of More: installed version, newest
+ * available version, whether an update is waiting, and a force-check
+ * that really re-asks. This is the screen the owner actually sees, so
+ * the answer lives here, not only behind the native screen. */
+function appUpdateCard() {
+  if (appCheck.state === "idle") checkAppUpdate(false);
+  const installed = installedHere();
+  const release = appCheck.release;
+  const said = appCheck.state === "checking" && !release ? null : appUpdateSaid(installed, release);
+  const fallback = `${location.origin}/console/#more`;
+  return card(
+    h("h3", {}, "App update"),
+    h("p", {}, installed ? `Installed on this phone: ${installed.name} (${installed.code}).` : "Installed on this phone: this build does not report its version here."),
+    h(
+      "p",
+      {},
+      appCheck.state === "checking"
+        ? "Checking for updates…"
+        : release
+          ? `Newest available: ${release.name} (${release.code})${release.built ? `, built ${ago(release.built)}` : ""}.`
+          : "Newest available: not known yet.",
+    ),
+    said ? h("p", { class: said.state === "update" ? "why" : "meta" }, said.text) : null,
+    appCheck.error ? h("p", { class: "why" }, `Could not check for updates: ${appCheck.error}`) : null,
+    appCheck.at && appCheck.state !== "checking" ? h("p", { class: "meta" }, `Last checked ${ago(new Date(appCheck.at).toISOString())}.`) : null,
+    h(
+      "div",
+      { class: "row end" },
+      h("a", { class: "button ghost", href: appearanceUrl(me.androidPackage, fallback) }, "Icon color and updates"),
+      h(
+        "button",
+        { class: "small", disabled: appCheck.state === "checking" ? true : null, onclick: () => checkAppUpdate(true) },
+        appCheck.state === "checking" ? "Checking…" : "Check for updates now",
+      ),
+      me.androidApp || release
+        ? h("a", { class: "button", href: "/console/pm-console.apk" }, said?.state === "update" ? "Download and install update" : "Download the app")
+        : null,
+    ),
+  );
+}
+
 function viewMore() {
   const ops = docs.ops || {};
   const b = docs.core.board || { counts: {} };
@@ -2156,7 +2313,12 @@ function viewMore() {
   }
   out.push(
     h("h2", {}, "Access & credentials"),
-    h("a", { class: "link", href: "pmconsole://appearance" }, "Icon color and updates", h("span", {}, "Pick the app icon color (amber by default) and check for app updates — in the Android app")),
+    h(
+      "a",
+      { class: "link", href: appearanceUrl(me.androidPackage, `${location.origin}/console/#more`) },
+      "Icon color and updates",
+      h("span", {}, "Pick the app icon color (amber by default) and check for app updates — in the Android app"),
+    ),
     h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients, mint OAuth bootstrap codes, and manage dynamic GitHub OIDC grants")),
     h("a", { class: "link", href: "/settings/hosts" }, "Hosts & capabilities", h("span", {}, "Review hosts, toggle purposes/capabilities, run self-tests, and view sticky sessions")),
     h("a", { class: "link", href: "/settings/pools" }, "Host pools", h("span", {}, "Manage required/wanted capabilities, members, and least-busy round-robin routing")),
@@ -2166,7 +2328,7 @@ function viewMore() {
   out.push(
     h("h2", {}, "This app"),
     h("p", { class: "meta" }, `Signed in as ${me.email || me.certName || me.via || "…"}`),
-    me.androidApp ? h("a", { class: "link", href: "/console/pm-console.apk" }, "Android app", h("span", {}, "Download the signed build for this phone")) : null,
+    appUpdateCard(),
     h(
       "a",
       {

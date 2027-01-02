@@ -209,3 +209,18 @@ Replacement durations use the same 1–20160 minute bound as the base.
 Unknown and duplicate identities, invalid windows and invalid changes
 are explicit failures, not dropped exceptions. Binding a change to a
 specific CRDT time-head, permissions, and rebasing remain caller concerns.
+
+### Finite pinned wall-minute series
+
+`WallSeries.occurrences` and `WallSeries.window` use the pinned 2025b current-rule subset with an explicit version and named zone. A valid finite interval rule includes explicit DTSTART, skips generated nonexistent minutes before COUNT, selects the first fold, and emits stable UTC starts/identities. Unknown rules, pre-rule or out-of-range minutes and exhausted bounded candidate searches fail without partial results. This is not a complete RFC recurrence parser or historical IANA TZDB.
+
+`WallSeries.date_set(rule, rdates, exdates)` composes explicit local minute
+lists in the rule's **same pinned zone**, including multi-value additions
+and removals. Explicit gap minutes use the pre-transition offset, and fold
+minutes choose the first occurrence. Generated gap minutes remain skipped.
+The sorted UTC union is deduplicated before EXDATE subtraction (including
+DTSTART), bounded to 366 distinct identities with at most 366 inputs per
+list. Invalid/pre-profile local minutes fail the entire operation. The
+result provides original identities for `OccurrenceOverride.apply`.
+This is a pure minute-profile composition, not imported iCalendar syntax,
+mixed-TZID dates, PERIOD RDATE, app persistence or complete TZDB support.

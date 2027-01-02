@@ -117,6 +117,28 @@ WorkspaceModes := {}.{
         }
     }
 
+    ## Seed domain-provided featured presets in their original order.
+    seed_defaults = |workspace, defaults, format, summary| List.fold(defaults, workspace, |acc, pair| {
+        (name, params) = pair
+        match Workspace.save_preset(acc, name, format(params), summary(params)) {
+            Ok(next) => next
+            Err(_) => acc
+        }
+    })
+
+    ## Featured defaults use the same mode and arity across calculator apps.
+    preset_with_defaults = |model, words, first, restore, seed, loaded_message| {
+        if word(words, 1) == "defaults" {
+            if List.len(words) == 2 {
+                { ..model, workspace: seed(model.workspace), mode: Presets, ok: Bool.True, message: loaded_message }
+            } else {
+                { ..model, ok: Bool.False, message: "Usage: preset defaults" }
+            }
+        } else {
+            preset_with(model, words, first, restore, "Usage: preset save|load|del <name> | preset defaults")
+        }
+    }
+
     ## `pin a` or `pin b`, with `first` as for `preset`.
     pin = |model, words, first| {
         slot = word(words, 1)

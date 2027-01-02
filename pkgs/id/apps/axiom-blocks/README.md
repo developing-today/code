@@ -195,7 +195,7 @@ with par danger warnings, and grades a full clear S/A/B/C/D.
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   (`Game.stdio_program`, defined at `game/Game.roc:75-90`) targeting the native
-  `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`),
+  `x64musl` and `arm64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`),
   driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:1248-1249` unconditionally returns

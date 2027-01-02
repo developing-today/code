@@ -114,8 +114,16 @@ function makeMiniDom() {
     fullscreenEnabled: false,
     activeElement: null,
     createElement: tag => new MiniEl(tag),
-    addEventListener() {},
-    removeEventListener() {},
+    _listeners: new Map(),
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set())
+      this._listeners.get(type).add(fn)
+    },
+    removeEventListener(type, fn) { this._listeners.get(type)?.delete(fn) },
+    dispatchEvent(event) {
+      for (const fn of [...(this._listeners.get(event.type) ?? [])]) fn(event)
+      return true
+    },
   }
   return { doc, MiniEl }
 }
@@ -869,3 +877,29 @@ test(
   }),
 )
 
+
+test(
+  'cabinet fullscreen retries on first gesture when launch activation expired (oracle: games fullscreen again)',
+  withCabinetDom(async ({ doc, MiniEl, makeDialog, makeApi }) => {
+    doc.fullscreenEnabled = true
+    const { dialog } = makeDialog()
+    let calls = 0
+    dialog.requestFullscreen = async () => {
+      calls += 1
+      if (calls === 1) throw new Error('no user activation')
+      doc.fullscreenElement = dialog
+    }
+    const frame = new MiniEl('iframe')
+    cabinetView(makeApi({ id: 'asteroids', title: 'Asteroids' }), dialog, frame, { fullScreen: true })
+    await new Promise(r => setTimeout(r, 0))
+    assert.equal(calls, 1, 'launch attempts native fullscreen immediately')
+    assert.equal(doc.fullscreenElement, null, 'denied launch stays CSS-fill only')
+    doc.dispatchEvent(new Event('pointerdown'))
+    await new Promise(r => setTimeout(r, 0))
+    assert.equal(calls, 2, 'first gesture inside cabinet retries native fullscreen')
+    assert.equal(doc.fullscreenElement, dialog)
+    doc.dispatchEvent(new Event('pointerdown'))
+    await new Promise(r => setTimeout(r, 0))
+    assert.equal(calls, 2, 'no retry spam once native fullscreen is held')
+  }),
+)

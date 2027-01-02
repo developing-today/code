@@ -195,6 +195,31 @@ make_fixture "$MUT"
 sed -i '/^        id: build$/a\        continue-on-error: true' "$MUT/$WF_REL"
 expect_fail "$MUT" "build step with continue-on-error"
 
+MUT="$TMP/other-step-continue-on-error"
+make_fixture "$MUT"
+sed -i '/^      - name: Make room for the four release builds$/a\        continue-on-error: true' "$MUT/$WF_REL"
+expect_fail "$MUT" "non-cache step with continue-on-error"
+
+MUT="$TMP/cache-step-blocks-smoke"
+make_fixture "$MUT"
+sed -i '/^      - name: Populate local Nix binary cache$/,/^      - name: Save local Nix binary cache$/ { /^        continue-on-error: true$/d; }' "$MUT/$WF_REL"
+expect_fail "$MUT" "cache population can block smoke"
+
+MUT="$TMP/cache-save-blocks-smoke"
+make_fixture "$MUT"
+sed -i '/^      - name: Save local Nix binary cache$/,/^      - name: Run the per-variant smoke suite$/ { /^        continue-on-error: true$/d; }' "$MUT/$WF_REL"
+expect_fail "$MUT" "cache save can block smoke"
+
+MUT="$TMP/nix-copy-no-recursive"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'nix copy --to ' 'nix copy --no-recursive --to '
+expect_fail "$MUT" "nix copy with --no-recursive breaks binary cache references"
+
+MUT="$TMP/nix-copy-invalid-recursive"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'nix copy --to ' 'nix copy --recursive --to '
+expect_fail "$MUT" "nix copy with invalid --recursive flag"
+
 MUT="$TMP/reintroduced-mnc"
 make_fixture "$MUT"
 py_replace "$MUT/$WF_REL" \
@@ -240,25 +265,25 @@ for scenario in failure incomplete blank retry success; do
     bash -e "$TMP/build.sh" >"$TMP/log" 2>&1 || rc=$?
   attempts=$(wc -l <"$TMP/attempts")
   case "$scenario" in
-    failure | incomplete | blank)
-      if [[ $rc -eq 0 || $attempts -ne 3 || -s "$TMP/outputs" ]]; then
-        note_fail "$scenario must exhaust retries and publish nothing"
-      fi
-      ;;
-    retry | success)
-      expected=1
-      if [[ $scenario == retry ]]; then expected=2; fi
-      if [[ $rc -ne 0 || $attempts -ne $expected ]] ||
-        ! diff -u - "$TMP/outputs" <<'EXPECTED'
+  failure | incomplete | blank)
+    if [[ $rc -eq 0 || $attempts -ne 3 || -s "$TMP/outputs" ]]; then
+      note_fail "$scenario must exhaust retries and publish nothing"
+    fi
+    ;;
+  retry | success)
+    expected=1
+    if [[ $scenario == retry ]]; then expected=2; fi
+    if [[ $rc -ne 0 || $attempts -ne $expected ]] ||
+      ! diff -u - "$TMP/outputs" <<'EXPECTED'
 fleet=/fleet
 fleet_serve=/serve
 fleet_connect=/connect
 fleet_connect_static=/static
 EXPECTED
-      then
-        note_fail "$scenario must publish exactly four ordered paths after $expected attempt(s)"
-      fi
-      ;;
+    then
+      note_fail "$scenario must publish exactly four ordered paths after $expected attempt(s)"
+    fi
+    ;;
   esac
 done
 
