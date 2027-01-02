@@ -760,3 +760,66 @@ describe("search traces (secret routing)", () => {
     }
   });
 });
+
+// Oracle: #37553 — one aggregated venues endpoint, all venues by
+// default, RRF fusion, ubiquitous dampening, explicit not_wired,
+// requestor primary pref, Luna fallback named, held queue gate.
+describe("search venues aggregate (#37553)", () => {
+  it("fuses client venue_hits, atlas error named, id/graph not_wired", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () => new Response("nope", { status: 502 });
+    try {
+      const r = await worker.fetch(
+        post("/search/venues", {
+          query: "license auth player",
+          preprocess: false,
+          requestor: { profile: { tz: "America/Chicago", location: "Osseo, WI" }, browser: { tz: "UTC" } },
+          venue_hits: {
+            graph: [{ id: "app1", title: "auth app", text: "license auth player activity" }],
+            own: [{ id: "app1", title: "auth app", text: "license" }],
+            peer_graph: [{ id: "doc1", title: "license doc", text: "license license" }],
+          },
+        }),
+        env(),
+      );
+      const j = (await r.json()) as any;
+      expect(r.status).toBe(200);
+      expect(j.venues.id.status).toBe("not_wired");
+      expect(j.venues.atlas.status).toBe("error");
+      expect(j.venues.graph.status).toBe("client_supplied");
+      expect(j.results[0].id).toBe("app1"); // discriminative terms beat ubiquitous license
+      expect(j.results[0].venues).toEqual(expect.arrayContaining(["graph", "own_graph"]));
+      expect(j.requestor.primary.tz).toBe("America/Chicago");
+      expect(j.requestor.primary.tz_source).toBe("profile");
+      expect(j.classification.requested_at_utc.dow_name).toBeTruthy();
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it("classifies datetime parts and queues heavy work held only", async () => {
+    const { e, kv } = kvEnv();
+    const r = await worker.fetch(
+      post("/search/venues", {
+        query: "deploys on 2027-01-02 13:45 saturday",
+        venues: ["id"],
+        preprocess: false,
+        queue_heavy: true,
+      }),
+      e,
+    );
+    const j = (await r.json()) as any;
+    expect(j.classification.type).toBe("datetime");
+    for (const [k, v] of Object.entries({ year: 2027, month: 1, day: 2, hour: 13, minute: 45, dow_name: "saturday" }))
+      expect(j.classification[k]).toBe(v);
+    expect(j.queued.status).toBe("held");
+    expect(j.queued.manual_release_required).toBe(true);
+    const batch = [...kv.entries()].find(([k]) => k.startsWith("batch:"));
+    expect(JSON.parse(batch![1]).state).toBe("held");
+  });
+
+  it("needs ai:decision and a query", async () => {
+    expect((await worker.fetch(post("/search/venues", { query: "x" }, "narrow"), env())).status).toBe(403);
+    expect((await worker.fetch(post("/search/venues", {}), env())).status).toBe(400);
+  });
+});
