@@ -1,3 +1,28 @@
+## Drive fix-forward child fix lane — set fix12b48-id-worlds-1 (PR #37203)
+
+Verify-1 run 53282059243 (tag r48worlds1v1): both stems `TEST_RC=101`
+compile-fail (E0507 move out of shared reference, 5 sites);
+`CLIPPY_RC_id-worlds=101` stopped in the id-grants baseline
+(#35382, `clippy::redundant_feature_names` on `test-support`) before clippy
+reached any own test file, so own-path clippy cleanliness is by audit
+(no `unwrap`/`expect`/`panic` in either file). Test-side fixes only; no
+production code, no API change, no assertion weakened.
+
+- **program_bundle lineage/profile:** `ProgramBundle::manifest()` returns
+  `&BundleManifest` (`pkgs/id/crates/id-worlds/src/program_bundle.rs:754`),
+  whose `lineage: Vec<ProgramIdentity>` (program_bundle.rs:335) and
+  `profile: Option<GuestProfile>` (program_bundle.rs:384) are not `Copy`,
+  so `prop_assert_eq!` cannot move them out of the borrow. The lineage
+  assertion now compares `as_slice()` on both sides (same form as the
+  grandchild assertion directly above it); the profile assertion clones
+  the `Option<GuestProfile>` — identical oracles.
+- **world_audit JSONL round-trip:** `expected` is borrowed from
+  `records.iter()`, and `AuditRecord`'s `action`/`outcome`/
+  `correlation_id` are `String`
+  (`pkgs/id/crates/id-worlds/src/world/actor.rs:40,44,55`), so the three
+  decoded-vs-expected comparisons now borrow both sides (`&decoded.action`
+  vs `&expected.action`, etc.) — same form as the snapshot comparison loop
+  directly above them in the same test.
 ## Drive fix-forward r48 child fix lane — set fix12b48-id-sync-1 (PR #37201)
 
 Verify-1 run 53281972408 (tag r48sync1v1): all 6 stems `TEST_RC=101`,
