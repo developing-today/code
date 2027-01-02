@@ -21,10 +21,7 @@ fn effective_wildcard_excludes_ungranted_sensors_and_validate_grant_names_checks
 
     assert_eq!(ledger.effective(), BTreeSet::from(["time.now".to_owned()]));
 
-    ledger.set_granted(BTreeSet::from([
-        "*".to_owned(),
-        "loc.position".to_owned(),
-    ]));
+    ledger.set_granted(BTreeSet::from(["*".to_owned(), "loc.position".to_owned()]));
     assert_eq!(
         ledger.effective(),
         BTreeSet::from(["loc.position".to_owned(), "time.now".to_owned()])

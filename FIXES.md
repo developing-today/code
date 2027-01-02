@@ -1,3 +1,116 @@
+## Drive fix-forward child fix lane — set fix12b48-id-worlds-1 (PR #37203)
+
+Verify-1 run 53282059243 (tag r48worlds1v1): both stems `TEST_RC=101`
+compile-fail (E0507 move out of shared reference, 5 sites);
+`CLIPPY_RC_id-worlds=101` stopped in the id-grants baseline
+(#35382, `clippy::redundant_feature_names` on `test-support`) before clippy
+reached any own test file, so own-path clippy cleanliness is by audit
+(no `unwrap`/`expect`/`panic` in either file). Test-side fixes only; no
+production code, no API change, no assertion weakened.
+
+- **program_bundle lineage/profile:** `ProgramBundle::manifest()` returns
+  `&BundleManifest` (`pkgs/id/crates/id-worlds/src/program_bundle.rs:754`),
+  whose `lineage: Vec<ProgramIdentity>` (program_bundle.rs:335) and
+  `profile: Option<GuestProfile>` (program_bundle.rs:384) are not `Copy`,
+  so `prop_assert_eq!` cannot move them out of the borrow. The lineage
+  assertion now compares `as_slice()` on both sides (same form as the
+  grandchild assertion directly above it); the profile assertion clones
+  the `Option<GuestProfile>` — identical oracles.
+- **world_audit JSONL round-trip:** `expected` is borrowed from
+  `records.iter()`, and `AuditRecord`'s `action`/`outcome`/
+  `correlation_id` are `String`
+  (`pkgs/id/crates/id-worlds/src/world/actor.rs:40,44,55`), so the three
+  decoded-vs-expected comparisons now borrow both sides (`&decoded.action`
+  vs `&expected.action`, etc.) — same form as the snapshot comparison loop
+  directly above them in the same test.
+## Drive fix-forward r48 child fix lane — set fix12b48-id-sync-1 (PR #37201)
+
+Verify-1 run 53281972408 (tag r48sync1v1): all 6 stems `TEST_RC=101`,
+personally read in `joblogs-h/165008559043.log`; `CLIPPY_RC_id-sync=101`
+stopped in dependency `id-grants` (lib) on the pre-existing
+`clippy::redundant_feature_names` baseline (`test-support`) before clippy
+reached any own test file, so own-path clippy was audited by hand and the
+sibling `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic,
+missing_docs)]` header normalized on all six files. Test-side fixes only;
+no production code, no API change, no assertion weakened, no local cargo
+run (CI-first; compile/runtime/clippy proof is the parent's verify).
+
+- **audit_063049_admission_proptest** (compile, E0425 at test :69):
+  `id_core::id_shape::IdError` does not exist. `PayloadId::of` returns
+  `Result<Self, IdShapeError>`
+  (`pkgs/id/crates/id-core/src/signed_envelope.rs:79`), and `IdShapeError`
+  is declared at `pkgs/id/crates/id-core/src/id_shape.rs:306`. The helper
+  signature now names `IdShapeError`; the `?` propagation and every oracle
+  are unchanged. Oracles re-checked against production: carrier domain /
+  payload refusal is `decode_carrier`
+  (`pkgs/id/crates/id-sync/src/admission.rs:388`), revoked-author policy
+  refusal is `check_carrier_revocations` (admission.rs:409), and the exact
+  topic whitelist `["ws", "http/pull", "http/log"]` is admission.rs:546
+  with `allows_topic` at admission.rs:571.
+- **audit_073110_world_facts_pkarr_proptest** (runtime, 3/6 failed):
+  (a) `make_announcement` hardcoded the endpoint node seed `[8; 32]`, so
+  generated `world_seed = 8` made the world key equal the endpoint key,
+  which `Publisher::prepare` refuses ("one pkarr packet per key",
+  `pkgs/id/crates/id-sync/src/announcement_pkarr.rs:623-640`, check at
+  :635). Node seed is now 251, outside every generated world (<=240),
+  operator (<=250) and other (<=200) seed range. (b) The duplicate-record
+  packet carried the announcement plus two full ~282-byte facts records,
+  exceeding the 1000-byte DNS budget (`MAX_DNS_PACKET_BYTES`,
+  announcement_pkarr.rs:27; enforced per record in `txt_packet_multi`,
+  announcement_pkarr.rs:198), so packet construction refused before the
+  resolver ran. `resolve_facts` refuses duplicates by count before
+  decoding any body (`records.len() <= 1`,
+  `pkgs/id/crates/id-sync/src/world_facts_pkarr.rs:57-65`), so the second
+  `_idf` record is now one byte; the count==2 and "facts records" refusal
+  oracles are identical.
+- **audit_20270102_0721_b29_receipt_contradiction_proptest** (compile,
+  invalid format string at test :265): `prop_assert!` stringifies its
+  condition into a format string, so the struct-pattern braces in
+  `matches!(…, Err(CommitmentError::StatementTooLarge { .. }))` do not
+  compile. Bound to `oversized_refused` first, then asserted — identical
+  oracle. Production premise: `finding_statement` returns
+  `StatementTooLarge` exactly when the rendered statement exceeds
+  `MAX_STATEMENT_BYTES`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b29_receipt_contradiction.rs:805-821`).
+- **audit_20270102_0721_discovery_join_proptest** (compile, E0382 moved
+  `route` at test :54/:73): `prop_assert_eq!(route, JoinRoute::…)` moved
+  the non-`Copy` route before `opens_direct()`/`disclosure()` borrowed it.
+  The borrow assertions now run before the equality assertion; no clone,
+  same oracles. Production premise: `route_for` returns `RelayOnly` only
+  with a relay in relay-required mode and `DirectAllowed` otherwise
+  (`pkgs/id/crates/id-sync/src/discovery_join.rs:206-220`);
+  `opens_direct`/`disclosure` are discovery_join.rs:68-81.
+- **xmod_082533_meta_client_proptest** (compile, invalid format string at
+  test :51/:71/:135): same `prop_assert!` brace-stringification failure on
+  three struct-variant `matches!` patterns (`MetaResponse::Get { … }`,
+  `Whoami { … }`, `Put { … }`). Each bound to `preserved` first, then
+  asserted — identical oracles. Also `format!("{}", …)` on the capped
+  error became `.to_string()` (clippy audit). Production premise:
+  `expect_ok` passes every non-`Error` response through verbatim and
+  turns `Error { message }` into that message
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`);
+  `capped_response_error(TooLong)` names `MAX_RESPONSE_BYTES`
+  (meta_client.rs:58-65).
+- **xmod_212058_b03_replay_guard_proptest** (compile, invalid format
+  string at test :201; plus one latent oracle fix): the struct-literal
+  `PresentedEvent { … }` inside `prop_assert!(g2.admit(…).is_ok())` hit
+  the same brace-stringification failure; bound to `age_ok_admitted`
+  first. Latent: the random-trace test asserted an event ID is admitted
+  at most once ever, but `admit` prunes ledger entries once they can no
+  longer be presented fresh (`self.prune(now)`,
+  `pkgs/id/crates/id-sync/src/federation/slices/b03_replay_guard.rs:339`,
+  `prune` at :390), so a pruned ID re-presented with a fresh binding is
+  legitimately re-admitted. The trace now records each admission's
+  `fresh_until` and asserts re-admission only after the prior entry's
+  `fresh_until` — the at-most-once-while-live oracle production actually
+  guarantees (check order: malformed, clock, prune, freshness,
+  replay/binding, capacity, b03_replay_guard.rs:317-376).
+
+Residual risk: five suites have never executed (compile-blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; oracles were audited line-by-line against production
+above, but compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Drive fix-forward child fix lane — set fix12b47-id-store-1 (PR #37059)
 
 Verify-1 run 53260231702 (tag r47store1v1): both stems `TEST_RC=101`
@@ -4730,3 +4843,80 @@ No local cargo run (CI verifies).
   `LifecycleError::AlreadyEnrolled` (`b01_key_lifecycle.rs:175-192`),
   and `active_generations_at` collects generations whose window covers
   `at` (`b01_key_lifecycle.rs:331-337`), so `[1]` at the enroll time.
+
+## Drive fix-forward lane B — set fix12b48-id-store-1 (PR #37202)
+
+Verify run 53282016126 (tag r48store1v1): both stems `TEST_RC=101`
+(1 compile error each, no test ran); `CLIPPY_RC_id-store=101` stopped
+in dependencies — `id-grants` (lib) `clippy::redundant_feature_names`
+("test-support" feature, baseline #35382) and `id-core` (lib) 8 errors
+in `cbor_date.rs` / `qr.rs` — pre-existing baseline, not fixed here per
+lane scope, and clippy never reached these test files. Test-side fix
+only; no production code changed, no public API widened, no assertion
+weakened. No local cargo run (CI verifies).
+
+- **audit_grant_store_20270102_074942_proptest** (test :263):
+  `error: invalid format string: expected \`}\`, found \`.\`` — `prop_assert!`
+  stringifies its expression into a format string, so the struct-pattern
+  rest `ForeignRoot { .. }` inside it does not parse. Fix: hoist the
+  `matches!` into `let update_is_foreign_root = …;` (same pattern as the
+  `save_matches` / `is_duplicate_refusal` hoists already in this file)
+  and `prop_assert!(update_is_foreign_root)`. Production premise
+  unchanged: `ForeignRoot { owner, grant }`
+  (`pkgs/id/crates/id-store/src/grant_store.rs:64-70`, Display
+  grant_store.rs:85-88 naming owner and grant); `save` writes via
+  `write_set` in one transaction (grant_store.rs:166-171) and `update`
+  applies the change then `write_set` before commit, early return
+  dropping the transaction uncommitted (grant_store.rs:181-201);
+  `check_roots` refuses a root (`parent.is_none()`) whose issuer is not
+  the owner with exactly that variant (grant_store.rs:224-236), so a
+  foreign root inserted through `update` is refused and the stored row
+  is left as it was.
+- **audit_removal_visibility_20270102_064752_proptest** (test :97):
+  `error[E0382]: borrow of partially moved value: rec` —
+  `prop_assert_eq!(rec.content_id, content_id)` moves the `String`
+  field out of `rec`, then `rec.visibility()` at :102 borrows the
+  partially moved record. Fix: borrow both sides,
+  `prop_assert_eq!(&rec.content_id, &content_id)`; assertion unchanged.
+  Production premise unchanged: `content_id: String`
+  (`pkgs/id/crates/id-store/src/removal_visibility.rs:68-70`), `kept`
+  sets `concurrent_with_removal: true` and `hide: None`
+  (removal_visibility.rs:89-101), so `visibility()` — `Hidden` exactly
+  when concurrent and a hide directive is present
+  (removal_visibility.rs:109-115) — is `Visible` and `is_visible()`
+  (removal_visibility.rs:118-120) is true, as asserted.
+
+Own-path clippy audited by hand for both files (clippy never reached
+them): no `unwrap`/`expect`/`panic`, no `as` casts, no other
+`prop_assert!` brace/format hazards (the remaining struct-pattern
+`matches!` uses are already hoisted into bindings), and no other
+move-then-borrow sites (other `prop_assert_eq!` moves are last uses or
+already borrowed).
+
+Round 2 (cascade verify run 53286775437, tag cascade-r48store1):
+removal_visibility green; grant_store 5/6, the one failure
+`save_load_and_disk_reopen_preserve_roots_revocations_and_consumed_snapshots`
+at test :145, left `true` right `false`, minimal
+`revoke_standing=false, consume_once=true`. Test oracle error, not
+production: the test asserted
+`is_live(&once_id, AUDIT_NOW) == !consume_once`, but `is_live` is
+lineage-only — present, unrevoked, unexpired — and its doc states
+whether a `snapshot_once` grant's snapshot was served "is a separate
+question ([`GrantSet::authorize`] answers it per access)"
+(`pkgs/id/crates/id-grants/src/lib.rs:575-584`; `lineage_valid` /
+`valid_root` check only revocation and expiry, lib.rs:586-590 and
+:550-573, and `SnapshotOnce` never expires, lib.rs:310-315).
+Consumption is recorded by `consume_snapshot` into the `consumed` set
+(lib.rs:490-499) and enforced by `authorize_where` (lib.rs:615-637,
+consumed check :626-627, lowest-id allowing grant named) and counted
+by `live_count` (lib.rs:536-548, "unrevoked lineage, unexpired, and
+unconsumed") / `consumed_count` (lib.rs:530-532) / `revoked_count`
+(lib.rs:524-526). Fix, test-side only, no assertion weakened: the
+never-revoked once grant now asserts `is_live == true` unconditionally,
+plus exact `revoked_count` / `consumed_count` / `live_count`
+(`!revoke + !consume`) oracles, and the previously
+both-flags-only `authorize == Deny` check is now the exact decision
+for every flag combination — `Allow(once)` while unconsumed
+(`-once` sorts before `-stand`), else `Allow(standing)` while
+unrevoked, else `Deny`. No production code, no API change, no local
+cargo run (CI-first; proof is the parent's verify).

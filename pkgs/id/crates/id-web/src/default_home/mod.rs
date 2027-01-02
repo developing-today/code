@@ -26,6 +26,7 @@ mod compute;
 mod graph;
 mod protocols;
 mod stream_ui;
+mod stream_ui_graph;
 mod surface;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +47,7 @@ pub(crate) use protocols::is_safe_viewer_url;
 pub use protocols::parse_d1_uri;
 pub use stream_ui::{
     DefaultHomeQuery, default_home_page_handler, normalize_default_view, render_default_home_html,
-    render_default_home_html_with_doc,
+    render_default_home_html_with_doc, render_default_home_html_with_graph,
 };
 pub use surface::{NativeAppExecutor, NativeAppView};
 

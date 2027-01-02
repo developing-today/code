@@ -9,6 +9,9 @@ run-name: "fleet-check-orchestrator ${{ inputs.dispatch_id || format('{0}@{1}', 
 # developing-today/* and developing-today-forks/*, GitHub-hosted (ubuntu-24.04)
 # for dezren39/* and other owners, with explicit blacksmith/github overrides.
 # The resolve job always runs on ubuntu-24.04 so runner placement cannot stall.
+# Automatic fallback to ubuntu-24.04 triggers on startup_failure or >= 5m queued.
+# Policy note: P0-7 / #37008 (2027-01-02) intentionally supersedes #34917,
+# #34932, and #37192 per owner directive (Requests #15 & #41).
 
 on:
   workflow_call:

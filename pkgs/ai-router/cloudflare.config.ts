@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, triggers } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 // ai-router deployment source of truth for the cf versions flow.
@@ -15,6 +15,9 @@ export default defineConfig({
       SERVICE_BASE: bindings.text("https://atlas-search.security.cab"),
       DAILY_CAP_USD: bindings.text("1"),
       VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown"),
+      GEMINI_ENABLED: bindings.text("0"),
+      PM_LIVE: bindings.worker({ worker: "pm-service", exportName: "LiveEventsEntrypoint" }),
     },
+    triggers: [triggers.scheduled({ schedule: "7 * * * *" })],
   },
 });

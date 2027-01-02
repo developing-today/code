@@ -77,5 +77,5 @@
 - Canonical schedule inventory: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 3 Jules schedules L722–L731, 1 retired entry; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md)
 - Scheduled `id` workspace check (`id`): [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC, `workflow_dispatch`)
-- Scheduled `id` docs build (`id docs`): [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`pull_request`, `push` to `main`, `17 7 * * *` UTC, `workflow_dispatch`)
+- Scheduled `id` docs build (`id docs`): [`.github/workflows/id-docs.yml`](../../../.github/workflows/id-docs.yml) (`workflow_call`, `push` to `main`, `17 7 * * *` UTC, `workflow_dispatch`)
 - Scheduled drift census (`drift census`): [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC, `workflow_dispatch`)

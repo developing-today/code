@@ -5,8 +5,12 @@
 #              custom domain itself is set on the repo, and its
 #              https_enforced is false)
 # Certs name the primary host's /ocsp regardless of which mirror serves
-# them; the OCSP responder is a Worker concern, not a DNS one, and is
-# out of scope for this root.
+# them. That path is served by the pki-ocsp Worker (pkgs/pki-ocsp),
+# which holds no signing key: it serves pre-signed responses published
+# to the pki-artifacts bucket and fails closed (503 plain text) when
+# none is published — the gated state until production CA custody
+# (#9155/#9163) lifts. The rest of the host stays on the R2 custom
+# domain below; the Worker route wins only for /ocsp paths.
 
 resource "cloudflare_r2_bucket" "pki_artifacts" {
   account_id = var.cloudflare_account_id
@@ -28,4 +32,28 @@ resource "cloudflare_dns_record" "com_pki" {
   content = "developing-today.github.io"
   proxied = false
   ttl     = 600
+}
+
+resource "cloudflare_workers_route" "pki_ocsp" {
+  zone_id = cloudflare_zone.developing_today.id
+  pattern = "pki.developing.today/ocsp"
+  script  = "pki-ocsp"
+}
+
+resource "cloudflare_workers_route" "pki_ocsp_subpaths" {
+  zone_id = cloudflare_zone.developing_today.id
+  pattern = "pki.developing.today/ocsp/*"
+  script  = "pki-ocsp"
+}
+
+# The routes were first applied live by `cf workers triggers deploy`
+# (pkgs/pki-ocsp) and are adopted here, not recreated.
+import {
+  to = cloudflare_workers_route.pki_ocsp
+  id = "8c2b73848a55fdda0291aabb9fd5d4f5/11a37b981ad948a0bbb9c190ad49b5e1"
+}
+
+import {
+  to = cloudflare_workers_route.pki_ocsp_subpaths
+  id = "8c2b73848a55fdda0291aabb9fd5d4f5/74985fa03a03434b9113f377e8d03538"
 }

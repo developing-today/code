@@ -2,6 +2,10 @@
  * GitHub App check-run orchestrator with Blacksmith-first runner placement
  * and automatic GitHub-hosted fallback.
  *
+ * Policy note: P0-7 / #37008 (2027-01-02) explicitly superseded the 2026-12-28
+ * #34917/#34932 Blacksmith disable and #37192 regression per owner directive
+ * (Requests #15 & #41). Do not revert to GitHub-only placement.
+ *
  * Reuses the fleet GitHub App (5612056) installation-token helpers from
  * src/dispatch.ts so endpoint/app wiring stays single-point config.
  *
@@ -152,6 +156,11 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
 }
 
 export function selectRunner(repo: string, requested?: string | null): RunnerProvider {
+  // P0-7 / #37008 (2027-01-02) explicitly superseded the 2026-12-28
+  // #34917/#34932 disable and #37192 regression per owner directive
+  // (Requests #15 & #41): Blacksmith-first for developing-today/* and
+  // developing-today-forks/* with automatic 5m/startup_failure fallback
+  // to ubuntu-24.04; GitHub-hosted for dezren39/* and other owners.
   const norm = (requested ?? "").trim().toLowerCase();
   if (norm === "blacksmith" || norm === "github") return norm;
   if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) {
