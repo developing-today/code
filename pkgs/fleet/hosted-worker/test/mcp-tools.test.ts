@@ -900,7 +900,11 @@ test(
         callReq({
           tool: "fleet.queue.show",
           args: { task_id: deniedId },
-          caller: { ...FULL_CALLER, repos: [ALLOWED_REPO] },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.show"],
+            repos: [ALLOWED_REPO],
+          },
         }),
         deps,
       );
@@ -923,7 +927,11 @@ test(
       callReq({
         tool: "fleet.queue.show",
         args: { task_id: allowedRow.id },
-        caller: { ...FULL_CALLER, repos: [ALLOWED_REPO] },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.show"],
+          repos: [ALLOWED_REPO],
+        },
       }),
       deps,
     );
