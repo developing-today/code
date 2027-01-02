@@ -85,4 +85,4 @@ Measured empirically against `https://api.turso.tech/v1/organizations/dezren39` 
 
 ## Schedule Registry References
 
-- [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) — Surface 1 (Muse cron: `turso-cloudflare-idea-engine`, `interval@4h`, 6×/day, enabled; `turso-v2-meter-recheck`) and Surface 4 (GitHub Actions: `fleet-queue-backup-d1.yml`, Drive-only file snapshots per `#32787` on daily `15 2 * * *` and catch-up `45 10,16,22 * * *` UTC).
+- [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) — Surface 1 (Muse cron: `turso-cloudflare-idea-engine`, `interval@4h`, 6×/day, enabled; `turso-v2-meter-recheck`) and Surface 4 (GitHub Actions: `fleet-queue-backup-d1.yml`, Drive-only file snapshots per `#32787` on daily `15 2 * * *`, read-only Drive freshness checks on `45 10,16,22 * * *` UTC, and `workflow_dispatch`).
