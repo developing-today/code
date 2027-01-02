@@ -151,6 +151,22 @@ proptest! {
         rows in prop::collection::vec(arb_vfs_row(), 0..24),
         shift in 0usize..32usize,
     ) {
+        // Projection rows are unique by primary key; production
+        // projection_digest sorts by primary_key only (stable), so
+        // duplicate keys with differing fields are order-sensitive by
+        // design and outside the projection invariant.
+        let mut seen_keys = BTreeSet::new();
+        let rows: Vec<VfsRow> = rows
+            .into_iter()
+            .filter(|row| {
+                seen_keys.insert((
+                    row.namespace.clone(),
+                    row.tenant_scope.clone(),
+                    row.content_id.clone(),
+                    row.locator.clone(),
+                ))
+            })
+            .collect();
         let mut permuted = rows.clone();
         if !permuted.is_empty() {
             let rot = shift % permuted.len();

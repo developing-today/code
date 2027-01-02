@@ -494,17 +494,17 @@ proptest! {
         let target_hex = hex_digest(&target_digest);
         let other_hex = hex_digest(&other_digest);
 
-        // Tenant space hex-encodes the tenant (recommendation_store.rs
-        // tenant_space): "t1" -> 7431, "t2" -> 7432.
-        let parent_key = format!("snap/v1/7431/s/{target_hex}");
+        // Production key space is rec/v1/<hex(tenant)>/... (recommendation_store.rs
+        // SNAPSHOT_SPACE + tenant_space): "t1" -> 7431, "t2" -> 7432.
+        let parent_key = format!("rec/v1/7431/s/{target_hex}");
         turso.put(&parent_key, None, b"parent".to_vec()).map_err(err_case)?;
         for idx in 0..target_pages {
-            let key = format!("snap/v1/7431/p/{target_hex}/{idx:04}");
+            let key = format!("rec/v1/7431/p/{target_hex}/{idx:04}");
             turso.put(&key, None, vec![target_byte]).map_err(err_case)?;
         }
         for idx in 0..other_pages {
-            let key_same_tenant = format!("snap/v1/7431/p/{other_hex}/{idx:04}");
-            let key_other_tenant = format!("snap/v1/7432/p/{target_hex}/{idx:04}");
+            let key_same_tenant = format!("rec/v1/7431/p/{other_hex}/{idx:04}");
+            let key_other_tenant = format!("rec/v1/7432/p/{target_hex}/{idx:04}");
             turso.put(&key_same_tenant, None, vec![other_byte]).map_err(err_case)?;
             turso.put(&key_other_tenant, None, vec![target_byte]).map_err(err_case)?;
         }
@@ -515,20 +515,20 @@ proptest! {
         prop_assert_eq!(removed, target_pages);
 
         let remaining_target = turso
-            .scan(&format!("snap/v1/7431/p/{target_hex}/"))
+            .scan(&format!("rec/v1/7431/p/{target_hex}/"))
             .map_err(err_case)?;
         prop_assert!(remaining_target.is_empty());
         prop_assert!(turso.get(&parent_key).map_err(err_case)?.is_some());
         prop_assert_eq!(
             turso
-                .scan(&format!("snap/v1/7431/p/{other_hex}/"))
+                .scan(&format!("rec/v1/7431/p/{other_hex}/"))
                 .map_err(err_case)?
                 .len(),
             other_pages
         );
         prop_assert_eq!(
             turso
-                .scan(&format!("snap/v1/7432/p/{target_hex}/"))
+                .scan(&format!("rec/v1/7432/p/{target_hex}/"))
                 .map_err(err_case)?
                 .len(),
             other_pages
