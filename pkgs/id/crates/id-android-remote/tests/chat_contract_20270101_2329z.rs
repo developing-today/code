@@ -1,8 +1,6 @@
 //! Contract tests for `id_android_remote::chat` (#30232).
 
-use id_android_remote::chat::{
-    ChatLine, ChatLog, MAX_CHAT_BYTES, MAX_CHAT_LINES, chat_frame,
-};
+use id_android_remote::chat::{ChatLine, ChatLog, MAX_CHAT_BYTES, MAX_CHAT_LINES, chat_frame};
 use serde_json::{Value, json};
 
 fn chat_event(sequence: u64, participant_id: u64, text: &str) -> Value {
@@ -137,7 +135,10 @@ fn chat_log_caps_history_sanitizes_controls_and_truncates_long_text() {
     let lines = log.lines();
     assert_eq!(lines.len(), MAX_CHAT_LINES);
     assert_eq!(lines[0].sequence, 5);
-    assert_eq!(lines[MAX_CHAT_LINES - 1].sequence, MAX_CHAT_LINES as u64 + 4);
+    assert_eq!(
+        lines[MAX_CHAT_LINES - 1].sequence,
+        MAX_CHAT_LINES as u64 + 4
+    );
 
     let long_msg = "z".repeat(520);
     assert!(log.fold(&chat_event(100, 1, &long_msg)));
