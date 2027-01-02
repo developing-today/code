@@ -3,7 +3,7 @@
 //!
 //! Focuses on `MetaResponse::Error` round-trips including unicode and empty
 //! strings, `expect_ok` error preservation, and `decode_meta_exact` rejection
-//! of truncated `Error` and `List` wire frames.
+//! of truncated `Error` wire frames.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -35,7 +35,10 @@ proptest! {
         };
         let encoded = postcard::to_allocvec(&resp).unwrap();
         let decoded = decode_meta_exact(&encoded).unwrap();
-        prop_assert!(matches!(&decoded, MetaResponse::Error { message: m } if m == &message));
+        prop_assert!(
+            matches!(&decoded, MetaResponse::Error { message: m } if m == &message),
+            "assertion failed"
+        );
 
         let err = expect_ok(decoded).expect_err("Error variant must return Err");
         prop_assert_eq!(err.to_string(), message);
@@ -50,11 +53,11 @@ proptest! {
         let encoded = postcard::to_allocvec(&MetaResponse::Error { message }).unwrap();
         let cut = (encoded.len() * cut_ratio) / 100;
         if cut < encoded.len() {
-            prop_assert!(decode_meta_exact(&encoded[..cut]).is_err());
+            prop_assert!(decode_meta_exact::<MetaResponse>(&encoded[..cut]).is_err());
         }
     }
 
-    /// `MetaResponse::List` with empty vs. single-entry boundary payloads
+    /// `MetaResponse::List` with a single-entry boundary payload
     /// preserves `uploaded_at` `u64::MIN`/`u64::MAX` boundaries and `origin`.
     #[test]
     fn list_single_entry_timestamp_boundaries(
