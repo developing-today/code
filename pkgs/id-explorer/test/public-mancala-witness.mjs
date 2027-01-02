@@ -74,23 +74,34 @@ try {
       await ready();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"viewport overflow");
       const initial=await records();
-      assert.deepEqual(initial.pits,[4,4,4,4,4,4,0,4,4,4,4,4,4,0]);
+      // Board players historically ignore URL seed; pin the oracle to the
+      // actual declared variant rather than retrying until a lucky layout.
+      // Variant zero is the Roc core's 36-move oracle; variants 1/2 are
+      // separately derived deterministic first-nonempty-pit sequences.
+      const oracles=[
+        {row:[4,4,4,4,4,4],moves:"441364534551623316314114351662264431",x:26,o:22},
+        {row:[3,4,5,3,4,5],moves:"1123223243526",x:34,o:14},
+        {row:[5,4,3,5,4,3],moves:"11232232526",x:44,o:4},
+      ];
+      const oracle=oracles[initial.variant];
+      assert.ok(oracle,"known variant");
+      assert.deepEqual(initial.pits,[...oracle.row,0,...oracle.row,0]);
       assert.equal(initial.mode,"cpu");assert.equal(initial.round,1);
       const opponent=page.locator(".board-actions").getByLabel("Opponent",{exact:true});
       assert.equal(await opponent.inputValue(),"native","mode must reflect native CPU");
       await opponent.selectOption("shared");
       assert.equal((await records()).mode,"duo");
-      const moves="441364534551623316314114351662264431";
-      for(const command of moves.slice(0,18)) await move(command);
+      const moves=oracle.moves, mid=Math.floor(moves.length/2);
+      for(const command of moves.slice(0,mid)) await move(command);
       const midway=await records();
-      assert.equal(midway.plays,18);assert.equal(midway.mode,"duo");
+      assert.equal(midway.plays,mid);assert.equal(midway.mode,"duo");
       assert.ok(await opponent.locator('option[value="native"]').isDisabled());
       await ready(true);
       assert.deepEqual(await records(),midway,"cold mid-round reload");
-      for(const command of moves.slice(18)) await move(command);
+      for(const command of moves.slice(mid)) await move(command);
       const won=await records();
-      assert.deepEqual(won.pits,[0,0,0,0,0,0,26,0,0,0,0,0,0,22]);
-      assert.equal(won.winner,"X");assert.equal(won.turn,"-");assert.equal(won.plays,36);
+      assert.deepEqual(won.pits,[0,0,0,0,0,0,oracle.x,0,0,0,0,0,0,oracle.o]);
+      assert.equal(won.winner,"X");assert.equal(won.turn,"-");assert.equal(won.plays,moves.length);
       assert.equal(won.wins_x,1);assert.equal(won.wins_o,0);
       await ready(true);
       assert.deepEqual(await records(),won,"cold terminal reload");
@@ -102,11 +113,12 @@ try {
       assert.deepEqual(await records(),next,"fresh round and tally persisted");
       await opponent.selectOption("native");
       assert.equal((await records()).mode,"cpu");
-      await move("3");
+      await activate(page.locator('#surface .tabletop.cups button[data-square="2"]'));
+      assert.ok((await records()).plays>0);
       assert.ok(await opponent.isDisabled(),"native CPU choice locks after first move");
       assert.deepEqual(errors,[]);
       await exact();
-      console.log(JSON.stringify({id,version,width,wasmSha256:entry.wasmSha256,duoWin:true,localReload:true,blockedRequests:denied}));
+      console.log(JSON.stringify({id,version,width,wasmSha256:entry.wasmSha256,duoWin:true,variant:initial.variant,localReload:true,blockedRequests:denied}));
     } finally {await context.close();}
   }
 } finally {await browser.close();}
