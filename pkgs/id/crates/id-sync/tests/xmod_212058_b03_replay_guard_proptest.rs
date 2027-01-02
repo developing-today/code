@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based invariants for `id_sync::federation::slices::b03_replay_guard`
 //! (Refs #10206, #9110, #4406).
 //!
@@ -8,7 +9,7 @@
 //! recovery, zero-capacity guards, strict check precedence, and randomized
 //! monotonic trace at-most-once / observability invariants.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use id_sync::federation::slices::b03_replay_guard::{
     Accepted, EventId, FreshnessWindow, LogicalTime, PayloadId, PresentedEvent, ReplayError,
@@ -198,7 +199,7 @@ proptest! {
         let mut g2 = ReplayGuard::new(window, 4);
         let oldest_ok = now.saturating_sub(max_age);
         prop_assert_eq!(window.fresh_until(oldest_ok), now);
-        prop_assert!(g2
+        let age_ok_admitted = g2
             .admit(
                 PresentedEvent {
                     event_id: id_age_ok,
@@ -207,7 +208,8 @@ proptest! {
                 },
                 now,
             )
-            .is_ok());
+            .is_ok();
+        prop_assert!(age_ok_admitted);
 
         // One second older than max_age -> Expired.
         if oldest_ok > 0 {
@@ -626,7 +628,11 @@ proptest! {
             max_future_skew,
         };
         let mut guard = ReplayGuard::new(window, capacity);
-        let mut ever_admitted: BTreeSet<EventId> = BTreeSet::new();
+        // event_id -> fresh_until of its last admission. The guard prunes
+        // an entry once it can no longer be presented fresh, so the same
+        // ID may be admitted again only after that instant; while the
+        // entry is live a re-presentation is Replay/BindingConflict.
+        let mut ever_admitted: BTreeMap<EventId, LogicalTime> = BTreeMap::new();
         let mut now = start_time;
 
         for (id_tag, payload_tag, issued_offset, dt) in steps {
@@ -651,10 +657,14 @@ proptest! {
                     prop_assert_eq!(acc.issued_at, issued_at);
                     prop_assert_eq!(acc.fresh_until, window.fresh_until(issued_at));
                     prop_assert!(guard.contains(&acc.event_id));
-                    prop_assert!(
-                        ever_admitted.insert(acc.event_id),
-                        "event_id admitted more than once"
-                    );
+                    if let Some(prior_fresh_until) =
+                        ever_admitted.insert(acc.event_id, acc.fresh_until)
+                    {
+                        prop_assert!(
+                            now > prior_fresh_until,
+                            "event_id re-admitted while its prior entry was live"
+                        );
+                    }
                 }
                 Err(err) => {
                     prop_assert!(!err.as_str().is_empty());

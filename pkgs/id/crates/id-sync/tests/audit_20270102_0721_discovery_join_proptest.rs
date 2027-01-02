@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_sync::discovery_join`.
 //!
 //! Covers `route_for` relay-required vs direct-allowed invariants, `JoinRoute`
@@ -50,9 +51,9 @@ proptest! {
         // With a relay, route must be RelayOnly and never open direct connections.
         let route = route_for(&config, Some(relay.as_str()))
             .map_err(|err| TestCaseError::fail(format!("relay-only route failed: {err}")))?;
-        prop_assert_eq!(route, JoinRoute::RelayOnly { relay });
         prop_assert!(!route.opens_direct());
         prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
+        prop_assert_eq!(route, JoinRoute::RelayOnly { relay });
     }
 
     #[test]
@@ -69,8 +70,8 @@ proptest! {
 
         let route = route_for(&config, relay.as_deref())
             .map_err(|err| TestCaseError::fail(format!("direct-allowed route failed: {err}")))?;
-        prop_assert_eq!(route, JoinRoute::DirectAllowed { relay });
         prop_assert!(route.opens_direct());
         prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
+        prop_assert_eq!(route, JoinRoute::DirectAllowed { relay });
     }
 }

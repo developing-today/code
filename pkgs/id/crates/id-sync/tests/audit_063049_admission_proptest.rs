@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for [`id_sync::admission`].
 //!
 //! Audited target: `pkgs/id/crates/id-sync/src/admission.rs`.
@@ -66,7 +67,7 @@ fn make_envelope(
     domain: &str,
     key: [u8; 32],
     payload: Vec<u8>,
-) -> Result<Envelope, id_core::id_shape::IdError> {
+) -> Result<Envelope, id_core::id_shape::IdShapeError> {
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload)?;
     let payload_length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
     let body = Body {

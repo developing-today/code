@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for `id_sync::federation::slices::b29_receipt_contradiction`.
 //!
 //! Covers `RecipientSet` Merkle root order/duplicate invariance and membership,
@@ -262,9 +263,10 @@ proptest! {
             peer: "x".repeat(MAX_STATEMENT_BYTES.saturating_add(1)),
             ..finding
         };
-        prop_assert!(matches!(
+        let oversized_refused = matches!(
             finding_statement(&oversized),
             Err(CommitmentError::StatementTooLarge { .. })
-        ));
+        );
+        prop_assert!(oversized_refused);
     }
 }

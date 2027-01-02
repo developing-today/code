@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Integration property-based tests for `id_sync::meta_client`
 //! (run `082533`, `MetaRequester` composition, rich `MetaResponse` pass-through, and error determinism).
 
@@ -48,10 +49,11 @@ proptest! {
         let res = expect_ok(MetaResponse::Get {
             hash: Some(expected),
         });
-        prop_assert!(matches!(
+        let preserved = matches!(
             res,
             Ok(MetaResponse::Get { hash: Some(actual) }) if actual == expected
-        ));
+        );
+        prop_assert!(preserved);
     }
 
     #[test]
@@ -68,7 +70,7 @@ proptest! {
             can_write,
             open_writes,
         });
-        prop_assert!(matches!(
+        let preserved = matches!(
             res,
             Ok(MetaResponse::Whoami {
                 node_id: actual_id,
@@ -79,7 +81,8 @@ proptest! {
                 && actual_ver == version
                 && actual_cw == can_write
                 && actual_ow == open_writes
-        ));
+        );
+        prop_assert!(preserved);
     }
 
     #[test]
@@ -132,10 +135,11 @@ proptest! {
             Ok(resp) => {
                 let checked = expect_ok(resp);
                 if is_ok_variant {
-                    prop_assert!(matches!(
+                    let preserved = matches!(
                         checked,
                         Ok(MetaResponse::Put { success: s }) if s == success
-                    ));
+                    );
+                    prop_assert!(preserved);
                 } else {
                     match checked {
                         Ok(_) => prop_assert!(false, "Error variant must fail expect_ok"),
@@ -150,8 +154,8 @@ proptest! {
     fn capped_response_error_is_deterministic_and_names_limit(
         _seed in any::<u8>(),
     ) {
-        let a = format!("{}", capped_response_error(ReadToEndError::TooLong));
-        let b = format!("{}", capped_response_error(ReadToEndError::TooLong));
+        let a = capped_response_error(ReadToEndError::TooLong).to_string();
+        let b = capped_response_error(ReadToEndError::TooLong).to_string();
         let limit_str = format!("{MAX_RESPONSE_BYTES}");
         prop_assert_eq!(&a, &b);
         prop_assert!(!a.is_empty());

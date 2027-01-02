@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 //! Property-based tests for [`id_sync::world_facts_pkarr`].
 //!
 //! Audited target: `pkgs/id/crates/id-sync/src/world_facts_pkarr.rs`.
@@ -25,7 +26,10 @@ use id_sync::world_facts_pkarr::{
 use proptest::prelude::*;
 
 fn make_announcement(world_key: &SigningKey, name: &str) -> Announcement {
-    let node = SigningKey::from_bytes(&[8_u8; 32]);
+    // Seed 251 is outside every generated world/operator/other seed range
+    // below, so the endpoint key can never equal the world key (which
+    // `Publisher::prepare` refuses: one pkarr packet per key).
+    let node = SigningKey::from_bytes(&[251_u8; 32]);
     Announcement {
         world_id: world_key.verifying_key().to_bytes(),
         name: name.to_owned(),
@@ -233,12 +237,18 @@ proptest! {
             }
         };
         let facts_bytes = record.to_bytes();
+        // A second full facts record cannot fit: announcement + two
+        // ~282-byte records exceeds the 1000-byte DNS packet budget, so
+        // `txt_packet_multi` itself refuses before the resolver is ever
+        // reached. The resolver's duplicate check is a count check that
+        // runs before any record body is decoded, so a one-byte second
+        // `_idf` record exercises exactly that refusal.
         let packet = match txt_packet_multi(
             &world_pk,
             &[
                 (RECORD_LABEL, ann_bytes.as_slice()),
                 (FACTS_RECORD_LABEL, facts_bytes.as_slice()),
-                (FACTS_RECORD_LABEL, facts_bytes.as_slice()),
+                (FACTS_RECORD_LABEL, &facts_bytes[..1]),
             ],
         ) {
             Ok(pkt) => pkt,
