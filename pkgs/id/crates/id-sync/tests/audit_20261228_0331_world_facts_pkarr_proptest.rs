@@ -70,14 +70,15 @@ proptest! {
 
     #[test]
     fn publish_with_facts_roundtrip_verifies_and_binds_facts_hash(
-        world_seed in 1_u8..=250_u8,
-        node_seed in 1_u8..=250_u8,
+        seed_pair in (1_u8..=250_u8, 1_u8..=250_u8)
+            .prop_filter("endpoint seed differs from world seed", |(world, node)| world != node),
         op_seed in 1_u8..=250_u8,
         world_name in "[a-z][a-z0-9-]{1,14}",
         ruleset in "[a-z][a-z0-9-]{1,14}",
         epoch in 1_u64..=10_000_u64,
         offset_secs in 0_u64..=50_000_u64,
     ) {
+        let (world_seed, node_seed) = seed_pair;
         prop_assert_eq!(FACTS_RECORD_LABEL, "_idf");
         let issued = BASE_ISSUED.saturating_add(offset_secs);
         let key = SigningKey::from_bytes(&[world_seed; 32]);
@@ -139,11 +140,12 @@ proptest! {
 
     #[test]
     fn publish_without_facts_resolves_absent(
-        world_seed in 1_u8..=250_u8,
-        node_seed in 1_u8..=250_u8,
+        seed_pair in (1_u8..=250_u8, 1_u8..=250_u8)
+            .prop_filter("endpoint seed differs from world seed", |(world, node)| world != node),
         world_name in "[a-z][a-z0-9-]{1,14}",
         offset_secs in 0_u64..=50_000_u64,
     ) {
+        let (world_seed, node_seed) = seed_pair;
         let issued = BASE_ISSUED.saturating_add(offset_secs);
         let key = SigningKey::from_bytes(&[world_seed; 32]);
         let world_pub = key.verifying_key().to_bytes();
@@ -193,7 +195,11 @@ proptest! {
         let wrong_pub = SigningKey::from_bytes(&[world_seed.wrapping_add(other_delta); 32])
             .verifying_key()
             .to_bytes();
-        let ann = make_announcement(&key, 9, "harbor".to_owned());
+        let ann = make_announcement(
+            &key,
+            world_seed.wrapping_add(other_delta),
+            "harbor".to_owned(),
+        );
         let record = make_facts(11, "harbor".to_owned(), "rules".to_owned(), 1, BASE_ISSUED);
 
         let mut publisher = match Publisher::new(key, DEFAULT_LIFETIME_SECONDS) {

@@ -883,7 +883,7 @@ test(
       payload: { schema: "repo-task/v1", kind: "generic" },
     });
 
-    // 4. show for forbidden, cross-repo, and repo-less tasks must all return 403 forbidden_capability
+    // 4. both task-id read surfaces refuse forbidden, cross-repo, and repo-less tasks.
     for (const deniedId of [otherRow.id, crossRepoRow.id, repolessRow.id]) {
       const showDenied = await dispatch(
         callReq({
@@ -895,6 +895,21 @@ test(
       );
       assert.equal(showDenied.status, 403, `task ${deniedId} must be refused`);
       assert.equal(((await showDenied.json()) as { error: string }).error, "forbidden_capability");
+
+      const queueShowDenied = await dispatch(
+        callReq({
+          tool: "fleet.queue.show",
+          args: { task_id: deniedId },
+          caller: {
+            ...FULL_CALLER,
+            capabilities: [...FULL_CALLER.capabilities, "fleet.queue.show"],
+            repos: [ALLOWED_REPO],
+          },
+        }),
+        deps,
+      );
+      assert.equal(queueShowDenied.status, 403, `fleet.queue.show task ${deniedId} must be refused`);
+      assert.equal(((await queueShowDenied.json()) as { error: string }).error, "forbidden_capability");
     }
 
     // 5. show for allowed-repo task succeeds
@@ -907,6 +922,20 @@ test(
       deps,
     );
     assert.equal(showAllowed.status, 200);
+
+    const queueShowAllowed = await dispatch(
+      callReq({
+        tool: "fleet.queue.show",
+        args: { task_id: allowedRow.id },
+        caller: {
+          ...FULL_CALLER,
+          capabilities: [...FULL_CALLER.capabilities, "fleet.queue.show"],
+          repos: [ALLOWED_REPO],
+        },
+      }),
+      deps,
+    );
+    assert.equal(queueShowAllowed.status, 200);
 
     // 6. list must return ONLY allowed-repo tasks (never leak other repos, cross-repo, or repo-less tasks/counts)
     const listRes = await dispatch(
