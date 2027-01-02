@@ -715,7 +715,7 @@ def main(argv=None) -> int:
                    choices=["census", "submit", "retrieve", "run",
                             "spot-check"])
     p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--max-jobs", type=int, default=200)
+    p.add_argument("--max-jobs", type=int, default=50)
     p.add_argument("--max-neurons-per-run", type=float, default=375.0,
                    help="free-allocation cap; leasing stops beyond it")
     p.add_argument("--max-usd-per-run", type=float, default=0.0,

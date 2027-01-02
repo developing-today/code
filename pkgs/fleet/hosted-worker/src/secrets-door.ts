@@ -953,15 +953,37 @@ export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext
     current.add(entry.name);
   }
   let previous: string[] = [];
+  // Manifest v2 carries a SHA-256 per managed name (#37270): the
+  // recurring full-set sync used to KV-get every entry to spot
+  // changes (~180k KV reads/7d on fleet-hosted-secrets). A hash
+  // match against the manifest is the unchanged proof; only names
+  // the manifest cannot vouch for (new, changed, or a legacy v1
+  // names-only manifest) fall back to a per-entry get. Managed
+  // names are owned by this sync — a value rewritten through
+  // another route under a managed name is restored only when its
+  // vault value next changes.
+  let previousHashes: Record<string, string> = {};
   const rawManifest = await store.get(MANAGED_MANIFEST_KEY);
   if (rawManifest) {
     try {
       const parsed: unknown = JSON.parse(rawManifest);
       if (Array.isArray(parsed)) {
         previous = parsed.filter((n): n is string => typeof n === "string" && SECRET_NAME_RE.test(n));
+      } else if (parsed && typeof parsed === "object") {
+        const names = (parsed as { names?: unknown }).names;
+        if (Array.isArray(names)) {
+          previous = names.filter((n): n is string => typeof n === "string" && SECRET_NAME_RE.test(n));
+        }
+        const hashes = (parsed as { hashes?: unknown }).hashes;
+        if (hashes && typeof hashes === "object") {
+          for (const [name, hash] of Object.entries(hashes as Record<string, unknown>)) {
+            if (SECRET_NAME_RE.test(name) && typeof hash === "string") previousHashes[name] = hash;
+          }
+        }
       }
     } catch {
       previous = [];
+      previousHashes = {};
     }
   }
   const deletes = previous.filter((n) => !current.has(n) && !MANAGED_DELETE_PROTECTED.has(n));
@@ -977,7 +999,15 @@ export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext
   }
   const written: string[] = [];
   let unchanged = 0;
+  const hashes: Record<string, string> = {};
   for (const entry of request.entries) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(entry.value));
+    const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    hashes[entry.name] = hash;
+    if (previousHashes[entry.name] === hash) {
+      unchanged += 1;
+      continue;
+    }
     const existing = await store.get(entry.name);
     if (existing === entry.value) {
       unchanged += 1;
@@ -990,7 +1020,8 @@ export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext
   for (const name of deletes) {
     if (await store.delete(name)) deleted.push(name);
   }
-  await store.put(MANAGED_MANIFEST_KEY, JSON.stringify([...current].sort()));
+  const manifest = JSON.stringify({ v: 2, names: [...current].sort(), hashes });
+  if (manifest !== rawManifest) await store.put(MANAGED_MANIFEST_KEY, manifest);
   return json({
     route: SECRETS_ROUTE_NAME,
     written,

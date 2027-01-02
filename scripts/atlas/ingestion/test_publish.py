@@ -12,7 +12,10 @@ Oracles, per the testing doctrine:
   time (content_hash anti-join is the published ledger);
 * id allocation: ids are strictly above every store's prior MAX(id)
   and never reused across runs (global-uniqueness invariant);
-* secret-like records are skipped whole, never landed.
+* secret-like records are skipped whole, never landed;
+* batching: landing N records costs O(N/BATCH) pipeline calls per
+  store, not O(N) round-trips (counting-wrapper oracle), and every
+  chunk still lands exactly once.
 """
 
 import unittest
@@ -118,6 +121,40 @@ class Landing(unittest.TestCase):
         self.assertEqual(stats["chunks_new"], 1)
         self.assertEqual(
             shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"], 1)
+
+
+class CountingDB:
+    """Wraps a store, counting pipeline round-trips."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.calls = 0
+        self.stmts = 0
+
+    def execute(self, sql, args=None):
+        self.calls += 1
+        self.stmts += 1
+        return self.inner.execute(sql, args)
+
+    def execute_many(self, stmts):
+        self.calls += 1
+        self.stmts += len(stmts)
+        return self.inner.execute_many(stmts)
+
+
+class Batching(unittest.TestCase):
+    def test_land_batches_pipeline_calls(self):
+        shard, content, keyword = make_stores()
+        wrapped = [CountingDB(db) for db in (shard, content, keyword)]
+        records = [rec(f"batch delta {i}", f"github:o/r#{i}:body:t")
+                   for i in range(50)]
+        stats = land(records, *wrapped)
+        self.assertEqual(stats["chunks_new"], 50)
+        for db in wrapped:
+            # Batching oracle: far fewer round-trips than statements.
+            self.assertLess(db.calls * 5, db.stmts)
+        live = shard.execute("SELECT COUNT(*) AS n FROM chunks")[0]["n"]
+        self.assertEqual(live, 51)  # 1 pre-existing + 50, exactly once
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ name: atlas tagging
 # is vaulted, else Workers AI Clef-flash ($0.038/1M, free Neurons)
 # via the cf CLI — and stamped back into atlas-core-internal-content
 # (task='tagging', prompt/model/schema versioned, idempotent).
+# Neuron re-cut (#37138 cycle 3): 375/run x 4 runs/day = 1,500/day max.
 # Batch manifests persist in the store, so a timed-out run's batch is
 # retrieved by the next scheduled run (cross-session). Caps in
 # tagging.py bind before leasing; secret/sensitive tiers are refused
