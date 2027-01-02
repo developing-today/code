@@ -52,3 +52,7 @@ Known cosmetic failures that are NOT auth failures: `/user/tokens/verify` return
 - Python `http.client` ignores proxy env vars and fails direct TLS (SSL WRONG_VERSION_NUMBER) — use `urllib.request`, which honours them.
 - Hand-rolled SigV4 DELETE against R2 kept failing (2026-10-07 probe-object cleanup) — use a real S3 client for R2 object cleanup if it matters.
 - Presign flow for the nix-cache worker is verified end-to-end: presign 200 → signed R2 URL → PUT 200 (bypasses the 100 MB Worker request-body limit; Worker never touches the bytes).
+
+## Related
+
+- [Fleet Schedule Registry](../../fleet-schedule-registry.md) — canonical inventory of fleet schedules, including Surface 7 (`Cloudflare Worker cron triggers` declared in `wrangler.toml` / `wrangler.jsonc`).

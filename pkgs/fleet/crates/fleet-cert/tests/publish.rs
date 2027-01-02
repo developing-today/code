@@ -3,7 +3,9 @@
 //! Oracles:
 //! - §4.4 field shape (schema/host/records/artifacts/prerequisites);
 //! - §7.1 manifest checksum index (verify must catch tamper/missing);
-//! - §3.5 distribution set (plan covers exactly the bundle's public files).
+//! - §3.5 distribution set + frozen layout (#9163): plan covers the
+//!   bundle's public files union the layout artifacts, one entry
+//!   per published URL path.
 
 use fleet_cert::engine;
 use fleet_cert::graph::CrossSigningMode;
@@ -58,6 +60,7 @@ fn root_bundle(tmp: &TempDir) -> PathBuf {
         cross_signing: CrossSigningMode::Both,
         not_before: ts("2026-01-01T00:00:00Z"),
         not_after: ts("2046-01-01T00:00:00Z"),
+        cross_not_after: None,
         allow_legacy_root_strength: false,
         private_store: None,
     };
@@ -66,7 +69,9 @@ fn root_bundle(tmp: &TempDir) -> PathBuf {
 }
 
 fn copy_public_to_mirror(bundle: &Path, mirror: &Path) {
-    // Mirror layout: <mirror>/<url-path> where url-path strips `public/`.
+    // Mirror layout: <mirror>/<url-path> where url-path strips
+    // `public/`, plus the frozen-layout artifacts at their paths
+    // (layout wins on a shared path, as in plan_bundle).
     let b = fleet_cert::bundle::load_bundle(bundle).unwrap();
     for f in &b.manifest.files {
         if f.visibility != "public" {
@@ -78,6 +83,42 @@ fn copy_public_to_mirror(bundle: &Path, mirror: &Path) {
         std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
         std::fs::copy(&src, &dst).unwrap();
     }
+    for la in
+        fleet_cert::publish_layout::build_layout(bundle, fleet_cert::publish::DEFAULT_PUBLISH_HOST)
+            .unwrap()
+    {
+        let dst = mirror.join(&la.path);
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::write(&dst, &la.content).unwrap();
+    }
+}
+
+/// The published URL paths for a bundle: public mirror paths union
+/// frozen-layout paths, sorted — the plan/apply oracle.
+fn published_paths(bundle: &Path) -> Vec<String> {
+    let b = fleet_cert::bundle::load_bundle(bundle).unwrap();
+    let mut paths: Vec<String> = b
+        .manifest
+        .files
+        .iter()
+        .filter(|f| f.visibility == "public")
+        .map(|f| {
+            f.path
+                .strip_prefix("public/")
+                .unwrap_or(&f.path)
+                .to_string()
+        })
+        .collect();
+    for la in
+        fleet_cert::publish_layout::build_layout(bundle, fleet_cert::publish::DEFAULT_PUBLISH_HOST)
+            .unwrap()
+    {
+        if !paths.contains(&la.path) {
+            paths.push(la.path);
+        }
+    }
+    paths.sort();
+    paths
 }
 
 type StoredObjects = Arc<Mutex<std::collections::BTreeMap<String, (String, Vec<u8>)>>>;
@@ -254,18 +295,33 @@ fn plan_covers_public_files_with_stable_urls() {
     .unwrap();
     assert_eq!(plan.schema, fleet_cert::publish::PUBLISH_SCHEMA);
     assert_eq!(plan.base_url, "http://pki.example.test");
-    let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
-    let public = manifest
-        .manifest
-        .files
+    // Oracle: public mirror paths union frozen-layout paths, one
+    // artifact per URL (bundles/* is named by both, counted once).
+    let mut plan_paths: Vec<String> = plan
+        .artifacts
         .iter()
-        .filter(|f| f.visibility == "public")
-        .count();
-    assert_eq!(plan.artifacts.len(), public);
+        .map(|a| {
+            a.url
+                .strip_prefix("http://pki.example.test/")
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    plan_paths.sort();
+    assert_eq!(plan_paths, published_paths(&bundle));
     for a in &plan.artifacts {
         assert!(a.url.starts_with("http://pki.example.test/"));
         assert!(!a.url.ends_with('/'));
-        assert_eq!(a.media_type, "application/pkix-cert");
+        let path = a.url.strip_prefix("http://pki.example.test/").unwrap();
+        assert_eq!(
+            a.media_type,
+            fleet_cert::publish_layout::media_type_for_path(path),
+            "{path} media type"
+        );
+    }
+    // Frozen-layout anchors are planned: DER root, CPS, manifest.
+    for path in ["ca/root.crt", "cps", "manifest.json"] {
+        assert!(plan_paths.iter().any(|p| p == path), "{path} planned");
     }
     // No DNS target -> no executable records, prerequisite recorded.
     assert!(plan.dns_records.is_empty());
@@ -285,21 +341,20 @@ fn apply_stages_exact_public_bytes_idempotently_and_verifies() {
         .map(|rel| (rel.clone(), std::fs::read(staging.join(rel)).unwrap()))
         .collect();
     let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
-    let expected: Vec<_> = manifest
-        .manifest
-        .files
-        .iter()
-        .filter(|f| f.visibility == "public")
-        .map(|f| {
-            f.path
-                .strip_prefix("public/")
-                .unwrap_or(&f.path)
-                .to_string()
-        })
-        .collect();
-    let mut expected = expected;
-    expected.sort();
-    assert_eq!(report.written, expected);
+    // Written set = public mirror paths union frozen-layout paths.
+    assert_eq!(report.written, published_paths(&bundle));
+    // Layout-only bytes match the layout oracle exactly.
+    for la in
+        fleet_cert::publish_layout::build_layout(&bundle, fleet_cert::publish::DEFAULT_PUBLISH_HOST)
+            .unwrap()
+    {
+        assert_eq!(
+            std::fs::read(staging.join(&la.path)).unwrap(),
+            la.content,
+            "layout artifact {} staged byte-exact",
+            la.path
+        );
+    }
     for file in manifest
         .manifest
         .files
@@ -628,7 +683,9 @@ fn verify_accepts_mirror_and_reports_mismatch() {
     })
     .unwrap();
     assert!(!bad.valid);
-    assert!(bad.checks.iter().any(|c| !c.ok && c.name.contains(&first)));
+    // Check names carry the plan source (layout:<path> wins the
+    // shared bundles/* path), so match on the published rel path.
+    assert!(bad.checks.iter().any(|c| !c.ok && c.name.contains(rel)));
 
     // Missing file.
     std::fs::remove_file(&p).unwrap();
@@ -662,14 +719,12 @@ fn both_live_targets_preserve_pages_source_and_r2_artifact_parity() {
     let tmp = TempDir::new("live-parity");
     let bundle = root_bundle(&tmp);
     let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
-    let public_count = manifest
-        .manifest
-        .files
-        .iter()
-        .filter(|file| file.visibility == "public")
-        .count();
+    let _ = &manifest;
+    // Published set = public mirror union frozen layout; R2 sees
+    // one GET + one PUT per published path.
+    let published = published_paths(&bundle);
     let pages_repo = scratch_pages_repo(&tmp);
-    let (endpoint, objects, server) = start_fake_r2("pki-artifacts", public_count * 2);
+    let (endpoint, objects, server) = start_fake_r2("pki-artifacts", published.len() * 2);
     let cfg = live_config(pages_repo.to_string_lossy().into_owned(), Some(endpoint));
 
     let reports = fleet_cert::publish_live::publish_both(&bundle, &cfg).unwrap();
@@ -694,22 +749,41 @@ fn both_live_targets_preserve_pages_source_and_r2_artifact_parity() {
         ],
     );
     let objects = objects.lock().unwrap();
-    assert_eq!(objects.len(), public_count);
-    for file in manifest
-        .manifest
-        .files
-        .iter()
-        .filter(|file| file.visibility == "public")
-    {
-        let rel = file.path.strip_prefix("public/").unwrap_or(&file.path);
-        let expected = std::fs::read(bundle.join(&file.path)).unwrap();
-        assert_eq!(std::fs::read(checkout.join(rel)).unwrap(), expected);
-        let (content_type, r2_bytes) = objects.get(rel).unwrap();
+    assert_eq!(objects.len(), published.len());
+    // Every published path is byte-identical in Pages and R2, with
+    // the layout media type on the PUT. Expected bytes come from
+    // the plan oracle (mirror file or layout content per source).
+    let plan = fleet_cert::publish::plan_bundle(&PublishPlanRequest {
+        bundle: bundle.clone(),
+        host: fleet_cert::publish::DEFAULT_PUBLISH_HOST.into(),
+        dns_target: None,
+    })
+    .unwrap();
+    assert_eq!(plan.artifacts.len(), published.len());
+    for art in &plan.artifacts {
+        let rel = fleet_cert::publish::url_path_for(&art.source);
+        let expected = match art.source.strip_prefix("layout:") {
+            Some(path) => {
+                fleet_cert::publish_layout::build_layout(
+                    &bundle,
+                    fleet_cert::publish::DEFAULT_PUBLISH_HOST,
+                )
+                .unwrap()
+                .into_iter()
+                .find(|la| la.path == path)
+                .unwrap()
+                .content
+            }
+            None => std::fs::read(bundle.join(&art.source)).unwrap(),
+        };
         assert_eq!(
-            content_type,
-            fleet_cert::publish::media_type_for(&file.path)
+            std::fs::read(checkout.join(rel)).unwrap(),
+            expected,
+            "{rel}"
         );
-        assert_eq!(r2_bytes, &expected);
+        let (content_type, r2_bytes) = objects.get(rel).unwrap();
+        assert_eq!(content_type, &art.media_type, "{rel} content type");
+        assert_eq!(r2_bytes, &expected, "{rel} R2 bytes");
     }
 }
 
@@ -801,20 +875,14 @@ fn verify_live_rejects_redirect_responses_without_following_them() {
     // cannot satisfy the manifest checks even if it points elsewhere.
     let tmp = TempDir::new("live-redirect");
     let bundle = root_bundle(&tmp);
-    let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
-    let public_count = manifest
-        .manifest
-        .files
-        .iter()
-        .filter(|file| file.visibility == "public")
-        .count();
-    let (host, server) = start_redirect_server(public_count);
+    let published_count = published_paths(&bundle).len();
+    let (host, server) = start_redirect_server(published_count);
 
     let report = fleet_cert::publish_live::verify_live(&bundle, &[host]).unwrap();
     server.join().unwrap();
 
     assert!(!report.valid);
-    assert_eq!(report.checks.len(), public_count);
+    assert_eq!(report.checks.len(), published_count);
     assert!(report.checks.iter().all(|check| {
         !check.ok && check.detail.contains("HTTP 302") && check.detail.contains("never redirect")
     }));

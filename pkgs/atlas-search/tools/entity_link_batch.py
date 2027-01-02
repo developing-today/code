@@ -239,12 +239,42 @@ STOP_START = {
 }
 
 GENERIC_TAIL = {
-    "Session", "Sessions", "Daily", "Weekly", "Update", "Updates",
-    "Report", "Reports", "Note", "Notes", "Work", "Run", "Runs",
-    "Loop", "Batch", "Cycle", "Lane", "Task", "Tasks", "Issue",
-    "Issues", "Request", "Requests", "Check", "Checks", "Status",
-    "Summary", "Review", "Plan", "Design", "Test", "Tests",
-    "Workflow", "Workflows", "Pipeline", "Pipelines",
+    "Session",
+    "Sessions",
+    "Daily",
+    "Weekly",
+    "Update",
+    "Updates",
+    "Report",
+    "Reports",
+    "Note",
+    "Notes",
+    "Work",
+    "Run",
+    "Runs",
+    "Loop",
+    "Batch",
+    "Cycle",
+    "Lane",
+    "Task",
+    "Tasks",
+    "Issue",
+    "Issues",
+    "Request",
+    "Requests",
+    "Check",
+    "Checks",
+    "Status",
+    "Summary",
+    "Review",
+    "Plan",
+    "Design",
+    "Test",
+    "Tests",
+    "Workflow",
+    "Workflows",
+    "Pipeline",
+    "Pipelines",
 }
 
 # No leading zero, max 5 digits: #000000/#123456 are hex colours,
@@ -295,7 +325,11 @@ def extract(text: str) -> dict[tuple[str, str], dict]:
             found[key] = {"canonical": canonical, "surface": surface, "mentions": 1}
 
     for m in RE_REPO.finditer(text):
-        add("repo", f"{m.group(1)}/{m.group(2).rstrip('.').removesuffix('.git')}", m.group(0))
+        add(
+            "repo",
+            f"{m.group(1)}/{m.group(2).rstrip('.').removesuffix('.git')}",
+            m.group(0),
+        )
     for m in RE_ISSUE.finditer(text):
         add("issue", f"#{m.group(1)}", m.group(0))
     for m in RE_DOMAIN.finditer(text):

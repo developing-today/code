@@ -91,14 +91,28 @@ fn artifact(path: &str, source: &str, content: Vec<u8>) -> LayoutArtifact {
 /// keep only URL-safe slug characters.
 pub fn issuer_id_for(file_name: &str) -> String {
     let mut stem = file_name.to_ascii_lowercase();
-    for suffix in [".crt.pem", ".crl.pem", ".cert.pem", ".pem", ".crt", ".crl", ".der"] {
+    for suffix in [
+        ".crt.pem",
+        ".crl.pem",
+        ".cert.pem",
+        ".pem",
+        ".crt",
+        ".crl",
+        ".der",
+    ] {
         if let Some(s) = stem.strip_suffix(suffix) {
             stem = s.to_string();
             break;
         }
     }
     stem.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .trim_matches('-')
         .to_string()
@@ -199,14 +213,20 @@ pub fn build_layout(bundle_dir: &Path, host: &str) -> Result<Vec<LayoutArtifact>
             if let Some(der) = first_der(&bytes, "X509 CRL") {
                 push(artifact(&format!("crl/{id}.crl"), &f.path, der), &mut out);
             } else if !bytes.starts_with(b"-----") {
-                push(artifact(&format!("crl/{id}.crl"), &f.path, bytes.clone()), &mut out);
+                push(
+                    artifact(&format!("crl/{id}.crl"), &f.path, bytes.clone()),
+                    &mut out,
+                );
             }
             if bytes.starts_with(b"-----") {
                 push(artifact(&format!("crl/{id}.pem"), &f.path, bytes), &mut out);
             }
         } else if is_cert {
             if let Some(der) = first_der(&bytes, "CERTIFICATE") {
-                push(artifact(&format!("ca/{id}.crt"), &f.path, der.clone()), &mut out);
+                push(
+                    artifact(&format!("ca/{id}.crt"), &f.path, der.clone()),
+                    &mut out,
+                );
                 if rel.contains("roots/") || rel.contains("/root") {
                     push(artifact(&format!("roots/{id}.crt"), &f.path, der), &mut out);
                 }
@@ -241,7 +261,10 @@ pub fn build_layout(bundle_dir: &Path, host: &str) -> Result<Vec<LayoutArtifact>
         organization: ORG.into(),
         host: host.into(),
         root_not_after: ROOT_NOT_AFTER.into(),
-        tiers: TIERS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        tiers: TIERS
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         ocsp_url: ocsp_url(host),
         cps_url: format!("http://{host}/cps"),
         generated_at: bundle.manifest.created_at.to_string(), // deterministic: republish is a no-op
@@ -249,12 +272,20 @@ pub fn build_layout(bundle_dir: &Path, host: &str) -> Result<Vec<LayoutArtifact>
         signature: ManifestSignature {
             algorithm: "ML-DSA-65".into(),
             detached_path: MANIFEST_SIG_PATH.into(),
-            status: if signed { "signed".into() } else { "unsigned-pending-ceremony".into() },
+            status: if signed {
+                "signed".into()
+            } else {
+                "unsigned-pending-ceremony".into()
+            },
         },
     };
     let mut json = serde_json::to_string_pretty(&manifest)?;
     json.push('\n');
-    out.push(artifact(MANIFEST_PATH, "generated:manifest", json.into_bytes()));
+    out.push(artifact(
+        MANIFEST_PATH,
+        "generated:manifest",
+        json.into_bytes(),
+    ));
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
@@ -263,7 +294,10 @@ pub fn build_layout(bundle_dir: &Path, host: &str) -> Result<Vec<LayoutArtifact>
 /// `generated_at` removed is NOT canonical — sign exactly the
 /// published `manifest.json` bytes; verify against those bytes.
 pub fn manifest_signing_payload(layout: &[LayoutArtifact]) -> Option<&[u8]> {
-    layout.iter().find(|a| a.path == MANIFEST_PATH).map(|a| a.content.as_slice())
+    layout
+        .iter()
+        .find(|a| a.path == MANIFEST_PATH)
+        .map(|a| a.content.as_slice())
 }
 
 #[cfg(test)]
@@ -273,13 +307,28 @@ mod tests {
     #[test]
     fn frozen_urls_and_media_types() {
         // Oracle: frozen URL contract in the task / #9163 + RFC 7468.
-        assert_eq!(ocsp_url("pki.developing.today"), "http://pki.developing.today/ocsp");
-        assert_eq!(ca_url("pki.developing.today", "iss-1"), "http://pki.developing.today/ca/iss-1.crt");
-        assert_eq!(crl_url("pki.developing.today", "iss-1"), "http://pki.developing.today/crl/iss-1.crl");
+        assert_eq!(
+            ocsp_url("pki.developing.today"),
+            "http://pki.developing.today/ocsp"
+        );
+        assert_eq!(
+            ca_url("pki.developing.today", "iss-1"),
+            "http://pki.developing.today/ca/iss-1.crt"
+        );
+        assert_eq!(
+            crl_url("pki.developing.today", "iss-1"),
+            "http://pki.developing.today/crl/iss-1.crl"
+        );
         assert_eq!(media_type_for_path("ca/iss-1.crt"), "application/pkix-cert");
-        assert_eq!(media_type_for_path("ca/iss-1.pem"), "application/x-pem-file");
+        assert_eq!(
+            media_type_for_path("ca/iss-1.pem"),
+            "application/x-pem-file"
+        );
         assert_eq!(media_type_for_path("crl/iss-1.crl"), "application/pkix-crl");
-        assert_eq!(media_type_for_path("crl/iss-1.pem"), "application/x-pem-file");
+        assert_eq!(
+            media_type_for_path("crl/iss-1.pem"),
+            "application/x-pem-file"
+        );
         assert_eq!(media_type_for_path("manifest.json"), "application/json");
         assert_eq!(media_type_for_path("cps"), "text/plain");
         assert_eq!(issuer_id_for("ML-DSA-65-A.crt.pem"), "ml-dsa-65-a");
@@ -289,9 +338,17 @@ mod tests {
     #[test]
     fn cps_carries_frozen_facts() {
         let cps = cps_text("pki.developing.today");
-        for needle in [ORG, ROOT_NOT_AFTER, "ML-DSA-87", "ML-DSA-65", "ML-DSA-44",
-                       "http://pki.developing.today/ocsp", "/ca/<issuer-id>.crt",
-                       "/crl/<issuer-id>.crl", "fails closed"] {
+        for needle in [
+            ORG,
+            ROOT_NOT_AFTER,
+            "ML-DSA-87",
+            "ML-DSA-65",
+            "ML-DSA-44",
+            "http://pki.developing.today/ocsp",
+            "/ca/<issuer-id>.crt",
+            "/crl/<issuer-id>.crl",
+            "fails closed",
+        ] {
             assert!(cps.contains(needle), "CPS missing {needle}");
         }
     }

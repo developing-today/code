@@ -71,7 +71,7 @@ The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a 
 Test and build each target from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-# Type-check and run the 143 inline `expect` tests in game/Game.roc
+# Type-check and run the 143 inline `expect` tests in game/Game.roc (1,801 lines, L1491-1785)
 nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/game/Game.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-comet/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/paper-comet/game/main.roc
@@ -86,16 +86,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-comet/stdio/build.sh
 
 ### Manifest (`app.toml`) Audit
 
-Audited line-by-line at `284e00a3bab9` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+Audited line-by-line on `2027-01-02T19:01:24Z` (`2027-01-02T13:01:24-06:00`, `origin/main` `3bd5b7108271`, model `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T19:01:24Z|2027-01-02T13:01:24-0600`) against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc) (1,801 lines, 143 col-0 `expect` checks at `L1491-1785`), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 manifest/source drift; `compiled_by_producer: false`):
 
-| Field                                   | Declared value                                                                      | Verified source                                                                                                                                                 |
-| --------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[app].id` / `name` / `version`         | `paper-comet` / `Paper Comet` / `0.1.0`                                             | `app.toml:2-4`, `game/Game.roc:1165-1166`, `L1222` (`app_id: "paper-comet"`, `result_kind: "completion"`, `players: ["pilot"]`)                                  |
-| `[app].primary_genre` / `genres`        | `arcade` / `["arcade", "action"]`                                                   | `app.toml:6-7`                                                                                                                                                  |
-| `[program].kind` / `source`             | `roc-world` / `program/`                                                            | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:152-162`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
-| `[interfaces.web].mode` / `route`       | `adapter` / `/paper-comet`                                                          | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                                           |
-| `[platforms].supported` / `wasm_bundle` | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) / `web/paper-comet-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh) |
-| `[platforms].purity` / `permissions`    | `impure` / `["time.tick"]`                                                          | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:1225-1226` (`OptionalCap.filter_wants_caps` + `id_raw_wants` `L1228-1229`); `143` inline `expect` checks (`L1491-1785`) |
+| Field                                   | Declared value                                                                                                                                       | Verified source                                                                                                                                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app].id` / `name` / `version`         | `paper-comet` / `Paper Comet` / `0.1.0`                                                                                                              | `app.toml:2-4`, `game/Game.roc:1165-1166`, `L1222` (`app_id: "paper-comet"`, `result_kind: "completion"`, `players: ["pilot"]`)                                             |
+| `[app].primary_genre` / `genres`        | `arcade` / `["arcade", "action"]`                                                                                                                    | `app.toml:6-7`                                                                                                                                                              |
+| `[program].kind` / `source`             | `roc-world` / `program/`                                                                                                                             | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`, `game/Game.roc:152-162`), [`program/build.sh`](program/build.sh) -> `build-midway.sh`             |
+| `[interfaces.web].mode` / `route`       | `adapter` / `/paper-comet`                                                                                                                           | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                                                       |
+| `[platforms].supported` / `wasm_bundle` | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) / `web/paper-comet-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh)                                                    |
+| `[platforms].purity` / `permissions`    | `impure` / `["time.tick"]`                                                                                                                           | `app.toml:22-23`, `wants = \|m\|` at `game/Game.roc:1225-1226` (`OptionalCap.filter_wants_caps` + `id_raw_wants` `L1228-1229`); `143` inline `expect` checks (`L1491-1785`) |
 
 ## Host ABI & Platform Contracts
 

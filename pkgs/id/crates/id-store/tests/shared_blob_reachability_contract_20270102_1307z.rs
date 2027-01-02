@@ -149,7 +149,10 @@ fn shared_holders_grace_clock_reset_and_tier2_verification() {
 
     let key = tier2_key(&shared);
     assert_eq!(key.len(), 64);
-    assert!(key.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+    assert!(
+        key.chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+    );
     assert!(verify_read(&shared, payload_shared));
     assert!(!verify_read(&shared, b"corrupted-payload"));
 }

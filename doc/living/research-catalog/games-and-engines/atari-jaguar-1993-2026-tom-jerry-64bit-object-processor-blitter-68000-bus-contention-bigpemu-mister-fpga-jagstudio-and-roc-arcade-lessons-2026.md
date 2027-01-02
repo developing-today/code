@@ -12,20 +12,20 @@ In practice, shared-bus arbitration bottlenecks and silicon errata (`TOM`/`JERRY
 
 ## 2. Hardware Architecture: Tom, Jerry, and the 64-Bit Bus
 
-| Subsystem | Clock / Width | On-Chip Memory / Specs | Architectural Role |
-| --- | --- | --- | --- |
-| **Tom — GPU** | `26.591 MHz` (32-bit RISC) | `4 KB` internal SRAM | Software-defined 3D/transform math, Blitter orchestration |
-| **Tom — Object Processor** | 64-bit fixed-function | 64-bit internal registers | Scans linked display lists directly to video output per scanline |
-| **Tom — Blitter** | 64-bit logic/pixel engine | 64-bit internal registers | High-speed bit-block transfers, Gouraud shading, Z-buffering |
-| **Jerry — DSP** | `26.591 MHz` (32-bit RISC) | `8 KB` internal SRAM | Software-mixed 16-bit stereo audio (wavetable/AM), two DACs, UART/JagLink |
-| **Motorola 68000** | `13.295 MHz` (16-bit bus) | Shared `2 MB` DRAM | Boot/control manager; often misused for full game logic |
+| Subsystem                  | Clock / Width              | On-Chip Memory / Specs    | Architectural Role                                                        |
+| -------------------------- | -------------------------- | ------------------------- | ------------------------------------------------------------------------- |
+| **Tom — GPU**              | `26.591 MHz` (32-bit RISC) | `4 KB` internal SRAM      | Software-defined 3D/transform math, Blitter orchestration                 |
+| **Tom — Object Processor** | 64-bit fixed-function      | 64-bit internal registers | Scans linked display lists directly to video output per scanline          |
+| **Tom — Blitter**          | 64-bit logic/pixel engine  | 64-bit internal registers | High-speed bit-block transfers, Gouraud shading, Z-buffering              |
+| **Jerry — DSP**            | `26.591 MHz` (32-bit RISC) | `8 KB` internal SRAM      | Software-mixed 16-bit stereo audio (wavetable/AM), two DACs, UART/JagLink |
+| **Motorola 68000**         | `13.295 MHz` (16-bit bus)  | Shared `2 MB` DRAM        | Boot/control manager; often misused for full game logic                   |
 
-*Hardware specifications grounded in [Atari Jaguar Wikipedia](https://en.wikipedia.org/wiki/Atari_Jaguar) and [Jaguar Technical Reference Manual](https://www.hillsoftware.com/files/atari/jaguar/jag_v8.pdf).*
+_Hardware specifications grounded in [Atari Jaguar Wikipedia](https://en.wikipedia.org/wiki/Atari_Jaguar) and [Jaguar Technical Reference Manual](https://www.hillsoftware.com/files/atari/jaguar/jag_v8.pdf)._
 
 ### 2.1 Why the Architecture Was Hard to Program
 
 1. **Five-Master Shared DRAM Contention**: The GPU, DSP, Object Processor, Blitter (source, destination, Z-buffer), and 68000 all contend over one `2 MB` 64-bit DRAM bus ([Jaguar Bus Analysis](https://www.reddit.com/r/AtariJaguar/comments/rg0ito/can_a_lot_be_squeezed_out_of_the_atari_jaguar/)). Because the Object Processor re-reads linked display-list object descriptors every scanline, dense sprite scenes ("bullet hell" object lists) burn disproportionate bus bandwidth on metadata fetches before pixel reads even begin.
-2. **Scratchpad-Bound RISC Execution & Silicon Errata**: The *Jaguar Technical Reference Manual* explicitly catalogs `TOM` and `JERRY` hardware bugs ([Jaguar Technical Reference Manual](https://www.hillsoftware.com/files/atari/jaguar/jag_v8.pdf)). Reliable, full-speed execution on the GPU and DSP required fitting hot loops and overlays inside their `4 KB` and `8 KB` internal SRAM rather than executing directly out of main DRAM.
+2. **Scratchpad-Bound RISC Execution & Silicon Errata**: The _Jaguar Technical Reference Manual_ explicitly catalogs `TOM` and `JERRY` hardware bugs ([Jaguar Technical Reference Manual](https://www.hillsoftware.com/files/atari/jaguar/jag_v8.pdf)). Reliable, full-speed execution on the GPU and DSP required fitting hot loops and overlays inside their `4 KB` and `8 KB` internal SRAM rather than executing directly out of main DRAM.
 3. **16-Bit Fallback Trap**: Because the `68000` was familiar to Genesis/Amiga/Atari ST studios, many launch and third-party titles ran primary game loops on the `13.295 MHz` 68000—wasting bus cycles on 16-bit fetches while leaving Tom's 64-bit Blitter underutilized.
 
 ## 3. 2025–2026 Emulation, FPGA Preservation & Homebrew Tooling

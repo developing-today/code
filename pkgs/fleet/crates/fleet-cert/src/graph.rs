@@ -311,25 +311,36 @@ mod tests {
         assert!(g.root_allows(AlgorithmId::Ed25519, AlgorithmId::P384));
         // No ML-DSA signer — at any parameter set — certifies a
         // classical subject, and ML-DSA parameter sets do not
-        // cross-certify each other either.
+        // cross-certify each other at the root level either. At the
+        // issuer level the tiers chain downward only (87 root → 65
+        // intermediate → 44 leaf, Drew 2027-01-02): a PQ parent may
+        // primary-sign a same-or-smaller PQ child, never a larger
+        // one.
         for signer in [
             AlgorithmId::MlDsa44,
             AlgorithmId::MlDsa65,
             AlgorithmId::MlDsa87,
         ] {
+            for subject in [AlgorithmId::Ed25519, AlgorithmId::P384] {
+                assert!(!g.root_allows(signer, subject));
+                assert!(!g.issuer_allows(signer, subject));
+            }
             for subject in [
-                AlgorithmId::Ed25519,
-                AlgorithmId::P384,
                 AlgorithmId::MlDsa44,
                 AlgorithmId::MlDsa65,
                 AlgorithmId::MlDsa87,
             ] {
                 if signer != subject {
                     assert!(!g.root_allows(signer, subject));
-                    assert!(!g.issuer_allows(signer, subject));
                 }
             }
         }
+        assert!(g.issuer_allows(AlgorithmId::MlDsa87, AlgorithmId::MlDsa65));
+        assert!(g.issuer_allows(AlgorithmId::MlDsa87, AlgorithmId::MlDsa44));
+        assert!(g.issuer_allows(AlgorithmId::MlDsa65, AlgorithmId::MlDsa44));
+        assert!(!g.issuer_allows(AlgorithmId::MlDsa65, AlgorithmId::MlDsa87));
+        assert!(!g.issuer_allows(AlgorithmId::MlDsa44, AlgorithmId::MlDsa65));
+        assert!(!g.issuer_allows(AlgorithmId::MlDsa44, AlgorithmId::MlDsa87));
         // A pure ML-DSA tier set realizes no cross-certificates:
         // 3 self-signed roots under any mode.
         let tiers = [

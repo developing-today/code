@@ -48,3 +48,40 @@ venue fan-out, aggregate RRF, Luna rerank top-N. Minimize requests first
 
 fleet/id binary searches own graph + additional + peers; `search <dir>`
 indexes+embeds a directory on command.
+
+## Stable stack (2027-01-02, #37553)
+
+Results never reload or jump under the user. The client keeps a larger
+background list with per-item provenance (which venue/signal pulled it
+in); the visible window sits at the bottom of the viewport. A streaming
+batch (e.g. Atlas arriving at result ~40-50) reranks upward without a
+reload: seen items keep their slot (frozen) and are duplicated at their
+new position (`duplicate_of`) so a promoted seen ID is findable either
+place; unseen items animate up/down; the majority-visible anchor is
+scroll-compensated (`anchor_offset_adjust`) so only downward scrolling is
+needed; previously-seen items drop below the visible window but never
+vanish. Client mirror: `launchpad/web/stable-stack.js`; same semantics in
+`ux.StableStack` and the ai-router stream events.
+
+## Cache + personalization layers (2027-01-02, #37553)
+
+A query's global result is cached once and shared by everyone; the
+personalization layer is distinct, applied on top, cached per user and
+reused for that user — personal data never lives inside the global entry.
+Activity is public by default (clicks, views, interactions, playtime,
+scores, replays, searches, app opens); private activity still
+personalizes its owner but is excluded from the shared global weights.
+Global usage feeds aggregated weight/defaults that influence ranking
+before the user's own layer. Pipeline: preprocess(global rules) +
+preprocess(user additions) → global rerank (sees both) → personalized
+rerank (final). Previous searches, their results, clicks and history add
+slight decayed post-process boosts after the global rerank.
+
+## Streaming search (2027-01-02, #37553)
+
+Streaming is the default client path: SSE events `start`, `preprocess`,
+`venue` (one per venue as it completes, with status/hits + that venue's
+results), `global` (fused + global-usage weights + optional Luna global
+rerank), `personal` (personal layer), `final` (full payload). A partial
+venue failure is reported in-band in its `venue` event and never kills
+the stream; `stream:false` keeps the JSON response compatible.
