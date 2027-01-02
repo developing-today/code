@@ -2311,6 +2311,42 @@ function assertQueueTaskReposAllowed(taskId: number, row: unknown, allowedRepos:
   }
 }
 
+function scopeQueueListResponse(
+  response: JsonObject,
+  options: {
+    allowedRepos: ReadonlySet<string>;
+    exactRepo?: string;
+    requestedLimit: number;
+    rich: boolean;
+  },
+): JsonObject {
+  if (response["ok"] !== true || !Array.isArray(response["rows"])) return response;
+
+  const visibleRows: Json[] = [];
+  for (const row of response["rows"]) {
+    if (!isRecord(row)) continue;
+    const taskRepos = extractTaskRepos(row);
+    if (!taskRepos || !taskRepos.every((repo) => options.allowedRepos.has(repo))) continue;
+    if (options.exactRepo && !taskRepos.every((repo) => repo === options.exactRepo)) continue;
+    if (options.rich) {
+      visibleRows.push(row as Json);
+      continue;
+    }
+    const baseRow: JsonObject = {};
+    for (const key of QUEUE_READBACK_BASE_KEYS) {
+      baseRow[key] = (row[key] ?? null) as Json;
+    }
+    visibleRows.push(baseRow);
+  }
+
+  return {
+    ...response,
+    rows: visibleRows.slice(0, options.requestedLimit),
+    total: visibleRows.length,
+    truncated: visibleRows.length > options.requestedLimit,
+  };
+}
+
 function parseStringArrayField(raw: unknown, field: string): string[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x.trim() !== "")) {
@@ -4054,32 +4090,12 @@ async function executeTool(
         limit: fetchLimit,
       };
       const resp = await executeQueueVerb(deps.queueStore, "list", listReq, env);
-      let scopedResp: JsonObject = resp;
-      if (resp["ok"] === true && Array.isArray(resp["rows"])) {
-        const filteredAll: Json[] = [];
-        for (const row of resp["rows"]) {
-          const taskRepos = extractTaskRepos(row);
-          if (!taskRepos || taskRepos.length === 0) continue;
-          if (!taskRepos.every((r) => allowedRepos.has(r))) continue;
-          if (repo && !taskRepos.every((r) => r === repo)) continue;
-          if (wantRich || !isRecord(row)) {
-            filteredAll.push(row as Json);
-          } else {
-            const baseRow: JsonObject = {};
-            for (const k of QUEUE_READBACK_BASE_KEYS) {
-              baseRow[k] = (row[k] ?? null) as Json;
-            }
-            filteredAll.push(baseRow);
-          }
-        }
-        const pageRows = filteredAll.slice(0, requestedLimit);
-        scopedResp = {
-          ...resp,
-          rows: pageRows,
-          total: filteredAll.length,
-          truncated: filteredAll.length > requestedLimit,
-        };
-      }
+      const scopedResp = scopeQueueListResponse(resp, {
+        allowedRepos,
+        ...(repo ? { exactRepo: repo } : {}),
+        requestedLimit,
+        rich: wantRich,
+      });
       return buildEnvelope({
         ok: scopedResp["ok"] === true,
         tool,
@@ -5182,13 +5198,44 @@ async function executeTool(
     }
 
     case "fleet.queue.list": {
-      const payload: JsonObject = {
+      if (!deps.queueStore) {
+        throw new FailClosed(503, "queue_store_not_configured", "queue store is not configured");
+      }
+      const requestedLimit =
+        typeof args["limit"] === "number" && Number.isInteger(args["limit"])
+          ? Math.max(1, Math.min(500, args["limit"]))
+          : 20;
+      const fetchLimit = Math.min(500, Math.max(requestedLimit * 5, 100));
+      const exactRepo = typeof args["repo"] === "string" ? args["repo"].trim() : "";
+      const listReq: JsonObject = {
         ...(typeof args["queue"] === "string" ? { queue: args["queue"] } : {}),
         ...(typeof args["state"] === "string" ? { state: args["state"] } : {}),
-        ...(args["limit"] !== undefined ? { limit: requirePositiveInt(args, "limit") } : {}),
-        ...(typeof args["rich"] === "boolean" ? { rich: args["rich"] } : {}),
+        rich: true,
+        limit: fetchLimit,
       };
-      return runQueueTool(deps, caller, tool, "list", payload, nowIso);
+      const env: QueueEnv = {
+        nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
+        depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
+        bindingId: caller.bindingId,
+      };
+      const response = await executeQueueVerb(deps.queueStore, "list", listReq, env);
+      const scopedResponse = scopeQueueListResponse(response, {
+        allowedRepos: new Set(caller.repos),
+        ...(exactRepo ? { exactRepo } : {}),
+        requestedLimit,
+        rich: args["rich"] === true,
+      });
+      return buildEnvelope({
+        ok: scopedResponse["ok"] === true,
+        tool,
+        caller,
+        source: "queue_d1",
+        stale: false,
+        generatedAt: nowIso,
+        readOnlyMode: true,
+        identity: serviceIdentity(caller),
+        data: scopedResponse,
+      });
     }
     case "fleet.queue.show": {
       if (!deps.queueStore) {
