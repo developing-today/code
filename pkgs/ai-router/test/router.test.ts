@@ -765,7 +765,7 @@ describe("search traces (secret routing)", () => {
 // default, RRF fusion, ubiquitous dampening, explicit not_wired,
 // requestor primary pref, Luna fallback named, held queue gate.
 describe("search venues aggregate (#37553)", () => {
-  it("fuses client venue_hits, atlas error named, id/graph not_wired", async () => {
+  it("fuses client venue_hits, atlas/id errors named, graph client-supplied", async () => {
     const orig = globalThis.fetch;
     globalThis.fetch = async () => new Response("nope", { status: 502 });
     try {
@@ -784,7 +784,7 @@ describe("search venues aggregate (#37553)", () => {
       );
       const j = (await r.json()) as any;
       expect(r.status).toBe(200);
-      expect(j.venues.id.status).toBe("not_wired");
+      expect(j.venues.id.status).toBe("error"); // door wired, upstream 502 named
       expect(j.venues.atlas.status).toBe("error");
       expect(j.venues.graph.status).toBe("client_supplied");
       expect(j.results[0].id).toBe("app1"); // discriminative terms beat ubiquitous license
@@ -792,6 +792,36 @@ describe("search venues aggregate (#37553)", () => {
       expect(j.requestor.primary.tz).toBe("America/Chicago");
       expect(j.requestor.primary.tz_source).toBe("profile");
       expect(j.classification.requested_at_utc.dow_name).toBeTruthy();
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+
+  it("id + graph venues live over Turso content shard", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async (url: any, init: any) => {
+      const sql = JSON.parse(init.body).requests[0].stmt.sql as string;
+      const rows = sql.includes("shared")
+        ? [[{ value: "7" }, { value: "Auth App" }, { value: "app" }, { value: "license" }, { value: "42" }]]
+        : [[{ value: "7" }, { value: "app" }, { value: "Auth App" }, { value: "99" }]];
+      const cols = sql.includes("shared")
+        ? ["entity_id", "canonical", "entity_type", "via", "shared"]
+        : ["entity_id", "entity_type", "canonical", "mention_chunks"];
+      return Response.json({
+        results: [{ type: "ok", response: { result: { cols: cols.map((name) => ({ name })), rows } } }],
+      });
+    };
+    try {
+      const r = await worker.fetch(
+        post("/search/venues", { query: "auth license", venues: ["id", "graph"], preprocess: false }),
+        env({ TURSO_CONTENT_TOKEN: "test" }),
+      );
+      const j = (await r.json()) as any;
+      expect(j.venues.id).toEqual({ status: "ok", hits: 1 });
+      expect(j.venues.graph).toEqual({ status: "ok", hits: 1 });
+      expect(j.results[0].id).toBe("entity:7");
+      expect(j.results[0].venues).toEqual(expect.arrayContaining(["id", "graph"]));
     } finally {
       globalThis.fetch = orig;
     }

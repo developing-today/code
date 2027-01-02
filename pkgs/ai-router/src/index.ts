@@ -85,6 +85,11 @@ export interface Env {
   /** Atlas (Turso shard) embed store; absent = KV queue for drain. */
   TURSO_ATLAS_TOKEN?: string;
   ATLAS_SHARD_HOST?: string;
+  /** Atlas content shard (entities + chunk_entity_links graph);
+   * falls back to TURSO_ATLAS_TOKEN. Secret by name:
+   * turso.atlas-core-internal-content-token. */
+  TURSO_CONTENT_TOKEN?: string;
+  ATLAS_CONTENT_HOST?: string;
   /** GCP GPU leg (free-credit only; see gpuPolicy). Endpoint serves
    *  POST /rerank, /embed, /v1/chat/completions; control URL accepts
    *  POST {action:"start"|"stop", reason} to power the GPU. */
@@ -1912,8 +1917,11 @@ async function searchRerank(env: Env, query: string, docs: { id: string; summary
 // (k=10, the eval-tested production params) + ubiquitous-term
 // dampening, optionally Luna-reranks top-N, stores+embeds the trace.
 // Atlas is live via the atlas-search door (SERVICE_BASE, same door
-// as /v1/embed). ID/graph have no HTTP search door yet — returned as
-// explicit not_wired groups, never silently dropped. Client-supplied
+// as /v1/embed). ID + graph venues are live HTTP doors here over the
+// Atlas content shard (entities = ID, chunk co-occurrence = graph
+// associations). Binary-local own/additional/peer graphs remain
+// client-supplied venue_hits, explicit not_wired when absent.
+// Client-supplied
 // venue_hits (binary-local / peer graphs, Launchpad local index) are
 // fused in as their venues. Heavy follow-up auto-queues held for
 // Colab only when queue_heavy is set (manual release gate preserved).
@@ -2129,6 +2137,92 @@ async function searchAtlasVenue(env: Env, query: string, limit: number): Promise
     score: typeof x.score === "number" ? x.score : null,
     url: x.url ?? null,
   }));
+}
+
+
+// --- ID + graph venue doors (#37553) ---------------------------------------
+// ID venue: entity directory search (identity/apps/users/orgs/tools)
+// over Atlas content shard `entities`. Graph venue: matched entities
+// plus association neighbors co-occurring in chunks
+// (`chunk_entity_links` self-join, edge weight = shared chunks).
+async function tursoQuery(env: Env, sql: string, args: unknown[]): Promise<Record<string, unknown>[]> {
+  const token = env.TURSO_CONTENT_TOKEN ?? env.TURSO_ATLAS_TOKEN;
+  if (!token) throw new ProviderError(503, "id/graph venues not configured: no Turso content token");
+  const host = env.ATLAS_CONTENT_HOST ?? "atlas-core-internal-content-dezren39.aws-us-east-1.turso.io";
+  const arg = (v: unknown) =>
+    v === null ? { type: "null" }
+    : typeof v === "number" && Number.isInteger(v) ? { type: "integer", value: String(v) }
+    : typeof v === "number" ? { type: "float", value: v }
+    : { type: "text", value: String(v) };
+  const r = await fetch(`https://${host}/v2/pipeline`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ requests: [{ type: "execute", stmt: { sql, args: args.map(arg) } }, { type: "close" }] }),
+  });
+  const body: any = await r.json().catch(() => ({}));
+  const res = body.results?.[0];
+  if (!r.ok || res?.type === "error")
+    throw new ProviderError(502, `turso content query HTTP ${r.status}: ${JSON.stringify(body).slice(0, 200)}`);
+  const cols: string[] = (res.response.result.cols ?? []).map((c: any) => c.name);
+  return (res.response.result.rows ?? []).map((row: any[]) =>
+    Object.fromEntries(row.map((cell: any, i: number) => [cols[i], cell?.value ?? null])),
+  );
+}
+const venueTerms = (q: string) => [...new Set(searchTokens(q))].filter((t) => t.length > 1).slice(0, 8);
+async function searchIdVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const terms = venueTerms(query);
+  if (!terms.length) return [];
+  const like = terms.map(() => "normalized LIKE ?").join(" OR ");
+  const rows = await tursoQuery(
+    env,
+    `SELECT entity_id, entity_type, canonical, mention_chunks FROM entities
+     WHERE ${like} ORDER BY mention_chunks DESC LIMIT ?`,
+    [...terms.map((t) => `%${t}%`), limit],
+  );
+  return rows.map((x, i) => ({
+    id: `entity:${x.entity_id}`,
+    title: String(x.canonical ?? ""),
+    text: `${x.entity_type} · mentioned in ${x.mention_chunks} chunks`,
+    venue: "id" as const,
+    rank: i + 1,
+    score: Number(x.mention_chunks ?? 0),
+    url: null,
+  }));
+}
+async function searchGraphVenue(env: Env, query: string, limit: number): Promise<VenueHit[]> {
+  const terms = venueTerms(query);
+  if (!terms.length) return [];
+  const like = terms.map(() => "m.normalized LIKE ?").join(" OR ");
+  const rows = await tursoQuery(
+    env,
+    `SELECT n.entity_id AS entity_id, n.canonical AS canonical, n.entity_type AS entity_type,
+            m.canonical AS via, COUNT(DISTINCT a.chunk_id) AS shared
+     FROM entities m
+     JOIN chunk_entity_links a ON a.entity_id = m.entity_id
+     JOIN chunk_entity_links b ON b.chunk_id = a.chunk_id AND b.entity_id != m.entity_id
+     JOIN entities n ON n.entity_id = b.entity_id
+     WHERE ${like}
+     GROUP BY n.entity_id, m.canonical
+     ORDER BY shared DESC LIMIT ?`,
+    [...terms.map((t) => `%${t}%`), limit],
+  );
+  const seen = new Set<string>();
+  const hits: VenueHit[] = [];
+  for (const x of rows) {
+    const id = `entity:${x.entity_id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    hits.push({
+      id,
+      title: String(x.canonical ?? ""),
+      text: `${x.entity_type} · associated with ${x.via} in ${x.shared} shared chunks`,
+      venue: "graph",
+      rank: hits.length + 1,
+      score: Number(x.shared ?? 0),
+      url: null,
+    });
+  }
+  return hits;
 }
 
 // --- checks: provider health + Cloudflare API + free-tier rollover ------------
@@ -2778,13 +2872,23 @@ const worker = {
                 byVenue.atlas = [];
                 venueStatus.atlas = { status: "error", error: (e as Error).message.slice(0, 200) };
               }
+            } else if (venue === "id" || venue === "graph") {
+              try {
+                const q = intent.terms.join(" ") || query;
+                byVenue[venue] =
+                  venue === "id" ? await searchIdVenue(env, q, limit) : await searchGraphVenue(env, q, limit);
+                venueStatus[venue] = { status: "ok", hits: byVenue[venue].length };
+              } catch (e) {
+                byVenue[venue] = [];
+                venueStatus[venue] = { status: "error", error: (e as Error).message.slice(0, 200) };
+              }
             } else {
-              // No HTTP search door yet for ID/graph/binary/peer venues;
-              // explicit, never silently dropped (#37553, #30595).
+              // Binary-local own/additional/peer graphs: client-supplied
+              // venue_hits only; explicit, never silently dropped.
               byVenue[venue] = [];
               venueStatus[venue] = {
                 status: "not_wired",
-                note: "no HTTP search door yet; supply venue_hits from the binary/Launchpad local index",
+                note: "binary-local venue; supply venue_hits from the binary/Launchpad local index",
               };
             }
           }),
