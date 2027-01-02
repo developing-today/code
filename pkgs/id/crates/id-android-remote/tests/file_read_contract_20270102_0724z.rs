@@ -6,12 +6,12 @@
 //! normalization, and revocation/cancel transitions without unwrap/expect/panic.
 
 use id_android_remote::file_read::{
-    path_names, FileReadProvider, FileReadStep, CLIENT_FILE_READ, MAX_FILE_READ_BYTES,
-    MAX_PATH_NAMES, REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO,
-    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
-    REFUSAL_TOO_LARGE,
+    CLIENT_FILE_READ, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES, MAX_PATH_NAMES,
+    REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO, REFUSAL_MALFORMED,
+    REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED, REFUSAL_TOO_LARGE,
+    path_names,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn make_request(nonce: &str, path: &str, deadline_ms: u64) -> Value {
     json!({
@@ -35,7 +35,11 @@ fn path_names_normalizes_dot_and_empty_segments_and_rejects_unsafe_paths() {
     );
 
     for bad in ["", "/", "/etc/passwd", "a/../b", "..", ".", "a\\b", "a\0b"] {
-        assert_eq!(path_names(bad), Err(REFUSAL_INVALID_PATH), "expected reject for {bad:?}");
+        assert_eq!(
+            path_names(bad),
+            Err(REFUSAL_INVALID_PATH),
+            "expected reject for {bad:?}"
+        );
     }
 
     let max_ok = vec!["seg"; MAX_PATH_NAMES].join("/");
@@ -107,8 +111,8 @@ fn provider_enforces_grant_revoke_malformed_and_zero_deadline_gates() {
 }
 
 #[test]
-fn provider_handles_busy_hex_completion_size_cap_refusal_normalization_and_expiry(
-) -> Result<(), String> {
+fn provider_handles_busy_hex_completion_size_cap_refusal_normalization_and_expiry()
+-> Result<(), String> {
     let mut provider = FileReadProvider::default();
     provider.set_allowed(true);
 

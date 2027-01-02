@@ -8,9 +8,9 @@
 
 use id_render::compose::{ComposedDocument, ComposedElement, ComposedNode, CompositionReport};
 use id_render::lower_gui::{
-    emit_gui_json, lower_gui, GuiData, GuiNode, GuiOverrideDef, GuiPresentation, PresentationKind,
+    GuiData, GuiNode, GuiOverrideDef, GuiPresentation, PresentationKind, emit_gui_json, lower_gui,
 };
-use id_render::{parse_and_validate, Span};
+use id_render::{Span, parse_and_validate};
 
 const SIMPLE_DOC: &str = r#"<document version="1">
   <page title="Controls">
@@ -68,7 +68,10 @@ fn composed_for(target: &str, button_presentation: Option<&str>) -> ComposedDocu
     }
 }
 
-fn find_presentation<'a>(node: &'a id_render::lower_gui::GuiElement, path: &str) -> Option<&'a GuiPresentation> {
+fn find_presentation<'a>(
+    node: &'a id_render::lower_gui::GuiElement,
+    path: &str,
+) -> Option<&'a GuiPresentation> {
     if node.path == path {
         return Some(&node.presentation);
     }
@@ -89,7 +92,10 @@ fn standard_asset_drawn_and_fallback_modes_preserve_identical_a11y_tree() -> Res
     // 1. Standard mode (no override).
     let (std_art, std_rep) = lower_gui(&doc, &composed_for("gui", None), &GuiData::default())
         .map_err(|e| format!("standard lower_gui failed: {e:?}"))?;
-    assert_eq!(find_presentation(&std_art.root, BUTTON_PATH), Some(&GuiPresentation::Standard));
+    assert_eq!(
+        find_presentation(&std_art.root, BUTTON_PATH),
+        Some(&GuiPresentation::Standard)
+    );
     assert!(std_rep.applied.is_empty());
     assert!(std_rep.fallbacks.is_empty());
 
@@ -125,9 +131,12 @@ fn standard_asset_drawn_and_fallback_modes_preserve_identical_a11y_tree() -> Res
         available_assets: Vec::new(),
         failed_renderers: Vec::new(),
     };
-    let (fb_art, fb_rep) =
-        lower_gui(&doc, &composed_for("gui", Some("pill-btn")), &missing_asset_data)
-            .map_err(|e| format!("fallback lower_gui failed: {e:?}"))?;
+    let (fb_art, fb_rep) = lower_gui(
+        &doc,
+        &composed_for("gui", Some("pill-btn")),
+        &missing_asset_data,
+    )
+    .map_err(|e| format!("fallback lower_gui failed: {e:?}"))?;
     assert!(matches!(
         find_presentation(&fb_art.root, BUTTON_PATH),
         Some(GuiPresentation::Fallback { name, .. }) if name == "pill-btn"
@@ -171,8 +180,8 @@ fn standard_asset_drawn_and_fallback_modes_preserve_identical_a11y_tree() -> Res
 }
 
 #[test]
-fn lower_gui_rejects_non_gui_target_unregistered_renderer_and_incomplete_states(
-) -> Result<(), String> {
+fn lower_gui_rejects_non_gui_target_unregistered_renderer_and_incomplete_states()
+-> Result<(), String> {
     let doc = parse_and_validate(SIMPLE_DOC).map_err(|e| format!("validate failed: {e:?}"))?;
 
     // Non-GUI target is rejected.
@@ -192,7 +201,14 @@ fn lower_gui_rejects_non_gui_target_unregistered_renderer_and_incomplete_states(
         available_assets: Vec::new(),
         failed_renderers: Vec::new(),
     };
-    assert!(lower_gui(&doc, &composed_for("gui", Some("missing-renderer-btn")), &unregistered).is_err());
+    assert!(
+        lower_gui(
+            &doc,
+            &composed_for("gui", Some("missing-renderer-btn")),
+            &unregistered
+        )
+        .is_err()
+    );
 
     // Incomplete state coverage is a build-time error.
     let incomplete_states = GuiData {
@@ -208,6 +224,13 @@ fn lower_gui_rejects_non_gui_target_unregistered_renderer_and_incomplete_states(
         available_assets: vec!["sha256:partial".to_string()],
         failed_renderers: Vec::new(),
     };
-    assert!(lower_gui(&doc, &composed_for("gui", Some("partial-btn")), &incomplete_states).is_err());
+    assert!(
+        lower_gui(
+            &doc,
+            &composed_for("gui", Some("partial-btn")),
+            &incomplete_states
+        )
+        .is_err()
+    );
     Ok(())
 }
