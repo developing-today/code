@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 import { SHELL_APPS, isCurrentPath, mountShell, shouldMountShell, syncStateLabel } from "../community/shell.mjs";
@@ -25,7 +26,7 @@ async function makeWorker(t, fixtures = new Map(), { passThroughStarter = false 
             b.onResolve({ filter: /^\.\/starter$/ }, () => ({ path: "starter-stub", namespace: "stub" }));
             b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
               contents:
-                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); }",
+                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); }\nexport async function fetchPinnedVendoredRomBytes() { return null; }",
               loader: "js",
             }));
           },
@@ -33,6 +34,7 @@ async function makeWorker(t, fixtures = new Map(), { passThroughStarter = false 
       ]
     : [];
   const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
     entryPoints: ["src/public.ts"],
     format: "esm",
     bundle: true,
@@ -553,6 +555,7 @@ test("oracle: community/shell.mjs handles sync states safely via textContent and
 
 test("oracle: POST /try/store/auth forwards sec-fetch-site verbatim (never fabricated) through public.ts to real identity.mjs link-approve-same-machine gate", async (t) => {
   const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
     entryPoints: ["src/public.ts"],
     format: "esm",
     bundle: true,

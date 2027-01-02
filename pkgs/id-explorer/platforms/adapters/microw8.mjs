@@ -596,10 +596,18 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
   const forceInterpreter = Boolean(
     runtimeOptions && typeof runtimeOptions === "object" && runtimeOptions.forceInterpreter === true,
   );
+  const declaredFuel = descriptor.limits.maxFuelPerFrame;
+  const fuelCap = Math.min(
+    MICROW8_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame,
+    Number.isSafeInteger(declaredFuel) && declaredFuel > 0
+      ? declaredFuel
+      : MICROW8_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame,
+  );
+  const requestedFuel = runtimeOptions && typeof runtimeOptions === "object" ? runtimeOptions.fuel : undefined;
   const interpreterFuel =
-    runtimeOptions && typeof runtimeOptions === "object" && typeof runtimeOptions.fuel === "number"
-      ? runtimeOptions.fuel
-      : undefined;
+    Number.isSafeInteger(requestedFuel) && requestedFuel > 0
+      ? Math.min(requestedFuel, fuelCap)
+      : fuelCap;
   const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
 
   let active = null;
@@ -944,7 +952,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
           useInterpreter = true;
         }
       }
-    } catch {
+    } catch (err) {
+      if (err?.code === "fuel_exhausted") {
+        lastErrorCode = "fuel_exhausted";
+        return { ok: false, code: "fuel_exhausted", reason: "MicroW8 start section exhausted fuel budget" };
+      }
       lastErrorCode = "wasm_instantiate_error";
       return { ok: false, code: "wasm_instantiate_error", reason: "WebAssembly.Instance creation failed" };
     }
@@ -966,9 +978,10 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     if (typeof instance.exports.start === "function") {
       try {
         instance.exports.start();
-      } catch {
-        lastErrorCode = "wasm_trap";
-        return { ok: false, code: "wasm_trap", reason: "MicroW8 start() trapped" };
+      } catch (err) {
+        const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+        lastErrorCode = code;
+        return { ok: false, code, reason: `MicroW8 start() stopped: ${code}` };
       }
     }
 
@@ -1053,10 +1066,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       } else {
         active.audioPcm = null;
       }
-    } catch {
+    } catch (err) {
       paused = true;
-      lastErrorCode = "wasm_trap";
-      return { ok: false, ran: false, code: "wasm_trap", frameCount: active.frameCount, frameDirty: false };
+      const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+      lastErrorCode = code;
+      return { ok: false, ran: false, code, frameCount: active.frameCount, frameDirty: false };
     }
     const tg1 = performance.now();
 
