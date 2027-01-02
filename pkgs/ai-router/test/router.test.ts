@@ -495,4 +495,24 @@ describe("colab batch claim/complete", () => {
     expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: { z: 1 } }), e)).status).toBe(400);
     expect((await worker.fetch(post(`/batch/${job_id}/complete`, { claim_token: cj.claim_token, results: {} }), e)).status).toBe(400);
   });
+
+  it("ingests Atlas node summaries (KV fallback, validation, cap)", async () => {
+    const { e, kv } = kvEnv();
+    const node = { node_id: "code:pkgs/ai-router", node_kind: "dir",
+      path: "pkgs/ai-router", sensitivity: "internal", summary: "AI router",
+      classifications: [{ label: "worker", confidence: 0.9, source: "own" }],
+      content_hash: "abc123", embedding: Array(768).fill(0.01) };
+    const r = await worker.fetch(post("/atlas/node-summaries", { nodes: [node] }), e);
+    expect(r.status).toBe(202);
+    const body = (await r.json()) as any;
+    expect(body.queued).toBe(1); expect(body.embeds_stored).toBe(1);
+    expect([...kv.keys()].some((k) => k.startsWith("node-summary:"))).toBe(true);
+    // bad sensitivity / wrong dims / missing cap refused
+    expect((await worker.fetch(post("/atlas/node-summaries",
+      { nodes: [{ ...node, sensitivity: "bogus" }] }), e)).status).toBe(400);
+    expect((await worker.fetch(post("/atlas/node-summaries",
+      { nodes: [{ ...node, embedding: [0.1] }] }), e)).status).toBe(400);
+    expect((await worker.fetch(post("/atlas/node-summaries",
+      { nodes: [node] }, "narrow"), e)).status).toBe(403);
+  });
 });
