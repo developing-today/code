@@ -11,6 +11,15 @@ const candidateMorris=args[0]==="--candidate-morris";
 const candidatePairs=args[0]==="--candidate-pairs";
 const candidate=candidateMorris || candidatePairs;
 if(candidate) args.shift();
+let selected=null;
+if(!candidate && args[0]==="--only") {
+  const ids=(args[1]??"").split(",");
+  assert.ok(ids.length && new Set(ids).size===ids.length &&
+    ids.every(id=>TAP_CASES.some(([known])=>known===id)),
+    "Use --only with distinct known case IDs");
+  selected=new Set(ids);
+  args.splice(0,2);
+}
 const version = parseArgs(args);
 // Candidate-only browser rehearsal: serve exactly one local renderer
 // module in this isolated page. Actual-public mode never overrides assets.
@@ -31,8 +40,10 @@ const catalog = await (await get("/try/player/catalog.json")).json();
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 const receipts = [];
+const cases=candidate?TAP_CASES.filter(([id])=>id===(candidateMorris?"morris-mill":"pairs-parlor")):
+  selected?TAP_CASES.filter(([id])=>selected.has(id)):TAP_CASES;
 try {
-  for (const [id, steps] of (candidate ? TAP_CASES.filter(([id])=>id===(candidateMorris?"morris-mill":"pairs-parlor")) : TAP_CASES)) {
+  for (const [id, steps] of cases) {
     const entries = catalog.filter(row => row.id === id);
     assert.equal(entries.length, 1, id);
     const entry = entries[0];
@@ -145,4 +156,10 @@ for (const r of receipts) console.log(JSON.stringify(r));
 if(candidate) {
   assert.ok(overlayLoads>=2,"candidate renderer not loaded in both contexts");
   console.log(candidateMorris?"CANDIDATE_MORRIS_TOUCH_OK":"CANDIDATE_PAIRS_TOUCH_OK", receipts.length, digest(overlay));
-} else console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
+} else if(selected) {
+  assert.equal(receipts.length,selected.size);
+  console.log("PUBLIC_CANVAS_TOUCH_SELECTED_OK",receipts.length,receipts.map(r=>r.id).join(","));
+} else {
+  assert.equal(receipts.length,TAP_CASES.length);
+  console.log("PUBLIC_CANVAS_TOUCH_OK", receipts.length);
+}
