@@ -17,7 +17,7 @@ export type CanonicalScope = McpxCanonicalScope;
 export const ALL_CANONICAL_SCOPE_SET: ReadonlySet<string> = new Set<string>(ALL_CANONICAL_SCOPES);
 
 /**
- * Validate a scope string against the 30 canonical MCPX scopes or a concrete
+ * Validate a scope string against the 49 canonical MCPX scopes or a concrete
  * `tenant:<id>` scope. Rejects `..`, whitespace, wildcards, and malformed
  * `tenant:` strings. Rejects `tenant:*` unless `allowWildcardTenant` is
  * explicitly true (owner/admin cross-tenant grants only).
@@ -195,6 +195,14 @@ export const UPSTREAM_REGISTRY: readonly UpstreamRegistryEntry[] = [
       "Full hosted ID graph read/write API, off-AMD id.nav navigation, per-client Ed25519 sign/verify vault, publications/catalog/replays, circles, and host-routed id.host.exec.",
   },
   {
+    namespace: "ai",
+    prefix: "ai.",
+    kind: "native-adapter",
+    scopes: ["ai:rerank", "ai:embed", "ai:decision", "ai:batch", "ai:usage", "ai:admin"],
+    description: "AI router pool (rerank, embed, typed decisions, batches, usage, provider pool).",
+    requiredEnv: ["AI_ROUTER_TOKEN"],
+  },
+  {
     namespace: "pm",
     prefix: "pm.",
     kind: "native-adapter",
@@ -231,6 +239,7 @@ export interface UpstreamEnvSecrets {
   TURSO_DB_TOKEN?: string;
   D1_GATEWAY_TOKEN?: string;
   GIT_REPLICA_TOKEN?: string;
+  AI_ROUTER_TOKEN?: string;
 }
 
 const ENV_SECRET_KEYS: readonly (keyof UpstreamEnvSecrets)[] = [
@@ -255,6 +264,7 @@ const ENV_SECRET_KEYS: readonly (keyof UpstreamEnvSecrets)[] = [
   "TURSO_DB_TOKEN",
   "D1_GATEWAY_TOKEN",
   "GIT_REPLICA_TOKEN",
+  "AI_ROUTER_TOKEN",
 ];
 
 export function collectEnvSecrets(
@@ -338,6 +348,7 @@ const NAMESPACE_CAPABILITY_PATTERNS: readonly RegExp[] = [
   /^launchpad(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^id(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
   /^pm(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
+  /^ai(?:\.[A-Za-z0-9_]+)*(?:\.\*)?$/,
 ];
 const BARE_NAMESPACE_NAMES = new Set([
   "fleet",
@@ -351,6 +362,7 @@ const BARE_NAMESPACE_NAMES = new Set([
   "launchpad",
   "id",
   "pm",
+  "ai",
 ]);
 
 export function isValidCanonicalCapability(cap: string): boolean {
