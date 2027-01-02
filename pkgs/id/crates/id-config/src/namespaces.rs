@@ -258,9 +258,9 @@ mod tests {
         assert!(custom.validate().is_ok());
         let resolved_custom = custom.resolved();
         assert!(!resolved_custom.is_default());
-        match resolved_custom.registry_ref() {
-            Ok(RegistryRef::Handle(s)) => assert_eq!(s, "prod-eu"),
-            other => panic!("expected handle registry ref, got {other:?}"),
-        }
+        assert!(matches!(
+            resolved_custom.registry_ref(),
+            Ok(RegistryRef::Handle(s)) if s == "prod-eu"
+        ));
     }
 }
