@@ -64,7 +64,7 @@ async function main(version) {
           } else if (id === "calc-basic") {
             const panel = page.locator('.tool-form[data-tool-id="calc-basic"]');
             const form = panel.locator("form");
-            const round = panel.getByRole("button", { name: "Round", exact: true });
+            const round = panel.getByRole("group", { name: "Actions", exact: true }).getByRole("button", { name: "Round", exact: true });
             if (width === 390) await round.tap(); else await round.click();
             assert.equal(await round.getAttribute("aria-pressed"), "true", "Round action selected");
             // A wrapped select's label text can include its option text.
