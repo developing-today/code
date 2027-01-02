@@ -60,7 +60,7 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { syncHeartsForm } from "./touch/hearts.mjs";
-import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
+import { createToolForm, legacyLedFormCommand, aquariumFormCommand } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
 import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
@@ -2878,6 +2878,7 @@ function drawPlayer(preserve, steering) {
   syncDeclaredDeck(view);
   if (id === "hearts" && toolForm) toolForm = syncHeartsForm(toolForm, app.records(), view, command => { if (!replayActive) typed(command); });
   toolForm?.syncViewer?.(app.records(), preserve);
+  if (toolForm?.syncAquarium) toolForm.syncAquarium(app.snapshot());
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
@@ -4254,6 +4255,7 @@ async function start() {
         const snapshot=app.snapshot();
         // Only the applied network from the guest's v1 header belongs in
         // the form. Keep peer and endpoint commands out of activity metadata.
+        if (id==="aquarium-stocking") return aquariumFormCommand(snapshot);
         if (id==="wireguard-planner") {
           return /^wireguard-planner 1\n(subnet (?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\n/.exec(snapshot)?.[1] ?? "";
         }
