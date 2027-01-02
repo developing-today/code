@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { miniflareBrowserArgs } from "./miniflare-browser.mjs";
 
 const googleOnly=process.argv.length===3 && process.argv[2]==="--google";
 if (process.argv.length!==2 && !googleOnly) throw Error("Usage: node test/public-browser.mjs [--google]");
@@ -153,7 +154,7 @@ async function fakeGoogle(page) {
 }
 
 async function androidBrowser(browser) {
-  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:360,height:800}});
+  const context = await browser.newContext({viewport:{width:360,height:800}});
   try {
     const tab = await context.newPage();
     await tab.clock.install();
@@ -177,7 +178,7 @@ async function androidBrowser(browser) {
 // Oracle: a verified signed Google response can install the same account
 // in the WebView as in the browser. A callback URL alone cannot do that.
 async function nativeReturn(browser) {
-  const app=await browser.newPage({ignoreHTTPSErrors:true,userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1",
+  const app=await browser.newPage({userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1",
     viewport:{width:342,height:680},hasTouch:true,isMobile:true});
   const callback=home+"?account=1&connected=1";
   const external=[];
@@ -210,8 +211,8 @@ async function nativeReturn(browser) {
 }
 
 async function androidGoogle(browser,nativeId) {
-  const app=await browser.newPage({ignoreHTTPSErrors:true,userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1"});
-  const tab=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:360,height:760}});
+  const app=await browser.newPage({userAgent:"Android IDLaunchpadAndroid/1.0 IDGoogle/1"});
+  const tab=await browser.newPage({viewport:{width:360,height:760}});
   try {
     await fakeGoogle(tab);
     await app.goto(home+"?account=1&pair=1");
@@ -351,7 +352,7 @@ async function exercise(page, mf) {
     // Separate browser stores. The app can redeem only the code approved
     // in the existing, authenticated browser and receives its own cookie.
     const androidContext=await page.context().browser().newContext({
-      ignoreHTTPSErrors:true, userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",
+      userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",
     });
     try {
       const app=await androidContext.newPage();
@@ -833,7 +834,7 @@ async function exercise(page, mf) {
     // The publisher autosaves under the deal seed. A recipient has an
     // independent session and must see the opening, never the saved move.
     const recipient = await page.context().browser().newPage({
-      ignoreHTTPSErrors:true, serviceWorkers:"block",
+      serviceWorkers:"block",
     });
     try {
       recipient.on("pageerror", err => errors.push(err.message));
@@ -1035,13 +1036,12 @@ const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(o
 let browser;
 try {
   // Real HTTPS requests preserve File bodies and Set-Cookie processing.
-  // Trust the local Miniflare certificate only in this disposable context.
-  const {port} = await mf.ready;
+  const args = await miniflareBrowserArgs(await mf.ready);
   browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN,
-    args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
+    args,
   });
-  const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  const context = await browser.newContext({serviceWorkers: "block"});
   await androidBrowser(browser);
   await androidGoogle(browser,await nativeReturn(browser));
   if (!googleOnly) {
