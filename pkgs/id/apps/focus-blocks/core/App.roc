@@ -4,6 +4,7 @@ import kit.Panel
 import shared.Portions
 import util.Workspace
 import lib.RocText
+import lib.RocJson
 import util.WorkspaceView
 
 App := {}.{
@@ -42,8 +43,18 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
+## Render a single semantic document. Appending the game's text after
+## the JSON document made the browser display raw serialization instead
+## of usable result rows. Keep the plain footer only in stdio.
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| view_text(model, Panel.with_help(panel(model), "Finish every block before energy hits 0"))
+layout = |model, _w, _h| {
+    data = panel(model)
+    actions = List.concat(
+        [{id:"example",action:"example",label:"Finish every block before energy hits 0"},{id:"reset",action:"reset",label:"Start over"},{id:"help",action:"help",label:"How to use"}],
+        List.map(["steady","sprint","recover","hint","next","restart","undo"], |token| {id:token,action:token,label:token}),
+    )
+    Panel.render(Panel.with_lines(data, List.concat(data.lines,game_lines(model))), actions)
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| view_text(model, Panel.text(panel(model)))
@@ -810,7 +821,8 @@ expect {
     and snapshot(restore("focus 09:00 25 5 4")) == "focus 09:00 25 5 4"
     and !restore("focus 09:00 25 5 4 game 9 100 0 0 1 0").ok
     and !restore("focus 09:00 25 5 4 game 1 101 0 0 1 0").ok
-    and Str.contains(view(m1), "Buttons: [steady] [sprint] [recover] [hint] [next] [restart] [undo] [example] [reset]")
+    and !Str.contains(view(m1), "Buttons:")
+    and Str.contains(view(m1), "\"action\":\"steady\"")
     and Str.count_utf8_bytes(button_row) <= 90
     and Str.contains(view(m1), "Goal: finish all 4 blocks before energy hits 0.")
     and Str.contains(stdio_view(m1), button_row)
@@ -903,3 +915,12 @@ expect {
     and Str.contains(capped_next.message, "Level 9999")
     and snapshot(capped_next) == snapshot(capped)
 }
+
+# Layout must remain exactly one semantic JSON document after every result.
+expect List.all([init(0), example(init(0)), update(example(init(0)), 1, "steady"), update(init(0), 1, "focus 23:50 10 5 2"), update(init(0), 1, "bad")], |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+})
