@@ -95,7 +95,10 @@ android {
         applicationIdSuffix = debugSuffix
         signingConfig = null
     }
+    // Instrument the release APK with a separate, test-only package.
+    testBuildType = "release"
     defaultConfig {
+        testInstrumentationRunner = "today.developing.id.launchpad.CabinetInstrumentation"
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
         buildConfigField("boolean", "PRIVATE_MODULES", "true")
