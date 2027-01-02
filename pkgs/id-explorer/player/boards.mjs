@@ -474,7 +474,14 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       actions.append(b);
       return b;
     }
-    if(over) add("Play again",()=>id==="shogi" ? play("restart") : (restart ? restart() : location.reload())).classList.add("primary");
+    // Connect Four banks rounds inside its guest. Reloading/restarting the
+    // whole player here discarded the match tally and bypassed the guest's
+    // seed/difficulty advance. Keep the other games' existing restart paths.
+    if(over && id==="connect-four") {
+      const matchDone=(r.x_wins ?? 0)>=3 || (r.o_wins ?? 0)>=3;
+      add(matchDone?"Next match":"Next round",()=>play("next")).classList.add("primary");
+    }
+    else if(over) add("Play again",()=>id==="shogi" ? play("restart") : (restart ? restart() : location.reload())).classList.add("primary");
     else if(shogiPromo) {
       const base = shogiPromo.base;
       add("Promote (+)",()=>{ shogiSelection=null; shogiPromo=null; play(base+"+"); }).classList.add("primary");
@@ -492,6 +499,7 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
         add("Play as "+r[r.turn+"_player"],()=>selectPlayer(model[r.turn+"_pid"]));
       }
     }
+    if(id==="connect-four" && !over && r.plays===0) add("Reset round",()=>play("reset"));
     if(!over && opponent(id)) {
       const menu=el("select","board-mode");
       menu.setAttribute("aria-label","Opponent");
