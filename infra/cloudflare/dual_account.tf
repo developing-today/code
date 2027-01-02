@@ -58,10 +58,10 @@ locals {
   # >=10.7M D1 writes/mo must move to erase the write overage.
   dual_account_services = {
     # LLC home: tightly coupled PM/MCP/ID production data.
-    "pm-service"     = { home = "llc", standby = true, state = "d1+do account-local; standby read-only until cutover export/import" }
-    "mcpx"           = { home = "llc", standby = true, state = "d1 account-local; grants re-issued on standby, never copied live" }
-    "id-hosted"      = { home = "llc", standby = false, state = "d1+do account-local; partition, do not replicate" }
-    "d1-gateway"     = { home = "llc", standby = false, state = "fronts LLC d1 only; polling fix is the cost lever, not moving" }
+    "pm-service" = { home = "llc", standby = true, state = "d1+do account-local; standby read-only until cutover export/import" }
+    "mcpx"       = { home = "llc", standby = true, state = "d1 account-local; grants re-issued on standby, never copied live" }
+    "id-hosted"  = { home = "llc", standby = false, state = "d1+do account-local; partition, do not replicate" }
+    "d1-gateway" = { home = "llc", standby = false, state = "fronts LLC d1 only; polling fix is the cost lever, not moving" }
     # Personal home: separable, write-heavy, quota-relieving.
     "nix-cache"      = { home = "personal", standby = true, state = "r2 account-local; cross-account r2 sync via s3 api, cache is rebuildable" }
     "ai-router"      = { home = "personal", standby = true, state = "kv account-local; cache/metering rebuildable, query log exported" }
