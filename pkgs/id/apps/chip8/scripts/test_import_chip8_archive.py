@@ -591,22 +591,8 @@ class TestChip8HostOverlay(unittest.TestCase):
             ],
         }
 
-    def test_overlay_schema_is_versioned_separately_from_the_cartridge_manifest(self) -> None:
-        schema_path = SCRIPT_DIR.parent / "overlays" / "host-overlay.schema.json"
-        schema = imp.read_regular_json(schema_path)
-        self.assertEqual(overlay.SCHEMA_ID, schema["$id"])
-        self.assertEqual(overlay.SCHEMA_ID, schema["properties"]["schema"]["const"])
-        self.assertNotEqual("id.cartridge-manifest/v1", schema["$id"])
-
-    def test_minimal_envelope_binds_exact_cartridge_and_rom_bytes(self) -> None:
-        errors = overlay.validate_overlay(
-            self.envelope(), self.manifest, imp.DEFAULT_ROMS_DIR
-        )
-        self.assertEqual([], errors, msg=errors)
-
-    def test_full_envelope_accepts_host_only_metadata(self) -> None:
-        """Oracle: every declared host metadata family accepts its documented strict shape."""
-        entry = {
+    def full_entry(self) -> dict:
+        return {
             "cartridgeId": self.cartridge["cartridgeId"],
             "profileId": self.cartridge["profileId"],
             "romBinding": copy.deepcopy(self.binding),
@@ -619,11 +605,7 @@ class TestChip8HostOverlay(unittest.TestCase):
                         "label": "Move left",
                         "holdRepeatMs": 120,
                     },
-                    {
-                        "source": "touch",
-                        "action": "aim",
-                        "pullDistancePx": 18,
-                    },
+                    {"source": "touch", "action": "aim", "pullDistancePx": 18},
                     {"source": "joystick", "action": "fire", "holdRepeatMs": 80},
                 ],
                 "keyLabels": {"4": "Move left", "5": "Fire"},
@@ -636,11 +618,7 @@ class TestChip8HostOverlay(unittest.TestCase):
                 }
             ],
             "graphLinks": [
-                {
-                    "target": "documentation",
-                    "id": "chip8/input",
-                    "label": "Input guide",
-                }
+                {"target": "documentation", "id": "chip8/input", "label": "Input guide"}
             ],
             "achievements": [
                 {
@@ -658,10 +636,60 @@ class TestChip8HostOverlay(unittest.TestCase):
                 }
             ],
         }
+
+    def test_overlay_schema_is_versioned_separately_from_the_cartridge_manifest(self) -> None:
+        schema_path = SCRIPT_DIR.parent / "overlays" / "host-overlay.schema.json"
+        schema = imp.read_regular_json(schema_path)
+        self.assertEqual(overlay.SCHEMA_ID, schema["$id"])
+        self.assertEqual(overlay.SCHEMA_ID, schema["properties"]["schema"]["const"])
+        self.assertNotEqual("id.cartridge-manifest/v1", schema["$id"])
+
+    def test_minimal_envelope_binds_exact_cartridge_and_rom_bytes(self) -> None:
+        errors = overlay.validate_overlay(
+            self.envelope(), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertEqual([], errors, msg=errors)
+
+    def test_full_envelope_accepts_host_only_metadata(self) -> None:
+        """Oracle: every declared host metadata family accepts its documented strict shape."""
+        entry = self.full_entry()
         errors = overlay.validate_overlay(
             self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
         )
         self.assertEqual([], errors, msg=errors)
+
+    def test_generated_unknown_properties_fail_closed_at_each_object_depth(self) -> None:
+        """Oracle: strict envelope objects reject generated undeclared fields at every nesting level."""
+        rng = random.Random(35853)
+        base = self.envelope(self.full_entry())
+        locations = (
+            ("envelope", ()),
+            ("entry", ("entries", 0)),
+            ("romBinding", ("entries", 0, "romBinding")),
+            ("controls", ("entries", 0, "controls")),
+            ("control mapping", ("entries", 0, "controls", "mappings", 0)),
+            ("keyLabels", ("entries", 0, "controls", "keyLabels")),
+            ("AutoHints", ("entries", 0, "autoHints", 0)),
+            ("AutoHints predicate", ("entries", 0, "autoHints", 0, "when")),
+            ("graph link", ("entries", 0, "graphLinks", 0)),
+            ("achievement", ("entries", 0, "achievements", 0)),
+            ("achievement predicate", ("entries", 0, "achievements", 0, "when")),
+            ("save annotation", ("entries", 0, "saveAnnotations", 0)),
+        )
+        for label, path in locations:
+            for _ in range(8):
+                with self.subTest(location=label):
+                    candidate = copy.deepcopy(base)
+                    target = candidate
+                    for part in path:
+                        target = target[part]
+                    target[f"unexpected_{rng.getrandbits(32):08x}"] = rng.choice(
+                        [None, 0, "extra", [], {"nested": True}]
+                    )
+                    errors = overlay.validate_overlay(
+                        candidate, self.manifest, imp.DEFAULT_ROMS_DIR
+                    )
+                    self.assertTrue(errors, msg=f"accepted unknown field at {label}")
 
     def test_keypad_mapping_requires_a_key(self) -> None:
         """Oracle: a keypad control cannot bind an action without a CHIP-8 key."""
@@ -732,7 +760,9 @@ class TestChip8HostOverlay(unittest.TestCase):
 
     def test_archive_identity_binding_holds_for_all_76_roms(self) -> None:
         """Oracle: each checked-in manifest identity accepts only the two digests of its exact ROM bytes."""
-        for cartridge in self.manifest["cartridges"]:
+        cartridges = self.manifest["cartridges"]
+        self.assertEqual(76, len(cartridges), msg="the binding corpus must cover all 76 shipped ROMs")
+        for cartridge in cartridges:
             with self.subTest(cartridge_id=cartridge["cartridgeId"]):
                 rom_id = imp.extract_upstream_id(cartridge["upstreamUrl"])
                 self.assertIsNotNone(rom_id)
