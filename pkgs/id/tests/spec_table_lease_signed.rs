@@ -1,3 +1,7 @@
+//! ABI.md drift-audit note (2027-01-01): pure Rust host-side spec-table test.
+//! Verifies `id_core::lease_signed` canonical CBOR round-trip and signing only;
+//! defines no `wasm32` `web_*` exports, `plaza_*` guest ABI v1 symbols, or
+//! `roc_init`/`roc_update`/`roc_view` native stdio callbacks.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Spec-derived test tables for `id_core::lease_signed`.
 //!
