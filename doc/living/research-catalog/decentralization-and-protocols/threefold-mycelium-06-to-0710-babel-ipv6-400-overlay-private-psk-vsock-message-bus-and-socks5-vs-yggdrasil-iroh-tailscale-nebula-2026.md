@@ -29,13 +29,13 @@ Through 2025–2026, Mycelium matured to **`v0.7.10`** as a multi-crate Rust wor
 
 Mycelium is organized as a Cargo workspace (default branch renamed from `master` to `main` in 2026) with companion documentation ([`threefoldtech/mycelium_guide`](https://github.com/threefoldtech/mycelium_guide)) and mobile/desktop wrappers:
 
-| Component / Artifact | Version / State (2025–2026) | Role & Verified Details |
-| --- | --- | --- |
-| Core workspace (`threefoldtech/mycelium`) | `v0.7.10` (mid-2026) | `mycelium` library, `myceliumd`, `myceliumd-common`, `myceliumd-private`, `mycelium-api`, `mycelium-cli`, `mycelium-metrics`, `mycelium-tun`, `mobile` |
-| `mycelium-tun` & Android IPC | `v0.7.x` (2026) | Unified regular Linux TUN code path for Android; AIDL setup directly from `mycelium` lib in `Cargo.toml` |
-| `myceliumflut` (Flutter + UniFFI client) | `v0.13.1` (Nov 2025) / Play Store update Feb 2026 | Android target SDK 35, 16 KB Android page-size support (`#165`), iOS/macOS/Windows wake & terminate handlers, peer status UI ([releases](https://github.com/threefoldtech/myceliumflut/releases), [Google Play](https://play.google.com/store/apps/details?id=tech.threefold.mycelium)) |
-| Nix / Clan packaging | `flake.nix` + Clan `26.05` | Upstream `flake.nix` / `default.nix` / `shell.nix` (legacy Darwin flake inputs removed in 2026) plus official Clan `mycelium` service (`addHostedPublicNodes`, `openFirewall`) |
-| Containerization | `Dockerfile` + `compose.yml` | Official Rust base image build and GHCR hosting |
+| Component / Artifact                      | Version / State (2025–2026)                       | Role & Verified Details                                                                                                                                                                                                                                                                 |
+| ----------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core workspace (`threefoldtech/mycelium`) | `v0.7.10` (mid-2026)                              | `mycelium` library, `myceliumd`, `myceliumd-common`, `myceliumd-private`, `mycelium-api`, `mycelium-cli`, `mycelium-metrics`, `mycelium-tun`, `mobile`                                                                                                                                  |
+| `mycelium-tun` & Android IPC              | `v0.7.x` (2026)                                   | Unified regular Linux TUN code path for Android; AIDL setup directly from `mycelium` lib in `Cargo.toml`                                                                                                                                                                                |
+| `myceliumflut` (Flutter + UniFFI client)  | `v0.13.1` (Nov 2025) / Play Store update Feb 2026 | Android target SDK 35, 16 KB Android page-size support (`#165`), iOS/macOS/Windows wake & terminate handlers, peer status UI ([releases](https://github.com/threefoldtech/myceliumflut/releases), [Google Play](https://play.google.com/store/apps/details?id=tech.threefold.mycelium)) |
+| Nix / Clan packaging                      | `flake.nix` + Clan `26.05`                        | Upstream `flake.nix` / `default.nix` / `shell.nix` (legacy Darwin flake inputs removed in 2026) plus official Clan `mycelium` service (`addHostedPublicNodes`, `openFirewall`)                                                                                                          |
+| Containerization                          | `Dockerfile` + `compose.yml`                      | Official Rust base image build and GHCR hosting                                                                                                                                                                                                                                         |
 
 ## Architecture & Protocol Mechanics
 
@@ -76,14 +76,14 @@ Mycelium can bind a local TCP listener and forward traffic to a remote SOCKS5 se
 
 ## Comparison Against Cataloged Overlay & P2P Transports
 
-| Dimension | ThreeFold Mycelium (`v0.7.10`) | Yggdrasil (`0.5.15` / Ironwood) | Iroh + `tuntun`/`rayfish` | Tailscale (`1.90–1.104`) / Headscale | Slack Nebula (`1.9.7–1.12.0`) | Reticulum (`RNS 1.6.2` / `LXMF`) |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Language / License** | Rust / Apache-2.0 | Go / LGPL-3.0 | Rust / MIT + Apache-2.0 | Go / BSD-3-Clause (client) | Go / MIT | Python (Rust ports) / Reticulum License |
-| **Overlay layer** | L3 IPv6 (`400::/7`) + topic msg bus + SOCKS5 | L3 IPv6 (`200::/7`) | L4 QUIC streams/datagrams (+ optional TUN) | L3 WireGuard IPv4/IPv6 + `tsnet` | L3 UDP/Noise IPv4/IPv6 | Delay-tolerant L3/L4 custom stack |
-| **Routing model** | Babel-inspired distance-vector (latency-aware) | Spanning tree + DHT (Ironwood) | Direct QUIC + relay fallback (DERP-like) | Direct WireGuard + DERP / Peer Relays | Lighthouse discovery + direct P2P | Announce/path tables over radio/IP |
-| **NAT traversal** | Peer-assisted; QUIC hole punching WIP | Peer-assisted (TCP/TLS/QUIC) | Mature QUIC hole punching + relays | Mature ICE/STUN/DERP + Peer Relays | Mature UDP hole punching via lighthouses | Link-agnostic (LoRa/serial/TCP/UDP) |
-| **Private isolation** | `myceliumd-private` (network name + PSK) | Peer allowlists / isolated peer graph | App-level `NodeId` allowlists / ALPNs | Tailnet ACLs / grants (central control plane) | X.509-style CA certs + firewall groups | Private shared-key / IFAC interfaces |
-| **Unique edge** | Linux `vsock` peering + TUN-less msg bus | Zero-config global public mesh maturity | Zero-TUN embedded Rust streams (`id`) | Turnkey enterprise UX + SSO + `tsnet` | FIPS 140-3 + Dec 2026 PQ ML-KEM | Ultra-low-bandwidth / off-grid links |
+| Dimension              | ThreeFold Mycelium (`v0.7.10`)                 | Yggdrasil (`0.5.15` / Ironwood)         | Iroh + `tuntun`/`rayfish`                  | Tailscale (`1.90–1.104`) / Headscale          | Slack Nebula (`1.9.7–1.12.0`)            | Reticulum (`RNS 1.6.2` / `LXMF`)        |
+| ---------------------- | ---------------------------------------------- | --------------------------------------- | ------------------------------------------ | --------------------------------------------- | ---------------------------------------- | --------------------------------------- |
+| **Language / License** | Rust / Apache-2.0                              | Go / LGPL-3.0                           | Rust / MIT + Apache-2.0                    | Go / BSD-3-Clause (client)                    | Go / MIT                                 | Python (Rust ports) / Reticulum License |
+| **Overlay layer**      | L3 IPv6 (`400::/7`) + topic msg bus + SOCKS5   | L3 IPv6 (`200::/7`)                     | L4 QUIC streams/datagrams (+ optional TUN) | L3 WireGuard IPv4/IPv6 + `tsnet`              | L3 UDP/Noise IPv4/IPv6                   | Delay-tolerant L3/L4 custom stack       |
+| **Routing model**      | Babel-inspired distance-vector (latency-aware) | Spanning tree + DHT (Ironwood)          | Direct QUIC + relay fallback (DERP-like)   | Direct WireGuard + DERP / Peer Relays         | Lighthouse discovery + direct P2P        | Announce/path tables over radio/IP      |
+| **NAT traversal**      | Peer-assisted; QUIC hole punching WIP          | Peer-assisted (TCP/TLS/QUIC)            | Mature QUIC hole punching + relays         | Mature ICE/STUN/DERP + Peer Relays            | Mature UDP hole punching via lighthouses | Link-agnostic (LoRa/serial/TCP/UDP)     |
+| **Private isolation**  | `myceliumd-private` (network name + PSK)       | Peer allowlists / isolated peer graph   | App-level `NodeId` allowlists / ALPNs      | Tailnet ACLs / grants (central control plane) | X.509-style CA certs + firewall groups   | Private shared-key / IFAC interfaces    |
+| **Unique edge**        | Linux `vsock` peering + TUN-less msg bus       | Zero-config global public mesh maturity | Zero-TUN embedded Rust streams (`id`)      | Turnkey enterprise UX + SSO + `tsnet`         | FIPS 140-3 + Dec 2026 PQ ML-KEM          | Ultra-low-bandwidth / off-grid links    |
 
 ## Failure Modes, Operational Risks & Limitations
 

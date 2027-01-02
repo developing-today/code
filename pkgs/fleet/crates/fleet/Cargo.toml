@@ -228,7 +228,14 @@ laptop = ["commander", "http", "ssh", "dep:fleet-pool"]
 # The host domain (#14716 + P1-3) is a working-seat & host-daemon surface on
 # the laptop capability; include its compiled capability, pool primitive,
 # broker live-overlay read model, and fleet-hosted HTTP client deps.
-host = ["laptop", "dep:fleet-queue", "fleet-queue/client", "dep:ureq", "dep:base64", "dep:url"]
+host = [
+  "laptop",
+  "dep:fleet-queue",
+  "fleet-queue/client",
+  "dep:ureq",
+  "dep:base64",
+  "dep:url",
+]
 # The enroll domain (P1-2): unified 4-mode host & MCP client enrollment
 # (RFC 8628 device QR, OAuth 2.1 browser PKCE, manual client credentials,
 # temporary shortlink). Full only — never in serve or connect (2 MiB gate).

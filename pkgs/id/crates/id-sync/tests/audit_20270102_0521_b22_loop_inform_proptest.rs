@@ -68,7 +68,10 @@ fn notice_domain_and_kind_flags_are_stable() {
     assert!(!NoticeKind::DuplicateInFlight.is_loop());
     assert!(!NoticeKind::DuplicateCompleted { outcome: [0u8; 32] }.is_loop());
     assert!(NoticeKind::Loop.is_loop());
-    assert_eq!(NoticeKind::DuplicateInFlight.as_str(), "duplicate_in_flight");
+    assert_eq!(
+        NoticeKind::DuplicateInFlight.as_str(),
+        "duplicate_in_flight"
+    );
     assert_eq!(
         NoticeKind::DuplicateCompleted { outcome: [0u8; 32] }.as_str(),
         "duplicate_completed"

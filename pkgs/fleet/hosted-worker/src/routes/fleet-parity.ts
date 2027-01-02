@@ -296,7 +296,9 @@ export const routes: RouteDef[] = [
       const url = new URL(req.url);
       const repo = url.searchParams.get("repo") ?? undefined;
       const workflowId = url.searchParams.get("workflow_id") ?? undefined;
-      return json(await scanDispatchTest(deps, { ...(repo ? { repo } : {}), ...(workflowId ? { workflow_id: workflowId } : {}) }));
+      return json(
+        await scanDispatchTest(deps, { ...(repo ? { repo } : {}), ...(workflowId ? { workflow_id: workflowId } : {}) }),
+      );
     },
   },
   {
@@ -362,12 +364,52 @@ export const routes: RouteDef[] = [
   },
 
   // ── Ergonomic Actions-Exec Seat Aliases (/v1/actions-exec/*) ────────────
-  { method: "POST", path: "/v1/actions-exec/open", door: "fleet", handler: actionsExecAliasHandler("actions-exec-open") },
-  { method: "POST", path: "/v1/actions-exec/bind", door: "fleet", handler: actionsExecAliasHandler("actions-exec-bind") },
-  { method: "POST", path: "/v1/actions-exec/command", door: "fleet", handler: actionsExecAliasHandler("actions-exec-command") },
-  { method: "POST", path: "/v1/actions-exec/stream", door: "fleet", handler: actionsExecAliasHandler("actions-exec-stream") },
-  { method: "POST", path: "/v1/actions-exec/renew", door: "fleet", handler: actionsExecAliasHandler("actions-exec-renew") },
-  { method: "POST", path: "/v1/actions-exec/extend-request", door: "fleet", handler: actionsExecAliasHandler("actions-exec-extend-request") },
-  { method: "POST", path: "/v1/actions-exec/extend-decide", door: "fleet", handler: actionsExecAliasHandler("actions-exec-extend-decide") },
-  { method: "POST", path: "/v1/actions-exec/close", door: "fleet", handler: actionsExecAliasHandler("actions-exec-close") },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/open",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-open"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/bind",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-bind"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/command",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-command"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/stream",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-stream"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/renew",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-renew"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/extend-request",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-extend-request"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/extend-decide",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-extend-decide"),
+  },
+  {
+    method: "POST",
+    path: "/v1/actions-exec/close",
+    door: "fleet",
+    handler: actionsExecAliasHandler("actions-exec-close"),
+  },
 ];

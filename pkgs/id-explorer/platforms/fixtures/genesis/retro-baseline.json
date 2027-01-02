@@ -109,9 +109,7 @@
       },
       "memorySize": 65536,
       "vramSize": 65536,
-      "memoryRegions": [
-        "68K Main RAM (0xFF0000)"
-      ]
+      "memoryRegions": ["68K Main RAM (0xFF0000)"]
     },
     "audioPcmSamples": 1470
   },

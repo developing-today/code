@@ -44,7 +44,7 @@ API change, no assertion weakened.
   navigation.rs:258-266), now asserted via `items[0].edge.created_at`.
 - **vector_envelope:** `IndexOutcome::Indexed(VectorRecord)` is a tuple
   variant (`vector_job.rs:173-179`); assert `matches!(outcome,
-  IndexOutcome::Indexed(_))` via a bound bool.
+IndexOutcome::Indexed(_))` via a bound bool.
 - **tiered_blobs_pass6:** `TieredBlobs { local, remote, … }` fields are
   private (`tiered_blobs.rs:73-82`, constructor :90). Test doubles now
   share state through `Arc` (`MemLocal`/`MemRemote: Clone`) and the test
@@ -78,13 +78,13 @@ API change, no assertion weakened.
   fields are `store_epoch/retention/ring_cap`
   (`pkgs/id/crates/id-core/src/graph/live_sub.rs:290-297`), constructed
   explicitly (1/16/8, the production test values); `SubRegister::
-  initial_credits` is `u64` (`live_sub_wire.rs:60`), widened with
+initial_credits` is `u64` (`live_sub_wire.rs:60`), widened with
   `u64::from`.
 - **graph_live_feed_pass5 204344:** `Query` is a struct literal
   `{ patterns, projection, limit, cursor }`, `TriplePattern` positions are
   `Option<TermPattern>` plus `graph`, and the exact-term variant is
   `TermPattern::Exact` (`pkgs/id/crates/id-core/src/graph/query.rs:
-  168-199`); `SubQuerySpec::new(query)` takes one argument
+168-199`); `SubQuerySpec::new(query)` takes one argument
   (`live_query.rs:250`); `VisibilityScope::new(graphs)`
   (`accelerator.rs:48-55`).
 - **related_links:** `HashProfile::RawBlake3_256`, not `Blake3V1`
@@ -92,7 +92,7 @@ API change, no assertion weakened.
   `EnvelopeId` alias built via `EnvelopeId::from_content_id(ContentId)`
   (`signed_envelope.rs:113-120`, `sidecar_snapshot.rs:65-66`);
   `PathRef::new(&str)` (`related_links.rs:337`); `LinkError::
-  InvalidPathRef { problem }` / `ResourceLimit { limit, actual }` are
+InvalidPathRef { problem }` / `ResourceLimit { limit, actual }` are
   struct variants (:112-123); `canonical_links` / `set_view_links` /
   `LinkTarget::canonical_bytes` return `Result` (:480-482,601,641-645)
   and are now unwrapped in the oracles.
@@ -113,6 +113,7 @@ vfs_turso_store cursor strategy also pairs `head_snapshot_id` presence
 with `head_generation` (`location_index.rs:1199-1204`), generating an
 arbitrary snapshot id when a generation is present (and keeping the CAS
 stale-cursor mutation paired the same way).
+
 ## Drive fix-forward lane B round 44 — set fix12b44-id-sync-3 (PR #36828)
 
 Verify-1 run 53216019651 POISON: stripped-escape gate (#31894) failed on
@@ -4111,6 +4112,7 @@ instance_pool_scaling_routing (`PoolError::PoolSaturated { .. }`,
 `world_profile.rs:29,303`).
 
 Other compile fixes, per stem:
+
 - account_charge_quota_resolution: pattern modifier placement
   `{ ref world: w }` -> `{ world: ref w }` (`ChargeResolutionError` at
   `account_charge.rs:463`, `resolve_charge_account` :488).
@@ -4120,7 +4122,7 @@ Other compile fixes, per stem:
 - creator_growth_invariants / safety_transparency_invariants /
   safety_appeal_audit: E0382 partial move of a `String` field in
   `prop_assert_eq!` (`view.author`, `view.world_id`, `verified.{appellant,
-  action_hash,detail}`) -> compare by reference; the value is used afterwards
+action_hash,detail}`) -> compare by reference; the value is used afterwards
   (`view.world(..)`, `view.entries()`, `fact.appeal() == Ok(verified)`;
   `safety_appeal.rs:143` `verify`).
 - kitty_graphics_gate_chunking: captured format args inside `prop_assert!`
@@ -4145,6 +4147,7 @@ Other compile fixes, per stem:
   (`world_session/hex.rs:11` `decode_hex`).
 
 Runtime oracle corrections (production semantics, assertion strengthened):
+
 - world_coordinator_edge: `is_stuck` is `idle_ms > STUCK_THRESHOLD_MS`
   (`world/coordinator.rs:185-186`), strictly greater — at exactly
   `t1 + STUCK_THRESHOLD_MS` the handoff is NOT stuck (production's own test
@@ -4160,6 +4163,7 @@ Runtime oracle corrections (production semantics, assertion strengthened):
 
 Verify-2 run 53217569789: 14/19 green, clippy-segment own paths 0 (only the
 id-grants baseline). Remaining 5, fixed test-side:
+
 - account_charge_quota_resolution: E0716 `res.ok().as_deref()` temporaries
   (masked in verify-1) -> bind `let ok = res.ok();` first.
 - creator_endpoint_auth_optout: `serve_world` returns an owned
@@ -4175,6 +4179,7 @@ id-grants baseline). Remaining 5, fixed test-side:
   (filter `capacity_honesty.rs:388-392`) and `samples_used` is 3, not 2.
   Constrain `now` above the window so the expired sample is genuinely
   out-of-window; oracle unchanged.
+
 ## Drive fix-forward lane B round 44 — set fix12b44-id-sync-2 (PR #36827)
 
 Verify-1 run 53215959151 POISON: stripped-escape gate (#31894) failed on
@@ -4194,7 +4199,7 @@ production code, no API change, no assertion weakened.
   `blake3::hash(&bytes).as_bytes()` temporary dropped while borrowed inside
   `prop_assert_eq!`. Fix: bind `let digest = blake3::hash(&bytes);` first.
   Oracle unchanged: production stores `digest: *blake3::hash(bytes)
-  .as_bytes()` and `digest()` returns `&[u8; 32]`
+.as_bytes()` and `digest()` returns `&[u8; 32]`
   (`pkgs/id/crates/id-sync/src/old_bytes.rs:79-81,165-169`); `verify_record`
   rejects oversize with `TooLarge` before profile dispatch (:135-143) and
   maps legacy verify failure to `Unverified` (:146-150).
@@ -4240,11 +4245,12 @@ production code, no API change, no assertion weakened.
 - **b28_takeover_response** (`xmod_r168_b28_takeover_response_proptest.rs`):
   1x invalid format string — struct-pattern braces in
   `prop_assert!(matches!(exposure.status, RecordStatus::Quarantined
-  { .. }))`. Fix: bind `matches!` to a named bool first, same exact
+{ .. }))`. Fix: bind `matches!` to a named bool first, same exact
   variant assertion. Oracles unchanged: `Cause::server_hostile`
   (`pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:92`),
   `enroll_server` (:333), `decision` (:368), `declare` (:412),
   `revalidate` (:556). Long lines wrapped.
+
 ## Round 44 fix-forward lane B — set fix12b44-id-sync-1 (PR #36826)
 
 Verify-1 run 53215904738: 1 stem `audit_123916_pio_proptest`
@@ -4287,11 +4293,11 @@ change, no assertion weakened.
   its condition into a format string and cannot capture. Fix: bind each
   malformed query to a `let` first, identical queries and assertions.
   1x E0382 borrow of moved `receipt`: `prop_assert_eq!(replay_ref,
-  receipt)` moved the `String` later borrowed for the early-finish
+receipt)` moved the `String` later borrowed for the early-finish
   replay. Fix: compare by reference, `prop_assert_eq!(&replay_ref,
-  &receipt)`, same equality oracle.
+&receipt)`, same equality oracle.
   Production citations (`pkgs/id/crates/id-worlds/src/world_native/
-  graph_pages.rs`): `Snapshot::pin` (:31) rejects control bytes and
+graph_pages.rs`): `Snapshot::pin` (:31) rejects control bytes and
   queries over 512 bytes (:32-35), unknown query kinds (:37-46),
   over-`max_rows` projections (:47) and duplicate IDs (:48-53), and
   content-addresses the ordered items (:54-61); `Journal::reference`
@@ -4324,6 +4330,7 @@ change, no assertion weakened.
   renewals do not move it; `SpillDeny::replay_lag` (:100-106) is
   `required - replayed`; `dispatch_spill` (:243-255) sends exactly
   once on Allow and never on Deny.
+
 ## Drive fix-forward lane B round 45 — set fix12b45-id-sync-3 (PR #36904)
 
 Verify-1 POISON: the stripped-escape gate (#31894) failed on the carved
@@ -4489,6 +4496,7 @@ blocked verify-1); compile/runtime/clippy proof is the parent's verify
 dispatch.
 
 Fix commit: this commit (SHA in the set-directory copy of this file).
+
 ## Drive fix-forward lane B round 46 — set fix12b46-id-sync-2 (PR #36989)
 
 Verify-1 run 53248255853: stem
@@ -4527,6 +4535,7 @@ feature is out of scope for this test-side lane. The clippy run
 stopped at `id-grants`, so this test file was not itself
 clippy-checked in verify-1; audited by inspection instead. No local
 cargo run (CI-first; verify dispatch is the parent lane's).
+
 ## Drive fix-forward child fix lane — set fix12b46-id-sync-1 (PR #36987)
 
 Verify-1 run 53248241006: stem `audit_033038_transfer_proptest`
@@ -4539,7 +4548,7 @@ no assertion weakened. Verify not dispatched by this lane; not merged.
 No local cargo run (CI verifies).
 
 - **audit_033038_transfer_proptest** (test :162): `error: there is no
-  argument named base` from `prop_assert!(!format!("{base:?}").is_empty())`
+argument named base` from `prop_assert!(!format!("{base:?}").is_empty())`
   — `prop_assert!` stringifies its condition into a format string, and
   `format_args!` cannot capture variables when the format string is
   expanded from a macro. Fix: bind `let rendered = format!("{base:?}")`

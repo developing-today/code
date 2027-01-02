@@ -82,10 +82,7 @@ fn valid_doc_map(issuer: &str, auth: &str, token: &str, jwks: &str) -> Map<Strin
         "authorization_endpoint".to_owned(),
         Value::String(auth.to_owned()),
     );
-    map.insert(
-        "token_endpoint".to_owned(),
-        Value::String(token.to_owned()),
-    );
+    map.insert("token_endpoint".to_owned(), Value::String(token.to_owned()));
     map.insert("jwks_uri".to_owned(), Value::String(jwks.to_owned()));
     map
 }

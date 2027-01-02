@@ -75,8 +75,11 @@ fn talk_node_id(id: &ContentId) -> NodeId {
 }
 
 fn make_doc(label: u8) -> Result<DocumentRef, TestCaseError> {
-    DocumentRef::for_bytes("text/markdown", format!("nav-audit-024812-{label}").as_bytes())
-        .map_err(|err| TestCaseError::fail(format!("DocumentRef::for_bytes failed: {err}")))
+    DocumentRef::for_bytes(
+        "text/markdown",
+        format!("nav-audit-024812-{label}").as_bytes(),
+    )
+    .map_err(|err| TestCaseError::fail(format!("DocumentRef::for_bytes failed: {err}")))
 }
 
 fn make_create(id: u8, signer: u8) -> Result<AppliedNote, TestCaseError> {
