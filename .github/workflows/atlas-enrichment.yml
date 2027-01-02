@@ -1,0 +1,69 @@
+name: atlas enrichment
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #37138: constant after-the-fact Atlas enrichment, spend-capped in
+# code (monthly cap $100 = Drew's Ultra GCP credit, already claimed;
+# no PAYG top-ups, auto-reload off). Hourly hosted loop. Until the
+# corpus delta export (#35226 shards-native cycle) and a door OIDC
+# grant for google.gemini-api-key land, scheduled runs execute the
+# runner's oracle tests plus a dry-run batch report and spend $0;
+# workflow_dispatch with execute=true runs a real bounded batch when
+# an input file is present in the repo at the path below. Secret-tier
+# records are refused by the runner, never sent to the model.
+
+on:
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: "Call the provider (spends credit, caps enforced)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: atlas-enrichment
+  cancel-in-progress: false
+
+jobs:
+  enrich:
+    name: "full (main tier): atlas enrichment batch"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Runner oracle tests (caps, secret-tier refusal, idempotence)
+        run: python3 -I pkgs/atlas-search/tools/tests/test_enrich_batch.py -v
+      - name: Dry-run batch report (spends $0)
+        run: |
+          set -euo pipefail
+          printf '%s\n' '{"id":"probe","text":"enrichment loop probe","sensitivity":"public"}' > /tmp/probe.jsonl
+          python3 pkgs/atlas-search/tools/enrich_batch.py \
+            --input /tmp/probe.jsonl --ledger /tmp/enrich-ledger.json
+      - name: Execute bounded batch (dispatch only, input must exist)
+        if: github.event_name == 'workflow_dispatch' && inputs.execute
+        run: |
+          set -euo pipefail
+          input="pkgs/atlas-search/enrich-input.jsonl"
+          if [ ! -f "$input" ]; then
+            echo "No $input yet — corpus delta export is #35226; nothing spent."
+            exit 0
+          fi
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import sys,json; print(json.load(sys.stdin)["value"])')"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=google.gemini-api-key")"
+          GEMINI_API_KEY="$(printf '%s' "$lookup" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("value") or d["entries"][0]["value"])')"
+          echo "::add-mask::$GEMINI_API_KEY"
+          export GEMINI_API_KEY
+          python3 pkgs/atlas-search/tools/enrich_batch.py \
+            --input "$input" --output /tmp/enriched.jsonl \
+            --ledger /tmp/enrich-ledger.json --execute
