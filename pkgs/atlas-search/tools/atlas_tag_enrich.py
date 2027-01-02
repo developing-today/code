@@ -297,8 +297,8 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None) 
                                   (json.dumps(projs), r["id"])))
             written += 1
         if execute:
-            for i in range(0, len(stmts), 200):
-                pipeline(host, token, stmts[i:i + 200])
+            for i in range(0, len(stmts), 1000):
+                pipeline(host, token, stmts[i:i + 1000])
 
     off = 0
     while True:
