@@ -349,19 +349,98 @@ fn ca_params_for(
     country: &str,
     ou: Option<&str>,
     cn: &str,
-    path_len: u8,
+    path_len: Option<u8>,
     not_before: Rfc3339,
     not_after: Rfc3339,
 ) -> CertificateParams {
     let mut params = CertificateParams::new(Vec::<String>::new()).expect("empty SAN list is valid");
     params.distinguished_name = distinguished_name(org, country, ou, cn);
-    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(path_len));
+    params.is_ca = IsCa::Ca(match path_len {
+        Some(n) => BasicConstraints::Constrained(n),
+        None => BasicConstraints::Unconstrained,
+    });
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     params.not_before = not_before.0;
     params.not_after = not_after.0;
     params.serial_number = Some(random_serial());
     params.use_authority_key_identifier_extension = true;
     params
+}
+
+
+/// Frozen distribution URLs (final PKI design, 2027-01-02): every
+/// non-self-signed certificate issued under a base domain embeds
+/// AIA (OCSP + caIssuers) and one CDP, all plain HTTP on
+/// `pki.<base-domain>` — signature integrity makes transport
+/// security unnecessary and HTTPS would create revocation-bootstrap
+/// loops. `issuer_id` is the stable per-issuer slug
+/// (`root-<algo>-g<gen>` for roots, `<algo>-<partition>-g<gen>` for
+/// issuers); the host and paths must outlive every certificate that
+/// names them. CA certificates additionally carry
+/// inhibitAnyPolicy=0 (critical) so anyPolicy cannot appear below
+/// a cross/issuer certificate. Self-signed roots carry none of
+/// this: a root cannot revoke itself, and narrowing belongs in
+/// cross-certificates and intermediates, where it is enforced.
+pub(crate) fn add_distribution_extensions(
+    params: &mut CertificateParams,
+    base_domain: &str,
+    issuer_id: &str,
+    is_ca: bool,
+) {
+    fn der_len(out: &mut Vec<u8>, len: usize) {
+        if len < 0x80 {
+            out.push(len as u8);
+        } else if len < 0x100 {
+            out.extend_from_slice(&[0x81, len as u8]);
+        } else {
+            out.extend_from_slice(&[0x82, (len >> 8) as u8, len as u8]);
+        }
+    }
+    fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        der_len(&mut out, content.len());
+        out.extend_from_slice(content);
+        out
+    }
+    fn oid_tlv(arcs: &[u64]) -> Vec<u8> {
+        let mut content = vec![(arcs[0] * 40 + arcs[1]) as u8];
+        for arc in &arcs[2..] {
+            let mut stack = vec![(*arc & 0x7f) as u8];
+            let mut rest = arc >> 7;
+            while rest > 0 {
+                stack.push(((rest & 0x7f) | 0x80) as u8);
+                rest >>= 7;
+            }
+            content.extend(stack.iter().rev());
+        }
+        tlv(0x06, &content)
+    }
+    fn access_description(oid: &[u64], uri: &str) -> Vec<u8> {
+        let mut body = oid_tlv(oid);
+        body.extend(tlv(0x86, uri.as_bytes())); // GeneralName URI [6] IA5
+        tlv(0x30, &body)
+    }
+    let host = format!("pki.{base_domain}");
+    let mut aia = access_description(
+        &[1, 3, 6, 1, 5, 5, 7, 48, 1],
+        &format!("http://{host}/ocsp"),
+    );
+    aia.extend(access_description(
+        &[1, 3, 6, 1, 5, 5, 7, 48, 2],
+        &format!("http://{host}/ca/{issuer_id}.crt"),
+    ));
+    params.custom_extensions.push(
+        rcgen::CustomExtension::from_oid_content(&[1, 3, 6, 1, 5, 5, 7, 1, 1], tlv(0x30, &aia)),
+    );
+    params.crl_distribution_points = vec![rcgen::CrlDistributionPoint {
+        uris: vec![format!("http://{host}/crl/{issuer_id}.crl")],
+    }];
+    if is_ca {
+        let mut inhibit =
+            rcgen::CustomExtension::from_oid_content(&[2, 5, 29, 54], vec![0x02, 0x01, 0x00]);
+        inhibit.set_criticality(true);
+        params.custom_extensions.push(inhibit);
+    }
 }
 
 /// A loaded CA: everything needed to sign with it.
@@ -402,7 +481,7 @@ fn load_ca(
     country: &str,
     ou: Option<&str>,
     cn: &str,
-    path_len: u8,
+    path_len: Option<u8>,
 ) -> Result<CaHandle> {
     let pem = read_artifact(bundle, &record.cert_path)?;
     let blocks = crate::bundle::pem_decode_all(
@@ -736,7 +815,7 @@ fn create_issuer_set_at(
             &root_bundle.manifest.country,
             None,
             &root_cn,
-            1,
+            None,
         )?;
         root_handles.insert(record.algorithm, handle);
     }
@@ -799,7 +878,7 @@ fn create_issuer_set_at(
             &root_bundle.manifest.country,
             ou.as_deref(),
             &cn,
-            0,
+            Some(0),
             nb,
             na,
         );
@@ -840,6 +919,18 @@ fn create_issuer_set_at(
             variant_params.not_before = snb.0;
             variant_params.not_after = sna.0;
             variant_params.serial_number = Some(random_serial());
+            if let Some(domain) = &root_bundle.manifest.base_domain {
+                add_distribution_extensions(
+                    &mut variant_params,
+                    domain,
+                    &format!(
+                        "root-{}-g{}",
+                        signer_algo.name(),
+                        root_bundle.manifest.generation
+                    ),
+                    true,
+                );
+            }
             let cert = signer.sign(&variant_params, &key)?;
             let der = cert.der().to_vec();
             let rel = format!(
@@ -881,6 +972,18 @@ fn create_issuer_set_at(
             overlap_params.not_before = onb.0;
             overlap_params.not_after = ona.0;
             overlap_params.serial_number = Some(random_serial());
+            if let Some(domain) = &root_bundle.manifest.base_domain {
+                add_distribution_extensions(
+                    &mut overlap_params,
+                    domain,
+                    &format!(
+                        "root-{}-g{}",
+                        algo.name(),
+                        root_bundle.manifest.generation
+                    ),
+                    true,
+                );
+            }
             let der = old_root.sign(&overlap_params, &key)?.der().to_vec();
             let rel = format!(
                 "public/certs/{}/{}/overlap-signed-by-{}.crt.pem",
@@ -1145,7 +1248,7 @@ pub fn renew_issuer_set(
             &root_bundle.manifest.country,
             None,
             &root_cn,
-            1,
+            None,
         )?;
         root_handles.insert(record.algorithm, handle);
     }
@@ -1194,7 +1297,7 @@ pub fn renew_issuer_set(
             &old.manifest.country,
             ou.as_deref(),
             &cn,
-            old_info.path_len.unwrap_or(0),
+            old_info.path_len,
             nb,
             na,
         );
@@ -1207,6 +1310,18 @@ pub fn renew_issuer_set(
                     .collect(),
                 excluded_subtrees: Vec::new(),
             });
+        }
+        if let Some(domain) = &old.manifest.base_domain {
+            add_distribution_extensions(
+                &mut params,
+                domain,
+                &format!(
+                    "root-{}-g{}",
+                    signer_algo.name(),
+                    root_bundle.manifest.generation
+                ),
+                true,
+            );
         }
         let subject_key = ExistingPublicKey {
             raw: facts.public_key.clone(),
@@ -1635,7 +1750,7 @@ fn issue_leaf_at(
         &issuer_bundle.manifest.country,
         issuer_ou.as_deref(),
         &issuer_cn,
-        0,
+        Some(0),
     )?;
 
     let mut warnings = Vec::new();
@@ -1695,9 +1810,24 @@ fn issue_leaf_at(
                 vec![0x05, 0x00],
             ));
     }
-    // Leaves embed no AIA, OCSP URL or CDP: revocation is checked by
-    // CRL, and a CDP is embedded only once a real signed CRL is
-    // published for the issuer (the broker profiles' CRL-only rule).
+    // Production leaves (base domain set) embed AIA + CDP naming
+    // their issuer; broker leaves stay CRL-only with no URLs and
+    // OCSP responders carry nocheck instead (final PKI design).
+    if profile.san_policy != SanPolicy::Broker && !profile.ocsp_no_check {
+        if let Some(domain) = &issuer_bundle.manifest.base_domain {
+            add_distribution_extensions(
+                &mut params,
+                domain,
+                &format!(
+                    "{}-{}-g{}",
+                    slot_record.algorithm.name(),
+                    issuer_partition,
+                    issuer_bundle.manifest.generation
+                ),
+                false,
+            );
+        }
+    }
     let mut artifacts = Vec::new();
     let (der, key_path, key_location) = match &csr {
         Some((public_key, _)) => {
@@ -1910,7 +2040,7 @@ pub fn renew_leaf(req: &crate::model::LeafRenewRequest, out_dir: &Path) -> Resul
         &issuer_bundle.manifest.country,
         issuer_ou.as_deref(),
         &issuer_cn,
-        0,
+        Some(0),
     )?;
 
     let mut warnings = Vec::new();

@@ -16,6 +16,14 @@ export default defineConfig({
     triggers: [
       triggers.fetch({ pattern: "pki.developing.today/ocsp" }),
       triggers.fetch({ pattern: "pki.developing.today/ocsp/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/ca/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/crl/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/roots/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/cross/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/bundles/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/cps/*" }),
+      triggers.fetch({ pattern: "pki.developing.today/manifest.json" }),
+      triggers.fetch({ pattern: "pki.developing.today/index.json" }),
     ],
     env: {
       PKI_ARTIFACTS: bindings.r2({ name: "pki-artifacts" }),

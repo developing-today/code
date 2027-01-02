@@ -1,0 +1,159 @@
+# PKI final design — roots, custody, workers (#9163, #9155)
+
+Status: final design for ceremony. No production root key material
+exists yet; generation happens only in the ceremony below, never on
+a shared seat. Drew order 2027-01-02: ensure the initial root
+certificates contain everything that cannot be added later without
+regeneration.
+
+## Core principle
+
+Self-signed roots are **minimal and permissive**; all narrowing
+lives in cross-certificates and purpose intermediates, where
+validators actually enforce it. A constraint baked into a root can
+only block a future use; a constraint omitted from the root can
+always be added one level down. Purpose restriction for a root
+lives in trust-bundle/trust-store metadata, which can change
+without reissuing.
+
+## Root set
+
+Four independent roots, one key each, generation 1 partition A:
+Ed25519, P-256 (ECDSA-SHA256), RSA-4096 (PKCS#1 v1.5 SHA-256,
+e=65537, default), and one ML-DSA root (see decision 2).
+Cross-graph: 6 classical↔classical + 3 classical→ML-DSA
+cross-certificates (13 root-level certs); ML-DSA never signs
+classical roots by default. PQ-only verifiers anchor on the
+ML-DSA root with an all-ML-DSA path; certificate policy alone
+does not enforce PQ-only.
+
+### Root certificate profile (irreversible fields)
+
+- v3; subject `C=US, O=Developing Today, CN=Developing Today Root
+  <ALG> CA A G1` (engine convention; unique per key — never reuse
+  a DN across keys; no L/ST/email/DC). Issuer byte-identical.
+- Serial: 16-octet CSPRNG, positive. Validity: notBefore backdated
+  24h, 20 years (decision 3 covers the 2050-07-07 reference root;
+  dates ≥2050 must be GeneralizedTime and some validators cap at
+  2049 — test before choosing it).
+- basicConstraints critical `CA:TRUE`, **pathLen absent**
+  (unlimited). The engine previously hardcoded pathLen 1, which
+  permanently capped topology at one intermediate tier; fixed in
+  the same change as this record. Cross-certificates carry
+  pathLen 2; issuing intermediates pathLen 0.
+- keyUsage critical `keyCertSign + cRLSign` only. No
+  digitalSignature (blurs OCSP responder delegation), no
+  encipherment/agreement.
+- **No EKU, no nameConstraints, no certificatePolicies, no
+  policyConstraints/mappings, no AIA, no CDP, no SAN/IAN** on
+  self-signed roots. EKU in a root is a permanent purpose ceiling
+  in enforcing stacks; a root cannot revoke itself, so CDP/AIA
+  would point at its own children.
+- SKI present, AKI = own SKI, keyIdentifier only. Derivation
+  frozen: rcgen default, truncated SHA-256 of the SPKI BIT STRING
+  contents. Same SKI for the same key in self-signed, cross, and
+  reissued certs.
+- Encoding: DER, UTF8String DN (C= PrintableString), fixed RDN
+  order, SPKI params RSA NULL / EC namedCurve / Ed25519+ML-DSA
+  absent (RFC 8410/9881), TBS signature algorithm byte-matches
+  outer. Publish DER+PEM; fingerprints SHA-256 over DER.
+
+### Cross / intermediate / leaf profile
+
+Same subject/SPKI/SKI/KU as the subject root; issuer-side fields
+differ: serial from issuer space, validity capped to issuer
+(cross ≤10–15y, intermediates ≤10y expiring ≥1y before issuer),
+pathLen decremented, `inhibitAnyPolicy=0` critical on CA certs,
+and frozen distribution extensions (implemented in fleet-cert
+when a base domain is set; synthetic bundles without one embed
+nothing):
+
+- AIA: `id-ad-ocsp → http://pki.developing.today/ocsp`,
+  `id-ad-caIssuers → http://pki.developing.today/ca/<issuer-id>.crt`
+- CDP: exactly one
+  `http://pki.developing.today/crl/<issuer-id>.crl`
+- issuer-id: `root-<algo>-g<gen>` for roots,
+  `<algo>-<partition>-g<gen>` for issuers. Plain HTTP by design:
+  signatures provide integrity; HTTPS creates revocation
+  bootstrap loops. **This host and these paths are permanent** —
+  every issued certificate embeds them.
+- Purpose intermediates may add EKU narrowing and critical
+  nameConstraints (permitted subtrees for *every* name form, or
+  the unlisted forms stay unconstrained). Web issuers already
+  support permitted-DNS constraints.
+- certificatePolicies: specific OID + versioned CPS qualifier
+  (`http://pki.developing.today/cps/…`) on intermediates/leaves,
+  never anyPolicy, no userNotice. OID arc is decision 4; policies
+  can be added at intermediate level later without touching
+  roots, so this does not block the ceremony.
+- OCSP responders: issued directly by the CA they vouch for, EKU
+  OCSPSigning only, KU digitalSignature, ocsp-nocheck, no CDP,
+  short validity. Default scope: CRL for root-issued
+  intermediates, OCSP for intermediate-issued leaves.
+- Broker leaves unchanged: CRL-only, no AIA/CDP URLs.
+
+## Workers and distribution (live / this change)
+
+One no-key Worker (`pkgs/pki-ocsp`) on `pki.developing.today`,
+R2 bucket `pki-artifacts`, GitHub Pages mirror
+`pki.developing-today.com`:
+
+| Path | Serves | Absence |
+|---|---|---|
+| `/ocsp`, `/ocsp/*` | pre-signed OCSP responses only | 503 fail-closed |
+| `/ca/<issuer-id>.crt` | AIA caIssuers DER/PEM | 404 |
+| `/crl/<issuer-id>.crl` | CDP CRLs, `application/pkix-crl` | 404 |
+| `/roots/*`, `/cross/*`, `/bundles/*` | trust anchors/bundles | 404 |
+| `/cps/*`, `/manifest.json`, `/index.json` | CPS + signed manifest | 404 |
+
+Issuance is deliberately **not** a Worker: no signing key is ever
+online. CRL/OCSP responses are signed offline and published;
+stale OCSP is refused, never extended. Routes declared in
+`infra/cloudflare/pki.tf` and the Worker config; deploy via cf
+CLI only.
+
+DNS: DNSSEC complete on both domains; CAA lists public issuers
+(private CA issuance is not CAA-governed — no self entry needed).
+TLSA/DANE: not published — the pki host's own TLS cert is
+Cloudflare-issued and rotates; pinning without automation would
+break the distribution host. Revisit with automated TLSA updates.
+
+## Custody and ceremony
+
+Escrow to exactly three approved destinations: encrypted laptop
+storage, authorized Bitwarden project, authorized 1Password
+vault — SOPS/age archives with independent recovery recipients,
+integrity checks, and a tested restoration before first use.
+R2 is researched-only, client-side-encrypted if ever used.
+Bootstrap must not depend on the service it recovers (no escrow
+decryption path through fleet PKI itself). Migration path to
+offline/hardware signing stays open; root signing only via an
+explicitly passed authorized signer source, no ambient discovery.
+
+Ceremony script:
+1. Confirm decisions 1–4 below; freeze this profile + engine build.
+2. Offline ceremony host (laptop, network off), verified fleet
+   binary checksum, generate root set with base domain
+   `developing.today`.
+3. Verify all 13 certs: profile checklist above, cross-graph
+   matrix, chain validation per algorithm + PQ-only rejection of
+   classical paths, fingerprints read aloud/recorded out-of-band.
+4. Issue first intermediates + CRLs + OCSP responders; publish
+   roots/cross/bundles/CRLs/manifest to R2 + Pages mirror; verify
+   AIA/CDP/OCSP URLs live and byte-identical to manifest hashes.
+5. Escrow to the three destinations; restore-test one archive on
+   a second machine; record fingerprints/SKIs in escrow inventory.
+6. Wipe ceremony plaintext keys outside escrow; announce bundle
+   fingerprints out-of-band before first trust.
+
+## Decisions for Drew (defaults chosen, override before ceremony)
+
+1. Subject naming: `O=Developing Today, C=US` + engine CN pattern
+   (confirm legal O string).
+2. **ML-DSA-65 (recommended, category 3) vs ML-DSA-44 baseline**
+   for the sole PQ anchor to ~2047; engine supports both. 44 is
+   fine only with a plan to add a stronger PQ root later.
+3. Validity: 20y roots (recommended) vs 2050-07-07 reference
+   expiry (GeneralizedTime + validator-cap risk).
+4. Policy OID arc: IANA PEN if available, else UUID arc `2.25.…`;
+   one shared policy family across roots (no mappings).

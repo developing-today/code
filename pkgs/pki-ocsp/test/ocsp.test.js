@@ -3,7 +3,7 @@
 // published pre-signed response must be served byte-for-byte.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handle, objectKeys, parseCertId } from "../src/index.js";
+import { distributionKey, handle, objectKeys, parseCertId } from "../src/index.js";
 
 function tlv(tag, value) {
   const v = Buffer.from(value);
@@ -166,4 +166,26 @@ test("healthz is plain and states the no-key-online model", async () => {
   );
   assert.equal(res.status, 200);
   assert.match(await res.text(), /no signing key online/);
+});
+
+test("distribution: ca/crl/bundle artifacts serve with PKIX MIME, absence 404s", async () => {
+  const env = fakeEnv({
+    "ca/root-rsa-4096-g1.crt": published("DERBYTES"),
+    "crl/root-rsa-4096-g1.crl": published("CRLBYTES"),
+    "bundles/roots-all.pem": published("PEM"),
+  });
+  let res = await handle(new Request("http://pki.developing.today/ca/root-rsa-4096-g1.crt"), env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/pkix-cert");
+  assert.equal(await res.text(), "DERBYTES");
+  res = await handle(new Request("http://pki.developing.today/crl/root-rsa-4096-g1.crl"), env);
+  assert.equal(res.headers.get("content-type"), "application/pkix-crl");
+  assert.match(res.headers.get("cache-control"), /max-age=3600/);
+  res = await handle(new Request("http://pki.developing.today/ca/root-ed25519-g1.crt"), env);
+  assert.equal(res.status, 404);
+  res = await handle(new Request("http://pki.developing.today/ca/x.crt", { method: "POST" }), env);
+  assert.equal(res.status, 405);
+  assert.equal(distributionKey("/ca/../ocsp/v1/x.der"), null);
+  assert.equal(distributionKey("/private/keys/root.pk8"), null);
+  assert.equal(distributionKey("/manifest.json"), "manifest.json");
 });

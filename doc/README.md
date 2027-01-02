@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [PKI final design — roots, custody, workers (#9163)](2027-01-02T13-38-00Z_design_pki-final-root-custody/README.md) — minimal permissive roots, narrowing in cross/intermediates, frozen AIA/CDP/OCSP URLs, no-key distribution Worker, ceremony + escrow.
 - [Metric census D: Durable Objects requests/duration + Queues ops (#37353)](2027-01-02T13-45-00Z_audit_metric-census-d-do-queues/README.md) — DO 46.8k req/1d (PublicLaunchpad 15.6k, MessageStore 11k), wall SuperWorld 61%; Queues 38.3k ops/7d, no retry storm; ranked reductions + DecisionSetEvents ping auto-response.
 - [Atlas tagging cycle 4, lane 3/8 (#37138)](2027-01-02T13-05-00Z_report_atlas-tagging-cycle4/README.md) — index verified live, bounded indexed batches: 2,749 new sessions stamped (112,151/112,151, 0 unstamped), 2,000 empty head-text upgrade (+62 tagged), $0.
 - [Atlas neuron allocation re-cut, cycle-3 lane 8/8 (#37138)](2027-01-02T11-52-00Z_audit_atlas-neuron-allocation/README.md) — 10,000/day free allocation split by lane, per-run caps enforced in workflows + code defaults, today's actuals vs cap, quality deltas vs baseline.

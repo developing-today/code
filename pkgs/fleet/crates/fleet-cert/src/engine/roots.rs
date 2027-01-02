@@ -76,7 +76,7 @@ fn create_root_set_at(
             &req.country,
             None,
             &cn,
-            1,
+            None,
             req.not_before,
             req.not_after,
         );
@@ -126,6 +126,18 @@ fn create_root_set_at(
                 let issuer = Issuer::new(signer.params.clone(), &signer.key);
                 let mut cross_params = subject.params.clone();
                 cross_params.serial_number = Some(random_serial());
+                // Cross-certificates are enforced (unlike the anchor):
+                // cap depth at policy+issuing tiers below the cross.
+                cross_params.is_ca =
+                    IsCa::Ca(BasicConstraints::Constrained(2));
+                if let Some(domain) = &req.base_domain {
+                    add_distribution_extensions(
+                        &mut cross_params,
+                        domain,
+                        &format!("root-{}-g{}", signer_algo.name(), req.generation),
+                        true,
+                    );
+                }
                 let cert = cross_params.signed_by(&subject.key, &issuer)?;
                 let der = cert.der().to_vec();
                 let rel = format!(
@@ -271,14 +283,14 @@ pub fn renew_root_set(
             &country,
             None,
             &cn,
-            old_info.path_len.unwrap_or(1),
+            old_info.path_len,
         )?;
         let params = ca_params_for(
             &org,
             &country,
             None,
             &cn,
-            old_info.path_len.unwrap_or(1),
+            old_info.path_len,
             req.not_before,
             req.not_after,
         );

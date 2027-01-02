@@ -881,3 +881,64 @@ fn signed_crl_contains_revoked_leaf_and_verifies() {
     assert!(!report.valid);
     assert!(report.checks.iter().any(|c| c.name == "revoked" && !c.ok));
 }
+
+#[test]
+fn final_profile_pathlen_and_distribution_urls() {
+    // Oracle: final PKI design 2027-01-02 — roots pathLen absent
+    // (unlimited, no EKU/AIA/CDP ceiling baked into the anchor),
+    // cross-certificates pathLen 2, issuers pathLen 0, and every
+    // non-self-signed cert under a base domain embeds the frozen
+    // AIA/CDP URLs. URL strings appear verbatim in DER (IA5String).
+    let tmp = TempDir::new("final-profile");
+    let root_dir = tmp.path().join("roots");
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.base_domain = Some("example.test".into());
+    let manifest = engine::create_root_set(&req, &root_dir).unwrap();
+    for rec in &manifest.certificates {
+        let pem = std::fs::read_to_string(root_dir.join(&rec.cert_path)).unwrap();
+        match rec.role.as_str() {
+            "root" => {
+                assert_eq!(rec.path_len, None, "root pathLen must be absent");
+                assert!(!pem.contains("pki.example.test"));
+            }
+            "root-cross" => assert_eq!(rec.path_len, Some(2)),
+            other => panic!("unexpected root-set role {other}"),
+        }
+    }
+    let issuer_dir = tmp.path().join("base");
+    let im = engine::create_issuer_set(
+        &issuer_request(&root_dir, vec![(AlgorithmId::P256, "a".into())]),
+        &issuer_dir,
+    )
+    .unwrap();
+    for rec in &im.certificates {
+        assert_eq!(rec.path_len, Some(0), "issuing intermediate pathLen 0");
+    }
+    // DER-level URL check via the published PEM decode in bundle load:
+    // re-issue a leaf and scan its DER for the frozen URLs.
+    let leaf_dir = tmp.path().join("leaf");
+    engine::issue_leaf(
+        &leaf_request(
+            &issuer_dir,
+            "server",
+            "www",
+            None,
+            Some(AlgorithmId::P256),
+            CalendarDuration::days(90),
+        ),
+        &leaf_dir,
+    )
+    .unwrap();
+    let leaf_pem = std::fs::read_to_string(leaf_dir.join("leaf.crt.pem")).unwrap();
+    let der = fleet_cert::bundle::pem_decode_all(&leaf_pem).unwrap()[0].1.clone();
+    let text = String::from_utf8_lossy(&der);
+    assert!(text.contains("http://pki.example.test/ocsp"), "leaf AIA OCSP");
+    assert!(
+        text.contains("http://pki.example.test/ca/p256-a-g1.crt"),
+        "leaf AIA caIssuers"
+    );
+    assert!(
+        text.contains("http://pki.example.test/crl/p256-a-g1.crl"),
+        "leaf CDP"
+    );
+}

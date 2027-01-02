@@ -57,3 +57,27 @@ import {
   to = cloudflare_workers_route.pki_ocsp_subpaths
   id = "8c2b73848a55fdda0291aabb9fd5d4f5/74985fa03a03434b9113f377e8d03538"
 }
+
+# Distribution routes (final PKI design 2027-01-02): AIA caIssuers,
+# CDP, trust bundles and CPS are served by the same no-key Worker
+# from R2 with PKIX MIME types; absence 404s, never a listing.
+# Issuance is not a Worker — no signing key is ever online.
+locals {
+  pki_distribution_patterns = [
+    "pki.developing.today/ca/*",
+    "pki.developing.today/crl/*",
+    "pki.developing.today/roots/*",
+    "pki.developing.today/cross/*",
+    "pki.developing.today/bundles/*",
+    "pki.developing.today/cps/*",
+    "pki.developing.today/manifest.json",
+    "pki.developing.today/index.json",
+  ]
+}
+
+resource "cloudflare_workers_route" "pki_distribution" {
+  for_each = toset(local.pki_distribution_patterns)
+  zone_id  = cloudflare_zone.developing_today.id
+  pattern  = each.value
+  script   = "pki-ocsp"
+}
