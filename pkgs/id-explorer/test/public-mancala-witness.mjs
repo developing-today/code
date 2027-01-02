@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { parseArgs, allowed } from "./public-player-interactions.mjs";
 const origin = "https://id-launchpad.developing-today.workers.dev";
 const id = "mancala";
@@ -24,6 +25,35 @@ const entry = entries[0];
 assert.equal(entry.sourceCommit,version);
 assert.match(entry.wasmSha256,/^[a-f0-9]{64}$/);
 const wasmUrl = origin + "/try/player/apps/" + id + "-web.wasm";
+const oracles=[
+        {row:[4,4,4,4,4,4],moves:"441364534551623316314114351662264431",x:26,o:22},
+        {row:[3,4,5,3,4,5],moves:"1123223243526",x:34,o:14},
+        {row:[5,4,3,5,4,3],moves:"11232232526",x:44,o:4},
+      ];
+// Verify every deterministic variant directly against the same published
+// module, in addition to the live browser's selected variant.
+const guestBytes=Buffer.from(await (await get("/try/player/apps/"+id+"-web.wasm")).arrayBuffer());
+assert.equal(digest(guestBytes),entry.wasmSha256);
+const module=await WebAssembly.compile(guestBytes);
+for(const [variant,oracle] of oracles.entries()) {
+  const guest=await WebWasmApp.fromModule(module,BigInt(variant));
+  assert.equal(guest.records().variant,variant);
+  assert.deepEqual(guest.records().pits,[...oracle.row,0,...oracle.row,0]);
+  guest.update(1,"duo");
+  for(const command of oracle.moves) {
+    const before=guest.records();
+    guest.update(1,command);
+    assert.equal(guest.records().plays,before.plays+1);
+  }
+  const result=guest.records();
+  assert.equal(result.winner,"X");
+  assert.deepEqual(result.pits,[0,0,0,0,0,0,oracle.x,0,0,0,0,0,0,oracle.o]);
+  guest.update(1,"next");
+  assert.equal(guest.records().wins_x,1);
+  assert.equal(guest.records().round,2);
+  assert.deepEqual(guest.records().pits,[...oracle.row,0,...oracle.row,0]);
+}
+console.log("MANCALA_ALL_VARIANTS_GUEST_OK",3);
 const {chromium} = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
@@ -78,11 +108,6 @@ try {
       // actual declared variant rather than retrying until a lucky layout.
       // Variant zero is the Roc core's 36-move oracle; variants 1/2 are
       // separately derived deterministic first-nonempty-pit sequences.
-      const oracles=[
-        {row:[4,4,4,4,4,4],moves:"441364534551623316314114351662264431",x:26,o:22},
-        {row:[3,4,5,3,4,5],moves:"1123223243526",x:34,o:14},
-        {row:[5,4,3,5,4,3],moves:"11232232526",x:44,o:4},
-      ];
       const oracle=oracles[initial.variant];
       assert.ok(oracle,"known variant");
       assert.deepEqual(initial.pits,[...oracle.row,0,...oracle.row,0]);
