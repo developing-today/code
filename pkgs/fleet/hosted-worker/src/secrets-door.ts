@@ -408,6 +408,20 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     ],
   },
   {
+    // #37138 tagging-loop scheduling lane: hosted Atlas topic/tag
+    // stamps. Reads the internal-content Turso token, the Workers
+    // AI-capable Cloudflare token (direct Clef-flash via cf CLI),
+    // and the AI-router token when vaulted (batch submit/retrieve
+    // pooling; absent = direct transport, workflow tolerates null).
+    workflow: "atlas-tagging.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token",
+    ],
+  },
+  {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS
     // machine token and the door service token over OIDC; the sync
     // itself posts to /v1/secrets/sync-managed with the door token.
