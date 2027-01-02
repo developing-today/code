@@ -16,7 +16,13 @@ Writes, per store (additive, idempotent, resumable):
 
 Reruns recompute and REPLACE the same method's rows, so the loop can
 run constantly against new data; --only-untagged skips sessions already
-stamped by this method (the steady-state cadence mode).
+stamped by this method (the steady-state cadence mode) and fetches
+message heads per session through idx_messages_session_id (live since
+2027-01-02, plan SEARCH), so a bounded --limit batch touches only the
+new sessions instead of rescanning messages. Sensitivity gate: on the
+internal store, sensitive/private/local-only/secret-bearing sessions
+are refused (counted, never stamped); the secret store is tagged in
+place only, text never leaving this process either way.
 
 Tokens are resolved by NAME via `fleet secrets get <name>` and never
 printed. Dry-run is the default; --execute writes.
@@ -206,14 +212,18 @@ DDL = [
 ]
 
 SESSIONS_SQL = """
-SELECT s.id, s.title, s.source_path, l.kind, l.client, l.topics, l.projects
+SELECT s.id, s.title, s.source_path, l.kind, l.client, l.topics, l.projects,
+       l.sensitivity
 FROM sessions s JOIN session_labels l ON l.session_id = s.id
 ORDER BY s.id LIMIT ? OFFSET ?
 """
-# No index on messages(session_id) exists in the content stores and
-# CREATE INDEX timed out server-side (>120s, rolled back, 2027-01-02),
-# so per-session head lookups are full scans. One GROUP BY scan paged
-# by session_id is the cheap shape: ~119s per 20k sessions measured.
+# Full-corpus reruns page heads with one GROUP BY scan by session_id
+# (~119s per 20k sessions measured). Bounded --only-untagged batches
+# instead use HEAD_ONE_SQL per session: idx_messages_session_id is live
+# on both content stores (verified 2027-01-02, EXPLAIN QUERY PLAN reads
+# SEARCH messages USING INDEX idx_messages_session_id).
+HEAD_ONE_SQL = ("SELECT substr(text, 1, 700) AS t FROM messages"
+                " WHERE session_id = ? AND seq < 4 ORDER BY seq")
 HEAD_SQL = """
 SELECT session_id,
        substr(group_concat(substr(text, 1, 700), ' '), 1, 2500) AS head
@@ -226,8 +236,41 @@ def empty_json(v) -> bool:
     return v is None or str(v).strip() in ("", "[]", "null")
 
 
+REFUSED_SENSITIVITY = {"sensitive", "private", "local-only",
+                       "secret-bearing", "secret"}
+
+
+def sensitivity_allowed(tier: str, sensitivity) -> bool:
+    """Internal store refuses sensitive tiers; secret store tags in place."""
+    if tier == "secret":
+        return True
+    return str(sensitivity or "").strip().lower() not in REFUSED_SENSITIVITY
+
+
+def select_targets(sessions, stamped_ids, empty_ids, only_empty, limit):
+    """Bounded-batch target ids, sorted: unstamped, or stamped-empty
+    for the head-text upgrade pass. Limit caps the batch."""
+    if only_empty:
+        ids = [sid for sid in sorted(sessions) if sid in empty_ids]
+    else:
+        ids = [sid for sid in sorted(sessions) if sid not in stamped_ids]
+    return ids[:limit] if limit else ids
+
+
+def fetch_heads(host, token, session_ids) -> dict[str, str]:
+    """Indexed per-session head fetch, 200 statements per pipeline."""
+    heads: dict[str, str] = {}
+    for i in range(0, len(session_ids), 200):
+        chunk = session_ids[i:i + 200]
+        results = pipeline(host, token,
+                           [(HEAD_ONE_SQL, (sid,)) for sid in chunk])
+        for sid, rows in zip(chunk, results):
+            heads[sid] = " ".join(r["t"] or "" for r in rows or [])[:2500]
+    return heads
+
+
 def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
-              no_head: bool = False) -> dict:
+              no_head: bool = False, only_empty: bool = False) -> dict:
     host = f"atlas-core-{tier}-content-{ORG_HOST}"
     token = secret(STORES[tier])
     run_id = f"tag-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
@@ -235,15 +278,19 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
     if execute:
         pipeline(host, token, DDL)
     stamped_ids: set[str] = set()
-    if only_untagged and execute:
+    empty_ids: set[str] = set()
+    if only_untagged or only_empty:
         off = 0
         while True:
             rows = query(host, token,
-                         "SELECT session_id FROM enrichment_tags WHERE method=?"
-                         " ORDER BY session_id LIMIT 20000 OFFSET ?", (METHOD, off))
+                         "SELECT session_id, values_json FROM enrichment_tags"
+                         " WHERE method=? ORDER BY session_id LIMIT 20000 OFFSET ?",
+                         (METHOD, off))
             if not rows:
                 break
             stamped_ids.update(r["session_id"] for r in rows)
+            empty_ids.update(r["session_id"] for r in rows
+                             if empty_json(r.get("values_json")))
             off += len(rows)
             if len(rows) < 20000:
                 break
@@ -259,18 +306,21 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
         if len(rows) < 20000:
             break
     total = len(sessions)
-    scanned = written = filled_topics = filled_projects = tagged = skipped = 0
+    scanned = written = filled_topics = filled_projects = tagged = skipped = refused = 0
     tag_counts: collections.Counter = collections.Counter()
     seen: set[str] = set()
 
     def emit(batch: list[tuple[dict, str]]) -> None:
-        nonlocal scanned, written, filled_topics, filled_projects, tagged, skipped
+        nonlocal scanned, written, filled_topics, filled_projects, tagged, skipped, refused
         stmts = []
         tag_rows = []
         now = datetime.now(timezone.utc).isoformat()
         for r, head in batch:
-            if r["id"] in stamped_ids:
+            if only_untagged and r["id"] in stamped_ids:
                 skipped += 1
+                continue
+            if not sensitivity_allowed(tier, r.get("sensitivity")):
+                refused += 1
                 continue
             scanned += 1
             title = r.get("title") or ""
@@ -319,8 +369,17 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
             for i in range(0, len(stmts), 1000):
                 pipeline(host, token, stmts[i:i + 1000])
 
+    if only_untagged or only_empty:
+        targets = [sessions[sid] for sid in select_targets(
+            sessions, stamped_ids, empty_ids, only_empty, limit)]
+        heads = {} if no_head else fetch_heads(
+            host, token, [r["id"] for r in targets])
+        for i in range(0, len(targets), 500):
+            emit([(r, heads.get(r["id"], "")) for r in targets[i:i + 500]])
+            print(f"[{tier}] bounded scanned={scanned} tagged={tagged} "
+                  f"refused_sensitive={refused}", flush=True)
     off = 0
-    while not no_head:
+    while not no_head and not (only_untagged or only_empty):
         rows = query(host, token, HEAD_SQL, (20000, off))
         if not rows:
             break
@@ -339,7 +398,7 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
             break
         if len(rows) < 20000:
             break
-    if not limit:
+    if not limit and not (only_untagged or only_empty):
         emit([(r, "") for sid, r in sessions.items() if sid not in seen])
     finished = datetime.now(timezone.utc).isoformat()
     if execute:
@@ -354,7 +413,7 @@ def run_store(tier: str, execute: bool, only_untagged: bool, limit: int | None,
                         (METHOD,))[0]["n"]
     return {"tier": tier, "run_id": run_id, "execute": execute,
             "sessions_total": total, "scanned": scanned, "written": written,
-            "skipped_already_stamped": skipped,
+            "skipped_already_stamped": skipped, "refused_sensitive": refused,
             "tagged_nonempty": tagged, "filled_topics": filled_topics,
             "filled_projects": filled_projects, "stamped_total": stamped,
             "remaining_unstamped": total - stamped if execute else None,
@@ -366,6 +425,9 @@ def main() -> int:
     ap.add_argument("--execute", action="store_true", help="write (default dry-run)")
     ap.add_argument("--only-untagged", action="store_true",
                     help="skip sessions already stamped by this method")
+    ap.add_argument("--only-empty", action="store_true",
+                    help="bounded head-text upgrade: re-tag stamped-but-empty"
+                         " sessions only (use with --limit)")
     ap.add_argument("--tier", action="append", choices=sorted(STORES),
                     help="repeatable; default both tiers")
     ap.add_argument("--limit", type=int, help="cap scanned per store (smoke)")
@@ -373,7 +435,8 @@ def main() -> int:
                     help="title/context only; skip message-head scans (fast pass"
                          " under store contention; full rerun upgrades tags)")
     a = ap.parse_args()
-    report = [run_store(t, a.execute, a.only_untagged, a.limit, a.no_head)
+    report = [run_store(t, a.execute, a.only_untagged, a.limit, a.no_head,
+                        a.only_empty)
               for t in (a.tier or sorted(STORES))]
     print(json.dumps({"method": METHOD, "scheme": SCHEME, "stores": report}, indent=2))
     return 0
