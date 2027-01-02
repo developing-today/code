@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pointCommand, winningFour } from "../player/boards.mjs";
+import { pointCommand, winningFour, endBoardAction } from "../player/boards.mjs";
 
 test("touch reaches every square from every cursor without wrapping or confirming early",()=>{
   for (const game of ["chess","checkers"]) {
@@ -67,10 +67,10 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
   const surface = makeEl("div");
   let restarted = 0;
   const table = createTable({
-    id: "reversi", surface,
+    id: "chess", surface,
     current: () => ({
-      records: () => ({ board: "-".repeat(64), status: "win", turn: "X", winner: "X", white_player: "X", black_player: "AI" }),
-      snapshot: () => JSON.stringify({ board: "-".repeat(64), status: "win", turn: "X", winner: "X" }),
+      records: () => ({ board: "-".repeat(64), phase: "won", turn: "white", winner: "white", white_player: "X", black_player: "AI" }),
+      snapshot: () => JSON.stringify({ board: "-".repeat(64), phase: "won", turn: "white", winner: "white", cursor: 0 }),
       legal_actions: () => [],
     }),
     instantiate: () => null, send: () => {}, selectPlayer: () => {}, player: () => 1, repaint: () => {},
@@ -113,3 +113,11 @@ test("createTable Play again invokes restart callback instead of reloading",asyn
 });
 
 
+
+test("round-aware native guest commands preserve match progression instead of restart",()=>{
+  for(const id of ["reversi","mancala","go"]) assert.deepEqual(endBoardAction(id,{}),{label:"Next round",command:"next"});
+  assert.deepEqual(endBoardAction("connect-four",{x_wins:2,o_wins:1}),{label:"Next round",command:"next"});
+  assert.deepEqual(endBoardAction("connect-four",{x_wins:3,o_wins:1}),{label:"Next match",command:"next"});
+  assert.deepEqual(endBoardAction("shogi",{}),{label:"Play again",command:"restart"});
+  for(const id of ["chess","checkers"]) assert.deepEqual(endBoardAction(id,{}),{label:"Play again",command:null});
+});
