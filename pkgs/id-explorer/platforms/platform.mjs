@@ -543,7 +543,9 @@ async function main() {
       vendorLink.href = vendorUrl;
     }
     if (!queryCommit && typeof fetch === "function") {
-      fetch("/version")
+      // A stale cache hit can pin the wrong release and start a separate
+      // Chromium revalidation that outlives this document (#36683).
+      fetch("/version", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((info) => {
           const sha = info && typeof info.version === "string" ? info.version.trim() : "";
