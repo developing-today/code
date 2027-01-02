@@ -873,7 +873,11 @@ fn create_issuer_set_at(
                 &overlap_bundle.manifest.country,
                 None,
                 &root_cn,
-                1,
+                // Root pathLen absent (final design), same as the
+                // primary root handles above. This call still passed
+                // the pre-design integer `1` after load_ca took
+                // Option<u8>, so main did not compile.
+                None,
             )?;
             overlap_handles.insert(record.algorithm, handle);
         }
