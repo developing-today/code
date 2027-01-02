@@ -85,3 +85,19 @@ test("playhouse: a hooked throw follows Roc's trace once",()=>{
   assert.deepEqual(roll.route,[...trace].reverse());
   assert.deepEqual(planMotion("lantern-lanes",aim,frame("spin",...trace)),[]);
 });
+
+
+test("current guest throw counters animate repeated faces but not unrelated rows",()=>{
+  const dice=[piece("die",4),piece("die",2,24),piece("hold",true,24,42)];
+  const cases=[
+    ["pig-picnic","PIG PICNIC\nRounds: P1 0 - 0 P2   Rolls: 2/36 (Total 2)","PIG PICNIC\nRounds: P1 0 - 0 P2   Rolls: 3/36 (Total 3)"],
+    ["fleet-five","| Fleet Five                   |\n| Voy 1/3 Sloop     Roll 1/3  Wind:Calm |","| Fleet Five                   |\n| Voy 1/3 Sloop     Roll 2/3  Wind:Calm |"],
+    ["shutter-nine","| Dice [3] [4]  Tgt 7 | 2-die | Rem 45 | Moves 3 | T:1 |","| Dice [3] [4]  Tgt 7 | 2-die | Rem 42 | Moves 3 | T:2 |"],
+    ["summit-dice","SUMMIT DICE Lv1   Score 0   Pitch 1/10   Alt 100m","SUMMIT DICE Lv1   Score 12   Pitch 2/10   Alt 200m"],
+  ];
+  for(const [id,before,after] of cases){
+    assert.deepEqual(planMotion(id,frame(before,...dice),frame(after,...dice)).map(e=>[e.type,e.to.x]),[["roll",12]],id);
+    assert.deepEqual(planMotion(id,frame(after,...dice),frame(after+"\nHint or score changed",...dice)),[],id);
+    assert.deepEqual(planMotion(id,frame("Unknown old row",...dice),frame("Different unknown row",...dice)),[],id);
+  }
+});
