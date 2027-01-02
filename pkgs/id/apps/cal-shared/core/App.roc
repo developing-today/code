@@ -1269,7 +1269,8 @@ digest = |ops| Str.join_with(List.map(entries(ops), |e| {
     n = if e.title_conflict { "N" } else { "-" }
     d = if e.deleted { "D" } else { "-" }
     flags = "${t}${n}${d}"
-    "${e.uid}|${e.owner}|${fmt_minute(e.start)}|${U64.to_str(e.duration)}|${e.title}|${flags}"
+    base = "${e.uid}|${e.owner}|${fmt_minute(e.start)}|${U64.to_str(e.duration)}|${e.title}|${flags}"
+    if e.interval_days == 0 { base } else { "${base}|series:${U64.to_str(e.interval_days)}:${U64.to_str(e.occurrence_count)}" }
 }), "\n")
 
 # --- Views -----------------------------------------------------------------
@@ -2500,6 +2501,7 @@ expect {
     conflict_report(current_ops(both), "alice") == "CONFLICTS series:time"
     and conflict_report(current_ops(both), "bob") == "CONFLICTS series:time"
     and conflict_report(current_ops(both), "carol") == "CONFLICTS none"
+    and replica_digest(both, "alice") == replica_digest(both, "bob")
     and List.len(window_view(both, "alice")) == 3
     and List.all(window_view(both, "alice"), |seen| seen.entry.duration == 45)
     and conflict_report(current_ops(resolved), "alice") == "CONFLICTS none"
