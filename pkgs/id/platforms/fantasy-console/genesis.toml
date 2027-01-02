@@ -21,7 +21,7 @@ companions = []
 upstream_name = "Sega Genesis / Mega Drive"
 tier = "homebrew-subset"
 guest_format = "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)"
-scope = "Clean-room Zig WASM Motorola 68000 + VDP + SN76489 PSG + YM2612 OPN2 FM/DAC homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM Motorola 68000 + Z80 co-processor + VDP (Plane A/B/Window, SAT sprites, VDP DMA) + SN76489 PSG + YM2612 OPN2 FM/DAC core (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes). Not an ID app platform."
 
 [components.cpu]
 kind = "m68000"
@@ -74,3 +74,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 127856
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:genesis:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

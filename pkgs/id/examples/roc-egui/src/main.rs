@@ -16,6 +16,10 @@ const TEAL: Color32 = Color32::from_rgb(9, 98, 91);
 struct Desk {
     guest: Guest,
     state: Value,
+    is_study: bool,
+    app_title: String,
+    view_text: String,
+    command_input: String,
     front: String,
     back: String,
     transfer: String,
@@ -27,14 +31,25 @@ struct Desk {
 impl Desk {
     fn new(bytes: &[u8]) -> Result<Self> {
         let mut guest = Guest::new(bytes)?;
-        let state = guest.records()?;
-        ensure!(
-            state["app_id"] == "study",
-            "expected an ID Study Cards guest"
-        );
+        let state = guest.records().unwrap_or(Value::Null);
+        let is_study = state["app_id"] == "study";
+        let app_title = if is_study {
+            "Study Cards".to_owned()
+        } else {
+            state["app_id"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Universal App")
+                .to_owned()
+        };
+        let view_text = guest.view().unwrap_or_default();
         Ok(Self {
             guest,
             state,
+            is_study,
+            app_title,
+            view_text,
+            command_input: String::new(),
             front: String::new(),
             back: String::new(),
             transfer: String::new(),
@@ -48,13 +63,23 @@ impl Desk {
         if self.error.is_some() {
             return;
         }
-        match self
-            .guest
-            .update(command)
-            .and_then(|()| self.guest.records())
-        {
-            Ok(record) => self.state = record,
-            Err(e) => self.error = Some(format!("Guest stopped. Reopen to retry. {e}")),
+        if let Err(e) = self.guest.update(command) {
+            self.error = Some(format!("Guest stopped. Reopen to retry. {e}"));
+            return;
+        }
+        if self.is_study {
+            match self.guest.records() {
+                Ok(record) => self.state = record,
+                Err(e) => {
+                    self.error = Some(format!("Guest stopped. Reopen to retry. {e}"));
+                    return;
+                }
+            }
+        } else {
+            self.state = self.guest.records().unwrap_or(Value::Null);
+        }
+        if let Ok(view) = self.guest.view() {
+            self.view_text = view;
         }
     }
 
@@ -222,6 +247,82 @@ impl Desk {
         });
     }
 
+    fn universal_actions(&self) -> Vec<(String, String)> {
+        let mut actions = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        if let Ok(doc) = serde_json::from_str::<Value>(&self.view_text)
+            && let Some(items) = doc.get("actions").and_then(Value::as_array)
+        {
+            for item in items {
+                let Some(cmd) = item.get("action").and_then(Value::as_str) else {
+                    continue;
+                };
+                let cmd = cmd.trim();
+                if cmd.is_empty() || !seen.insert(cmd.to_owned()) {
+                    continue;
+                }
+                let label = item
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(cmd);
+                actions.push((label.to_owned(), cmd.to_owned()));
+            }
+        }
+        for (label, cmd) in [("Help", "help"), ("Reset", "reset")] {
+            if seen.insert(cmd.to_owned()) {
+                actions.push((label.to_owned(), cmd.to_owned()));
+            }
+        }
+        actions
+    }
+
+    fn universal(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(Color32::WHITE)
+            .inner_margin(16)
+            .corner_radius(10)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(
+                    RichText::new(if self.view_text.is_empty() {
+                        "(empty view)"
+                    } else {
+                        &self.view_text
+                    })
+                    .monospace()
+                    .color(INK),
+                );
+            });
+        ui.add_space(10.);
+        let actions = self.universal_actions();
+        ui.horizontal_wrapped(|ui| {
+            for (label, cmd) in actions {
+                if self.button(ui, &label, true, false) {
+                    self.action(&cmd);
+                }
+            }
+        });
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            let input_resp = ui.add(
+                egui::TextEdit::singleline(&mut self.command_input)
+                    .hint_text("Enter command…")
+                    .char_limit(2048)
+                    .desired_width(ui.available_width() - 108.),
+            );
+            let submitted =
+                input_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let clicked = self.button(ui, "Send", !self.command_input.trim().is_empty(), true);
+            if (submitted || clicked) && !self.command_input.trim().is_empty() {
+                let cmd = self.command_input.trim().to_owned();
+                self.command_input.clear();
+                self.action(&cmd);
+            }
+        });
+    }
+
     fn draw(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
             .frame(
@@ -232,13 +333,17 @@ impl Desk {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.label(RichText::new("Study Cards").size(30.).strong().color(INK));
+                    ui.label(RichText::new(&self.app_title).size(30.).strong().color(INK));
                     if let Some(e) = &self.error {
                         ui.colored_label(Color32::DARK_RED, e);
                         return;
                     }
-                    self.review(ui);
-                    self.compose(ui);
+                    if self.is_study {
+                        self.review(ui);
+                        self.compose(ui);
+                    } else {
+                        self.universal(ui);
+                    }
                 });
             });
     }
@@ -253,13 +358,14 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let path = args
         .next()
-        .context("usage: id-study-egui PATH/TO/study-web.wasm")?;
+        .context("usage: id-study-egui PATH/TO/app-web.wasm")?;
     ensure!(
         args.next().is_none(),
-        "expected exactly one Study Cards module path"
+        "expected exactly one WebAssembly guest module path"
     );
     let bytes = std::fs::read(path)?;
     let app = Desk::new(&bytes)?;
+    let window_title = format!("ID · {}", app.app_title);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([680., 760.])
@@ -267,7 +373,7 @@ fn main() -> Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "ID · Study Cards",
+        &window_title,
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());

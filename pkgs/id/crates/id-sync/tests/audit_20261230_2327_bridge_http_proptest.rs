@@ -44,17 +44,19 @@ fn arb_valid_record() -> impl Strategy<Value = RevocationRecord> {
         arb_reason(),
         0u64..2_000_000,
     )
-        .prop_map(|(record_id, subject, effective_from, span, reason, recorded_at)| {
-            let effective_until = span.map(|d| effective_from.saturating_add(d));
-            RevocationRecord {
-                record_id,
-                subject,
-                effective_from,
-                effective_until,
-                reason,
-                recorded_at,
-            }
-        })
+        .prop_map(
+            |(record_id, subject, effective_from, span, reason, recorded_at)| {
+                let effective_until = span.map(|d| effective_from.saturating_add(d));
+                RevocationRecord {
+                    record_id,
+                    subject,
+                    effective_from,
+                    effective_until,
+                    reason,
+                    recorded_at,
+                }
+            },
+        )
 }
 
 proptest! {

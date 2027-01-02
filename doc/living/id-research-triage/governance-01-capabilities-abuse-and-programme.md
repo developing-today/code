@@ -48,5 +48,5 @@
 
 ## Fleet Schedule & CI Cross-References
 
-- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 6 PM-stack process intervals L865–L936, 17 entries; Surface 4 GitHub Actions schedules L732–L844 verified 98/98 across 193 `.github/workflows/*.yml` files).
+- **Canonical fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 6 PM-stack process intervals L943–L1014, 17 entries; Surface 4 GitHub Actions schedules L801–L922 re-audited at `54139e24d12e`: 107/107 top-level `on.schedule` workflows registered across 202 `.github/workflows/*.yml` files, including `.github/workflows/tofu-cloudflare.yml`).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md).

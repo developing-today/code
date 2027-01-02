@@ -327,6 +327,11 @@ test("Combination 1: >1 MiB cartridge publish -> O(1) provenance graph -> SuperW
   const upstreamUrl = `https://github.com/r8-indie-studio/gba-mega-cart/tree/${commitSha}`;
   const licenseUrl = `https://github.com/r8-indie-studio/gba-mega-cart/blob/${commitSha}/LICENSE-MIT`;
   const mitText = "MIT License\n\nCopyright (c) 2026 R8 Indie Studio\nPermission is hereby granted, free of charge.\n";
+  // > 4096-byte NOTICE file genuinely exercises R2 GRAPH_BLOBS spillover beyond graph.mjs INLINE = 4096 (while staying << 1.1 MiB).
+  const noticeText =
+    "THIRD-PARTY NOTICES — Mega GBA Cartridge (R8 Indie Studio)\n\n" +
+    "This notice file exceeds the 4096-byte D1 inline blob threshold to exercise R2 GRAPH_BLOBS spillover.\n" +
+    "Attribution line: MIT License — Copyright (c) 2026 R8 Indie Studio.\n".repeat(80);
 
   const listing = {
     kind: "cartridge",
@@ -349,7 +354,10 @@ test("Combination 1: >1 MiB cartridge publish -> O(1) provenance graph -> SuperW
 
   const extraProvenance = {
     spdx: "MIT",
-    licenseFiles: [{ path: "LICENSE-MIT", text: mitText }],
+    licenseFiles: [
+      { path: "LICENSE-MIT", text: mitText },
+      { path: "NOTICE", text: noticeText },
+    ],
     repo: { fullName: "r8-indie-studio/gba-mega-cart" },
     commit: { sha: commitSha },
   };
@@ -435,9 +443,11 @@ test("Combination 1: >1 MiB cartridge publish -> O(1) provenance graph -> SuperW
     }
     assert.ok(graphIds.repoId && graphIds.githubRepoId && graphIds.commitId, "provenance must record repo/commit nodes");
 
-    // Verify real persistence in GRAPH D1 & GRAPH_BLOBS R2
+    // Verify real persistence in GRAPH D1 (objects + inline blobs) & GRAPH_BLOBS R2 (>4096-byte spillover)
     const objRows = (await graphDb.prepare("SELECT id, body FROM objects").all()).results;
     assert.ok(objRows.length > 0, "GRAPH D1 objects table must contain persisted provenance nodes");
+    const blobRows = (await graphDb.prepare("SELECT hash, size FROM blobs").all()).results;
+    assert.ok(blobRows.length > 0, "GRAPH D1 blobs table must contain persisted provenance blob metadata/inline blobs");
     const artifactRow = objRows.find((r) => r.id === graphIds.artifactId);
     assert.ok(artifactRow, "GRAPH D1 must contain the persisted artifact object");
     const allBlobTexts = [];
@@ -450,7 +460,7 @@ test("Combination 1: >1 MiB cartridge publish -> O(1) provenance graph -> SuperW
       combinedGraph.includes("id.r2-package-artifact/v1"),
       "Persisted >1 MiB provenance graph must use O(1) id.r2-package-artifact/v1 artifact descriptor",
     );
-    assert.ok(graphBlobs.store.size > 0, "GRAPH_BLOBS R2 must hold persisted provenance blobs");
+    assert.ok(graphBlobs.store.size > 0, "GRAPH_BLOBS R2 must hold >4096-byte spilled provenance blobs");
     // Ensure O(1) streaming: no blob in GRAPH_BLOBS should buffer the entire 1.1 MiB binary
     for (const entry of graphBlobs.store.values()) {
       assert.ok(

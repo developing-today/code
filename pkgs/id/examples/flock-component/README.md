@@ -96,7 +96,7 @@ qualification, including another independent component consumer.
 
 - **Bound Wasm guest ABI:** [`adapter.zig`](adapter.zig) wraps a `roc-web-wasm` guest conforming to [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md) (linear `memory` plus 14 `web_*` exports, `web_abi_version() -> 1`) inside the typed WIT world [`wit/world.wit`](wit/world.wit) (`id:flock/flight`), binding 8 imports (`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_restore`, `web_update`, `web_view`, `web_out_len`) and leaving `web_layout`, `web_records`, `web_wants`, `web_snapshot`, `web_error_ptr`, and `web_error_len` unused.
 - **Capability boundary:** No WASI or host I/O is exposed; runtime `wants` capability negotiation for full hosts is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
-- **Peer platform contracts:** Distinct from the 16-export [Plaza ABI v1](../roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`) and the 3-callback native `x64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
+- **Peer platform contracts:** Distinct from the 16-export [Plaza ABI v1](../roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`) and the 3-callback native `x64musl` and `arm64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
 
 ## Scheduled CI coverage
 

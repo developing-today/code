@@ -130,9 +130,9 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 ### Manifest (`app.toml`) Audit
 
-- **Run:** `20270102-020849z` (`2027-01-02T02:08:49Z` / `2027-01-01T20:08:49-06:00`)
+- **Run:** `20270102-055913z` (`2027-01-02T05:59:13Z` / `2027-01-01T23:59:13-06:00`)
 - **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
-- **Selection seed:** `Gemini|2027-01-02T02:08:49Z`
-- **Base SHA:** `48ab5513e714a3e143287cff52ca4dd0ce4b2b07`
-- **Parity:** `id = "holdem"`, `name = "Texas Hold'em"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `core/App.roc` (1442 lines, `31` col-0 `expect` checks at `L1162-1433`, `program` `L73-83`, `stdio_program` `L85-94`, `wants` `L158-159`, `layout` `L913`, `records` `L922-941` with `app_id: "holdem"` at `L924,941`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`, `program/build.sh:11`, `web/build.sh:11,18`, and `stdio/build.sh:9`; zero code drift.
+- **Selection seed:** `Gemini|2027-01-02T05:59:13Z`
+- **Base SHA:** `61955b4193261790a22f1ad4c5e2c2bf74ddd6a4`
+- **Parity:** `id = "holdem"`, `name = "Texas Hold'em"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`, `core/App.roc` (1442 lines, `31` col-0 `expect` checks at `L1162-1433`, `program` `L73-83`, `stdio_program` `L85-94`, `wants` `L158-159`, `layout` `L913`, `records` `L922-947` with `app_id: "holdem"` at `L924,941`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`, `program/build.sh:11`, `web/build.sh:11,18`, and `stdio/build.sh:9`; zero code drift.
 - **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

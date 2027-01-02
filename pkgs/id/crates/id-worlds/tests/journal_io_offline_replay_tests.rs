@@ -14,7 +14,8 @@ use id_worlds::world_store::{FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to
 use tempfile::tempdir;
 
 #[test]
-fn open_in_partition_rejects_invalid_jurisdiction_labels() -> Result<(), Box<dyn std::error::Error>> {
+fn open_in_partition_rejects_invalid_jurisdiction_labels() -> Result<(), Box<dyn std::error::Error>>
+{
     let dir = tempdir()?;
     let path = dir.path().join("journal.jsonl");
     let too_long = "a".repeat(64);

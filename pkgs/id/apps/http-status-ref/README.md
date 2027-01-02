@@ -78,6 +78,13 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `[platforms].wasm_bundle`                   | `web/http-status-ref-web.wasm`                                                                            | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=http-status-ref-web.wasm`)                                                                            |
 | `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                             | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:31-32` (`99` inline `expect` checks)                                                              |
 
+### Manifest (app.toml) Audit
+
+- **Audit run:** `2027-01-02T05:22:06Z` / `2027-01-01T23:22:06-06:00` (`base_sha` `096c3a694e8890db8014447e3d0e8cc46c235b59`; model: `Gemini (executing runtime exposes only the generic model name Gemini)`)
+- **Manifest (`app.toml`, parsed via `tomllib.loads`):** `id = "http-status-ref"`, `name = "HTTP Status & Header Reference"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/http-status-ref"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/http-status-ref-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source & entrypoint parity (`core/App.roc`, 1,137 lines):** `program` (`L17`, wrapped via `Panel.keep_status`), `stdio_program` (`L24`), `wants` (`L31-32`, `wants = |_model| "{}"`), `layout` (`L40-41`), `records` (`L55-56`), `app_id = "http-status-ref"` (`L177`), `snapshot` (`L560`), `restore` (`L629`), `99` inline `expect` checks. Platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) and standalone build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) all match.
+- **Drift status:** Zero manifest/source drift.
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

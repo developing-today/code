@@ -30,7 +30,7 @@ companions = []
 upstream_name = "TIC-80"
 tier = "clean-room-subset"
 guest_format = "TIC-80 binary cartridge (.tic, Lua script chunks only)"
-scope = "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Accepts one bank-zero CODE_ZIP Lua chunk up to 65535 expanded bytes. Rejects mixed code containers and non-Lua languages. Not an ID/Roc app platform."
+scope = "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, event-driven WebAudio tone synthesis). Accepts one bank-zero CODE_ZIP Lua chunk up to 65535 expanded bytes. Rejects mixed code containers and non-Lua languages. Not an ID app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -90,3 +90,7 @@ optional = ["input.pointer", "input.keyboard"]
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "full-entity-set-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:tic80:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

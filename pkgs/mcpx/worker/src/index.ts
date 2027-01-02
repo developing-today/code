@@ -149,6 +149,14 @@ import {
   type IdNavEnv,
 } from "./id-mcp";
 import { PM_SCOPES, PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, handlePmToolCall, isPmToolName } from "./pm-mcp";
+import {
+  AI_SCOPES,
+  AI_TOOL_DEFINITIONS,
+  AI_TOOL_REQUIRED_SCOPES,
+  handleAiToolCall,
+  isAiToolName,
+  type AiAdapterEnv,
+} from "./ai-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
 import { recordCommands } from "./command-log";
@@ -173,6 +181,7 @@ export interface Env
     CfEnv,
     TursoEnv,
     Omit<LaunchpadEnv, "OAUTH_KV">,
+    AiAdapterEnv,
     UpstreamEnvSecrets {
   BRIDGE_BASE: string;
   ACCESS_CLIENT_ID: string;
@@ -217,6 +226,7 @@ export const RESERVED_TOOL_PREFIXES = [
   "atlas.",
   "cf.",
   "git.",
+  "ai.",
 ] as const;
 
 function isReservedToolPrefix(normalizedName: string): boolean {
@@ -259,7 +269,7 @@ type BridgeToolsListResult =
     };
 
 interface ProviderStatus {
-  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso" | "pm";
+  provider: "bridge" | "fleet" | "launchpad" | "id" | "git-replica" | "atlas" | "cf" | "turso" | "pm" | "ai";
   status: "ok" | "degraded" | "unauthorized";
   error?: string;
   http_status?: number;
@@ -353,6 +363,11 @@ function tursoToolTarget(message: JsonRpcMessage): boolean {
 function pmToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
   return message.method === "tools/call" && isPmToolName(name);
+}
+
+function aiToolTarget(message: JsonRpcMessage): boolean {
+  const name = message.params?.name;
+  return message.method === "tools/call" && isAiToolName(name);
 }
 
 function filterAdapterSchemas(
@@ -778,10 +793,11 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     idNavGrant.capabilities.includes(ID_NAV_TOOL);
   const hasIdApi = !hasNsParam && (tokenScopes.has(ID_SCOPES.READ) || tokenScopes.has(ID_SCOPES.WRITE));
   const hasPm = !hasNsParam && PM_SCOPES.some((s) => tokenScopes.has(s));
+  const hasAi = AI_SCOPES.some((s) => tokenScopes.has(s));
   const hasAnyLaunchpad = hasLaunchpad || hasLaunchpadApi;
   const hasAnyId = hasIdNav || hasIdApi;
   const hasHostedNamespace =
-    hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm;
+    hasFleet || hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm || hasAi;
 
   let selector: FilterSelector | null = null;
   if (hasBridge || hasNsParam) {
@@ -819,6 +835,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
   const anyCfTarget = parsed ? parsed.messages.some(cfToolTarget) : false;
   const anyTursoTarget = parsed ? parsed.messages.some(tursoToolTarget) : false;
   const anyPmTarget = parsed ? parsed.messages.some(pmToolTarget) : false;
+  const anyAiTarget = parsed ? parsed.messages.some(aiToolTarget) : false;
 
   // Pure legacy bridge path (no local tool scope or targeted local tool).
   if (
@@ -830,7 +847,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     !anyAtlasTarget &&
     !anyCfTarget &&
     !anyTursoTarget &&
-    !anyPmTarget
+    !anyPmTarget &&
+    !anyAiTarget
   ) {
     if (!hasBridge) {
       return json(
@@ -973,6 +991,9 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       const pmSchemas = hasPm
         ? filterAdapterSchemas(PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
         : [];
+      const aiSchemas = hasAi
+        ? filterAdapterSchemas(AI_TOOL_DEFINITIONS, AI_TOOL_REQUIRED_SCOPES, tokenScopes, auth.token.capabilities)
+        : [];
       const hostedSchemas: McpToolSchema[] = [
         ...(fleetRes?.ok ? fleetRes.tools : []),
         ...(hasLaunchpad ? [LAUNCHPAD_CATALOG_SCHEMA] : []),
@@ -984,8 +1005,10 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         ...cfSchemas,
         ...tursoSchemas,
         ...pmSchemas,
+        ...aiSchemas,
       ];
-      const hasAnyAdapter = hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm;
+      const hasAnyAdapter =
+        hasAnyLaunchpad || hasAnyId || hasGitReplica || hasAtlas || hasCf || hasTurso || hasPm || hasAi;
 
       const buildFleetProviderStatus = (): ProviderStatus | null => {
         if (!hasFleet || !fleetRes) return null;
@@ -1006,6 +1029,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
         if (hasCf) providers.push({ provider: "cf", status: "ok" });
         if (hasTurso) providers.push({ provider: "turso", status: "ok" });
         if (hasPm) providers.push({ provider: "pm", status: "ok" });
+        if (hasAi) providers.push({ provider: "ai", status: "ok" });
       };
 
       if (!hasBridge) {
@@ -1348,6 +1372,24 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
           "pm",
           auth.token,
           PM_TOOL_DEFINITIONS,
+        );
+      }
+      if (aiToolTarget(msg)) {
+        const toolName = typeof msg.params?.["name"] === "string" ? msg.params["name"].trim() : "";
+        return dispatchOAuthAdapterCall(
+          msg,
+          toolName,
+          AI_TOOL_REQUIRED_SCOPES,
+          handleAiToolCall,
+          env,
+          tokenScopes,
+          auth.token.capabilities,
+          auth.token.client_id,
+          auth.source === "oauth" || auth.source === "machine_bearer",
+          scrub,
+          "ai",
+          auth.token,
+          AI_TOOL_DEFINITIONS,
         );
       }
       if (messageTargetsFleet(msg)) {

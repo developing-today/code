@@ -73,11 +73,11 @@
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (verified at `dad52fb9c065`: `Surface 9` OpenClaw gateway fleet trials L985–L1001 and `Surface 4` GitHub Actions schedules L732–L843, 98/98 exact match across 193 `.github/workflows/*.yml` files).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (re-audited at `b9c347955790`: `Surface 9` OpenClaw gateway fleet trials L1064–L1080 and `Surface 4` GitHub Actions schedules L801–L921, 106/107 top-level `on.schedule` workflows registered across 202 `.github/workflows/*.yml` files; `.github/workflows/tofu-cloudflare.yml` unregistered in Surface 4).
 
 Relevant scheduled workflows:
 
 - [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`)
 - [`id-check.yml`](../../../.github/workflows/id-check.yml) (`name: id`, cron `41 8 * * *`, `workflow_dispatch`)
-- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `pull_request`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`name: id docs`, `workflow_call`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
 - [`code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)

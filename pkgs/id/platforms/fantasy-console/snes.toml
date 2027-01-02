@@ -21,7 +21,7 @@ companions = []
 upstream_name = "Super Nintendo Entertainment System (SNES)"
 tier = "homebrew-subset"
 guest_format = "SNES LoROM homebrew cartridge (.sfc, .smc)"
-scope = "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1-BG4/OAM sprites/Mode 7 PPU + full 256-opcode SPC700/S-DSP 8-voice BRR ADPCM + Joypad1 core (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID app platform."
 
 [components.cpu]
 kind = "wdc65816"
@@ -81,3 +81,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 59659
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:snes:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

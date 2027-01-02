@@ -3,12 +3,8 @@ name: note-submission
 # Main-only CI policy (.github/ci-policy.md): push to main plus manual
 # dispatch; no PR-derived trigger.
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/note-submission/**"
-      - ".github/workflows/note-submission-pr.yml"
 
 permissions:
   contents: read

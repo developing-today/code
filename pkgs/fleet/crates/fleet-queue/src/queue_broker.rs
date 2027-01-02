@@ -64,6 +64,12 @@ struct State {
     /// slow GitHub pass skips instead of piling a second grant loop
     /// onto the same counters.
     coord_sweep_running: Mutex<bool>,
+    /// #36376 idle backoff for the reprioritize-sync retry poll:
+    /// (next due unix second, consecutive empty polls). The retry
+    /// used to run on EVERY broker dispatch (133k polls in 35h,
+    /// almost all empty); now an empty poll backs off exponentially
+    /// and a non-empty one re-arms immediately.
+    reprioritize_retry: Mutex<(u64, u32)>,
     /// The broker live overlay (#14715 store, #14716 wire):
     /// per-host, per-offer liveness reported over `/overlay-report`
     /// and served to selection over `/overlay`. Runtime state
@@ -1471,10 +1477,46 @@ fn sync_reprioritized(st: &State, t: &crate::turso_queue::TursoBackend, resp: &V
 /// Retry due sync intents before serving the next broker call. A
 /// retry uses the latest task row (if it still exists), so a newer
 /// reprioritize supersedes an older pending category cleanly.
+/// #36376: idle-backoff schedule for the reprioritize-sync retry
+/// poll — 30s after the first empty poll, doubling to a 5-minute
+/// cap. A poll that finds pending work resets the streak, so real
+/// sync latency is unchanged; only the empty polling collapses.
+fn reprioritize_retry_delay_secs(empty_streak: u32) -> u64 {
+    (30u64 << empty_streak.min(4)).min(300)
+}
+
 fn retry_reprioritize_sync(st: &State, t: &crate::turso_queue::TursoBackend) {
+    // Gate first: dispatch calls this on every verb, so the common
+    // path must be a mutex check, not a D1 query through the gateway.
+    let now = now_unix_seconds();
+    {
+        let mut gate = st
+            .reprioritize_retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if now < gate.0 {
+            return;
+        }
+        // Claim this slot before querying so concurrent dispatches
+        // do not all poll at once when the gate opens.
+        gate.0 = now + reprioritize_retry_delay_secs(gate.1);
+    }
     let Ok(rows) = t.query_objs("SELECT task_id FROM reprioritize_sync_outbox WHERE state = 'pending' AND available_at <= ? ORDER BY id LIMIT 20", &[
         crate::turso_queue::Arg::Text(crate::turso_queue::now_iso()),
     ], &[]) else { return };
+    {
+        let mut gate = st
+            .reprioritize_retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if rows.is_empty() {
+            gate.1 = gate.1.saturating_add(1);
+            gate.0 = now + reprioritize_retry_delay_secs(gate.1);
+        } else {
+            gate.1 = 0;
+            gate.0 = now;
+        }
+    }
     for r in rows {
         let id = r.get("task_id").and_then(Value::as_i64).unwrap_or(0);
         if let Ok(Some(row)) = crate::turso_queue::get_task(t, id) {
@@ -2069,6 +2111,7 @@ pub fn run() -> i32 {
         turso_pending: Mutex::new("starting".to_string()),
         trust_bundle_clients: Mutex::new(BTreeMap::new()),
         coord_sweep_running: Mutex::new(false),
+        reprioritize_retry: Mutex::new((0, 0)),
         live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
     });
 
@@ -2405,6 +2448,7 @@ mod tests {
             turso_pending: Mutex::new("test backend".to_string()),
             trust_bundle_clients: Mutex::new(BTreeMap::new()),
             coord_sweep_running: Mutex::new(false),
+            reprioritize_retry: Mutex::new((0, 0)),
             live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
         }
     }
@@ -4292,6 +4336,27 @@ mod reprioritize_sync_tests {
         // The retry runs ahead of serving, from the latest task row.
         assert!(SRC.contains("retry_reprioritize_sync(st, turso)"));
     }
+
+    #[test]
+    fn retry_poll_backs_off_when_idle_36376() {
+        // Oracle: empty polls back off 30s -> 5min cap; the gate is
+        // checked before the D1 query so dispatch stays cheap.
+        assert_eq!(super::reprioritize_retry_delay_secs(0), 30);
+        assert_eq!(super::reprioritize_retry_delay_secs(1), 60);
+        assert_eq!(super::reprioritize_retry_delay_secs(2), 120);
+        assert_eq!(super::reprioritize_retry_delay_secs(3), 240);
+        assert_eq!(super::reprioritize_retry_delay_secs(4), 300);
+        assert_eq!(super::reprioritize_retry_delay_secs(99), 300);
+        let retry = SRC
+            .split("fn retry_reprioritize_sync")
+            .nth(1)
+            .expect("retry fn exists");
+        // rustfmt splits the lock chain across lines; the field name
+        // alone still pins gate-before-query ordering.
+        let gate_at = retry.find("reprioritize_retry").expect("gate");
+        let query_at = retry.find("query_objs").expect("query");
+        assert!(gate_at < query_at, "idle gate precedes the D1 poll");
+    }
 }
 
 #[cfg(test)]
@@ -4378,6 +4443,7 @@ mod bt2_secrets_tls {
                 cross_signing: CrossSigningMode::Both,
                 not_before: ts(NB),
                 not_after: ts("2046-01-01T00:00:00Z"),
+                cross_not_after: None,
                 allow_legacy_root_strength: false,
                 private_store: None,
             },

@@ -726,3 +726,137 @@ fn stripped_preformatted_comments_do_not_change_semantic_source() {
     assert_eq!(duplicate(&annotated), 1);
     assert_eq!(duplicate(&reindented), 0);
 }
+
+#[test]
+fn lint_flags_raw_js_bypass_attempts_and_accepts_manifest_entry() {
+    let allowlisted = r#"<document version="1"><page title="Scores"><raw kind="js" src="/try/tables/table-enhance.mjs"></raw></page></document>"#;
+    let clean_report = lint(allowlisted, &standard_plans());
+    assert!(
+        clean_report
+            .diagnostics
+            .iter()
+            .all(|d| d.rule != id_render::tooling::RULE_RAW_JS_IMPURITY
+                && d.severity != Severity::Error),
+        "allowlisted manifest JS should lint cleanly: {clean_report:?}"
+    );
+
+    for bypass in [
+        r#"<document version="1"><page title="Bad"><raw kind="js" src="https://evil.example/?table-enhance.mjs"></raw></page></document>"#,
+        "<document version=\"1\"><page title=\"Bad\"><raw kind=\"js\">// id-safe-js: table-enhance.mjs\nalert(1)</raw></page></document>",
+        r#"<document version="1"><page title="Bad"><raw kind="html"><script>alert(1)</script></raw></page></document>"#,
+    ] {
+        let report = lint(bypass, &standard_plans());
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.rule == id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity == Severity::Warning
+            }),
+            "expected raw-js-impurity lint warning for {bypass}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn lint_flags_raw_html_event_handlers_and_dangerous_uris_without_false_positives() {
+    for payload in [
+        r#"<img src="x" onerror="alert(1)">"#,
+        r#"<svg onload="alert(1)">"#,
+        r#"<a href="javascript:alert(1)">click</a>"#,
+        r#"<a href="data:text/html,<script>alert(1)</script>">click</a>"#,
+        r#"<a href="  vbscript:msgbox(1)">click</a>"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="Bad"><raw kind="html">{payload}</raw></page></document>"#
+        );
+        let report = lint(&src, &standard_plans());
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.rule == id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity == Severity::Warning
+            }),
+            "expected raw-js-impurity lint warning for {payload}: {report:?}"
+        );
+    }
+
+    for benign in [
+        r#"<div class="card" data-option="one"><b>OK</b></div>"#,
+        r#"<form action="/submit"><button data-action="save">Go</button></form>"#,
+        r#"<p>action=1 button=2 onerror=3 in prose</p>"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="Clean"><raw kind="html">{benign}</raw></page></document>"#
+        );
+        let report = lint(&src, &standard_plans());
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .all(|d| d.rule != id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity != Severity::Error),
+            "benign raw html must not trigger false-positive raw-js-impurity for {benign}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn lint_flags_hardened_raw_html_xss_bypasses_without_false_positives() {
+    for payload in [
+        r#"<!--><img src="x" onerror="alert(1)">"#,
+        r#"<!---><svg onload="alert(1)">"#,
+        r#"<!-- x --!><img src="x" onerror="alert(1)">"#,
+        r#"<a href="&#00000000106;avascript:alert(1)">click</a>"#,
+        r#"<a href="&#x0000006a;avascript:alert(1)">click</a>"#,
+        r#"<iframe srcdoc="<iframe srcdoc='&lt;iframe srcdoc=&quot;&lt;p&gt;deep&lt;/p&gt;&quot;&gt;'>"></iframe>"#,
+        r#"<object data="data:image/svg+xml,<svg/>"></object>"#,
+        r#"<a href="data:application/xhtml+xml;base64,PHg+">x</a>"#,
+        r#"<meta http-equiv="refresh" content="0; url='javascript:alert(1)'">"#,
+        r#"<meta http-equiv="refresh" content="0; url=&quot;data:image/svg+xml,<svg/>&quot;">"#,
+        r#"<meta http-equiv="refresh" content=".5;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content=".;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0&comma;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0&period;5;javascript:alert(1)">"#,
+        r#"<iframe src="data:text/xml;base64,PHg6c2NyaXB0IHhtbG5zOng9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiPmFsZXJ0KDEpPC94OnNjcmlwdD4="></iframe>"#,
+        r#"<object data="data:application/xml;base64,PHg6c2NyaXB0IHhtbG5zOng9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGh0bWwiPmFsZXJ0KDEpPC94OnNjcmlwdD4="></object>"#,
+        r#"<meta http-equiv="refresh" content="0 javascript:alert(1)">"#,
+        "<meta http-equiv=\"refresh\" content=\"0\tjavascript:alert(1)\">",
+        r#"<meta http-equiv="refresh" content="0&NewLine;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content=".5 javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0..5;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="0.5.1;javascript:alert(1)">"#,
+        r#"<meta http-equiv="refresh" content="..5;javascript:alert(1)">"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="Bad"><raw kind="html">{payload}</raw></page></document>"#
+        );
+        let report = lint(&src, &standard_plans());
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.rule == id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity == Severity::Warning
+            }),
+            "expected raw-js-impurity lint warning for {payload}: {report:?}"
+        );
+    }
+
+    for benign in [
+        r#"<!-- normal comment --><p>Hello</p>"#,
+        r#"<img src="data:image/png;base64,iVBORw0KGgo=" alt="pixel">"#,
+        r#"<iframe srcdoc="<p>Safe</p>"></iframe>"#,
+        r#"<meta http-equiv="refresh" content="5; url='https://example.com'">"#,
+        r#"<meta http-equiv="refresh" content="0; https://example.com">"#,
+        r#"<meta name="description" content="0 items in cart">"#,
+    ] {
+        let src = format!(
+            r#"<document version="1"><page title="Clean"><raw kind="html">{benign}</raw></page></document>"#
+        );
+        let report = lint(&src, &standard_plans());
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .all(|d| d.rule != id_render::tooling::RULE_RAW_JS_IMPURITY
+                    && d.severity != Severity::Error),
+            "benign raw html must not trigger false-positive raw-js-impurity for {benign}: {report:?}"
+        );
+    }
+}

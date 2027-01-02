@@ -232,6 +232,14 @@ test.describe("Offline drafts", () => {
         )
         .toBe(true);
 
+      // This is the real main.ts failed-save path, not an injected notice.
+      const localNotice = page.locator("[data-id-draft-persistence-notice]");
+      await expect(localNotice).toHaveAttribute("role", "status");
+      await expect(localNotice).toHaveAttribute("aria-live", "polite");
+      await expect(localNotice).toHaveText(
+        "A local draft was saved in this browser, not synced to the server. Clearing site data can remove it.",
+      );
+
       // Back online: reopening the editor syncs the draft through the
       // store layer and clears the local record. The offline page is
       // closed first: its collab client still holds the typed steps
@@ -247,6 +255,7 @@ test.describe("Offline drafts", () => {
       await context.setOffline(false);
       await openEditor(reopened, filename);
       await expect.poll(() => readDraft(reopened, filename), { timeout: 20_000 }).toBeNull();
+      await expect(reopened.locator("[data-id-draft-persistence-notice]")).toHaveCount(0);
 
       // A fresh context holds no draft and no local editor state, so
       // the marker it renders came from the server: the sync landed.
@@ -255,6 +264,7 @@ test.describe("Offline drafts", () => {
         const freshPage = await fresh.newPage();
         await openEditor(freshPage, filename, false);
         await expect(freshPage.locator(".ProseMirror")).toContainText(marker, { timeout: 10_000 });
+        await expect(freshPage.locator("[data-id-draft-persistence-notice]")).toHaveCount(0);
       } finally {
         await fresh.close();
       }

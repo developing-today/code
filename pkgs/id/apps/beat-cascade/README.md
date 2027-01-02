@@ -45,15 +45,15 @@ Verified line-by-line at `08ae1f80aa2c` against [`app.toml`](app.toml), [`game/G
 
 ## Living Roc Host ABI Cross-Reference
 
-Beat Cascade targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `08ae1f80aa2c`:
+Beat Cascade targets the `roc-world`, `roc-web-wasm`, and `roc-stdio` host platforms under `pkgs/id/`, which implement the living Roc host ABI contracts audited at `25334fc817e1`:
 
-- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
 - **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).
 
 ## Manifest (`app.toml`) Audit
 
-Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (661 lines, 5 col-0 `expect` checks at `L624-656`, `program` `L34-44`, `stdio_program` `L46-51`, `wants` `L525-526`, `records` `L528-564`, `app_id` `L535,552`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers (`program/build.sh:10`, `web/build.sh:10`, `stdio/build.sh:10`) on `2027-01-02T02:56:35Z` (`2027-01-01T20:56:35-06:00`, `origin/main` `4203489600`, producer `Gemini`, seed `Gemini|2027-01-02T02:56:35Z`; 0 code drift):
+Line-by-line parity check of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) (661 lines, 5 col-0 `expect` checks at `L624-656`, `program` `L34-44`, `stdio_program` `L46-51`, `wants` `L525-526`, `records` `L528-564`, `app_id` `L535,552`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and build wrappers (`program/build.sh:10`, `web/build.sh:10`, `stdio/build.sh:10`) on `2027-01-02T11:02:32Z` (`2027-01-02T05:02:32-06:00`, `origin/main` `3dba1da61b`, producer `Gemini` [runtime exposes only generic name `Gemini`], seed `Gemini|2027-01-02T11:02:32Z`; 0 code drift; `compiled_by_producer: false`):
 
 | Manifest Key                                | Declared Value (`app.toml`)                     | Verified Source / Contract                                                                                          | Status |
 | ------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |

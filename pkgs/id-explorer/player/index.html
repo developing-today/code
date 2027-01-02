@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="./boards.css" />
     <link rel="stylesheet" href="./checklist.css" />
     <link rel="stylesheet" href="./vault.css" />
+    <link rel="stylesheet" href="./graph-explorer.css" />
     <link rel="stylesheet" href="./club/pair.css" />
     <script type="module" src="./player.mjs"></script>
   </head>
@@ -323,7 +324,28 @@
           <div id="third-party-notices-mount"></div>
         </details>
       </section>
-      <aside data-public-room></aside>
+      <button
+        type="button"
+        id="player-sidebar-reopen"
+        class="sidebar-reopen-btn"
+        aria-label="Open room sidebar"
+        aria-expanded="true"
+        hidden
+      >
+        Room ◂
+      </button>
+      <aside id="player-room-sidebar" data-public-room>
+        <button
+          type="button"
+          id="player-sidebar-close"
+          class="sidebar-close-btn"
+          aria-label="Close room sidebar"
+          aria-expanded="true"
+          title="Close sidebar"
+        >
+          ×
+        </button>
+      </aside>
     </main>
     <dialog
       class="game-gallery"

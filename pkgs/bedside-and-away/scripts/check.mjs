@@ -17,6 +17,10 @@ vm.runInContext(src,context);
 await new Promise(r=>setTimeout(r,20));
 assert.match(els['#app'].innerHTML,/Build a buying guide/);
 assert.match(els['#storebar'].innerHTML,/New store/);
+assert.match(els['#storebar'].innerHTML,/<small id="store-status" class="muted" role="status" aria-live="polite" aria-atomic="true"><\/small>/);
+const storeBarMarkup=els['#storebar'].innerHTML;
+vm.runInContext('showStores()',context);
+assert.equal(els['#storebar'].innerHTML,storeBarMarkup,'the store toolbar is built once and patched in place');
 assert.match(fs.readFileSync('public/index.html','utf8'),/id="modal" aria-labelledby="dialog-title"/);
 for (const title of ['First dialog','Second dialog']) {
   context.title=title;

@@ -56,6 +56,7 @@ import type { McpAuditStore } from "./mcp-audit-store.ts";
 import type { KvTenancyAuthority } from "./membership.ts";
 import type { HostsStore } from "./hosts.ts";
 import type { HostTelemetryStore } from "./host-telemetry-store.ts";
+import type { FleetParityStore } from "./fleet-parity-store.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
 import type { RehostClient } from "./rehost-client.ts";
 import type { SecretsStore } from "./secrets-door.ts";
@@ -198,6 +199,10 @@ export interface AuthDeps {
    * published fleet-feed projection. Absent → the feed door
    * fails closed with 503, like unconfigured auth. */
   feedStore?: FeedStore;
+  /** FEED_KV namespace for the atlas scheduler watchdog state
+   * (#37326/#37340); the public status route reads the aggregate
+   * record (counts and run ids only) from it. */
+  atlasSchedulerKv?: import("./feed-door.ts").FeedKvNamespaceLike;
   /** Fixed read-only Artificial Analysis registry projection from fleet-config D1. */
   ainventorySources?: AinventorySourcesStore;
   /** Hosted MCP GitHub App surface (#32235: F23, F24, F25). */
@@ -212,6 +217,8 @@ export interface AuthDeps {
   hostTelemetryStore?: HostTelemetryStore;
   /** PM-service private authority RPC binding for host-client authentication (P1-4). */
   pmManagedAuthority?: PmManagedAuthorityBinding;
+  /** Low-write D1/in-memory store for orgs cache & agent shortlist parity (P1-5). */
+  fleetParityStore?: FleetParityStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {

@@ -205,6 +205,27 @@ describe("file browser", () => {
     binding.dispose();
   });
 
+  it("records settled file searches for home ranking, but not show-deleted toggles", () => {
+    localStorage.removeItem("id_recent_searches_v1");
+    const load = vi.fn();
+    const unbind = bindFileSearch(load);
+    const input = document.querySelector<HTMLInputElement>("#file-search")!;
+    input.value = "rust notes";
+    input.dispatchEvent(new Event("input"));
+    // Nothing is recorded until the debounce settles.
+    expect(localStorage.getItem("id_recent_searches_v1")).toBeNull();
+    vi.advanceTimersByTime(300);
+    const stored = JSON.parse(localStorage.getItem("id_recent_searches_v1") ?? "[]");
+    expect(stored).toHaveLength(1);
+    expect(stored[0].query).toBe("rust notes");
+    expect(typeof stored[0].searchedAt).toBe("number");
+
+    document.querySelector<HTMLInputElement>("#show-deleted")!.dispatchEvent(new Event("change"));
+    expect(JSON.parse(localStorage.getItem("id_recent_searches_v1") ?? "[]")).toHaveLength(1);
+    unbind();
+    localStorage.removeItem("id_recent_searches_v1");
+  });
+
   it("applies a native sort form with current search and deleted state", () => {
     bindFileSearch(vi.fn());
     const form = document.querySelector("form")!;

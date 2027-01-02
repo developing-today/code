@@ -4,10 +4,26 @@ name: tofu-cloudflare
 #
 # Non-destructive OpenTofu validation, live import-inventory check, plan, and
 # guarded apply workflow for infra/cloudflare (#28198, #25899, #25896).
-# Triggers are workflow_call and workflow_dispatch ONLY; push delivery stays
-# owned by fleet-delivery.yml.
+# CI policy permits PR-derived triggers only for its named exceptions.
+# Branch validation is still available without production credentials via
+# workflow_dispatch/workflow_call with mode=validate and source_ref set to
+# the exact branch SHA. Main pushes touching this root continue to apply
+# against R2 remote state; the daily schedule runs drift detection
+# (import-check + plan). Credentials are still obtained only in the
+# existing non-validate steps; this change does not alter apply guards.
+#
+# See #37210: direct pull_request triggering was not a documented exception
+# and blocked the required policy check on unrelated PRs.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/cloudflare/**"
+      - ".github/workflows/tofu-cloudflare.yml"
+  schedule:
+    # Daily drift detection (UTC).
+    - cron: "23 9 * * *"
   workflow_call:
     inputs:
       source_ref:
@@ -85,9 +101,10 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
 
 concurrency:
-  group: tofu-cloudflare-${{ inputs.environment }}
+  group: tofu-cloudflare-${{ inputs.environment || 'production' }}
   cancel-in-progress: false
 
 env:
@@ -97,20 +114,33 @@ env:
 
 jobs:
   tofu-cloudflare:
-    name: "tofu-cloudflare (${{ inputs.environment }} / ${{ inputs.mode }})"
+    name: "tofu-cloudflare (${{ inputs.environment || 'production' }} / ${{ inputs.mode || github.event_name }})"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Validate workflow inputs and dispatch guards
         id: guards
         env:
-          INPUT_MODE: ${{ inputs.mode }}
-          INPUT_ENVIRONMENT: ${{ inputs.environment }}
-          INPUT_ALLOW_DESTROY: ${{ inputs.allow_destroy }}
-          INPUT_USE_REMOTE_BACKEND: ${{ inputs.use_remote_backend }}
+          INPUT_MODE: ${{ inputs.mode || '' }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment || 'production' }}
+          INPUT_ALLOW_DESTROY: ${{ inputs.allow_destroy || 'false' }}
+          INPUT_USE_REMOTE_BACKEND: ${{ inputs.use_remote_backend || 'false' }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          # Event-derived defaults: defensive PR = validate, push main = apply,
+          # schedule = drift (import-check). Explicit inputs win.
+          if [[ -z "${INPUT_MODE:-}" ]]; then
+            case "$EVENT_NAME" in
+              pull_request) INPUT_MODE=validate ;;
+              push) INPUT_MODE=apply ;;
+              schedule) INPUT_MODE=import-check ;;
+              *) INPUT_MODE=plan ;;
+            esac
+          fi
+          if [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "schedule" ]]; then
+            INPUT_USE_REMOTE_BACKEND=true
+          fi
           case "$INPUT_MODE" in
             validate|plan|import-check|apply) ;;
             *)
@@ -153,13 +183,13 @@ jobs:
       - name: Checkout requested ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
           fetch-depth: 1
 
       - name: Enforce production main-only guard
         id: refcheck
         env:
-          INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+          INPUT_SOURCE_REF: ${{ inputs.source_ref || github.sha }}
           INPUT_MODE: ${{ steps.guards.outputs.mode }}
           INPUT_ENVIRONMENT: ${{ steps.guards.outputs.environment }}
         run: |
@@ -187,6 +217,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile infra/cloudflare/import_inventory.py .github/scripts/check-tofu-plan-safe.py
           python3 -I infra/cloudflare/test_import_inventory.py -v
+          python3 -I infra/cloudflare/test_switchover.py -v
           bash .github/scripts/check-tofu-plan-safe.test.sh
 
       - name: Install OpenTofu (pinned, checksum-verified)
@@ -242,6 +273,52 @@ jobs:
           rm -f "$tmp"
           chmod +x "${bin_dir}/bws"
           echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Fetch Cloudflare credentials through the secrets door OIDC grant
+        if: steps.guards.outputs.mode != 'validate' && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=cloudflare.api-token-account-wide,cloudflare.account-id,cloudflare.r2-access-key-id,cloudflare.r2-secret-access-key,cloudflare.personal-api-token,cloudflare.personal-account-id")"
+          # NOTE: the lookup body must NOT be piped into `python3 -`:
+          # the heredoc owns stdin (it is the program), so a pipe is
+          # discarded and json.load(sys.stdin) reads EOF -- the empty-
+          # body JSONDecodeError in runs 53283666521/53284065499/
+          # 53285015641. Pass the body via the environment instead.
+          DOOR_LOOKUP="$lookup" python3 - <<'PYEOF'
+          import json, os, sys
+          data = json.loads(os.environ["DOOR_LOOKUP"])
+          # Door entries are {name, found, value?}: found=false carries no
+          # value key (secrets-door.ts handleActionsSecretsLookup), so
+          # .get() -- e["value"] KeyErrors on any name absent from the
+          # door store (cloudflare.account-id; runs 53285828640,
+          # 53287795605). This fix (#37229) was clobbered by 47dba4a78
+          # merging from a stale base; re-landing. Missing names fall
+          # through to the Fleet/BWS/repo-secret resolver below.
+          entries = {e["name"]: e.get("value", "") for e in data.get("entries", [])}
+          mapping = {
+              "cloudflare.api-token-account-wide": "DOOR_CF_API_TOKEN",
+              "cloudflare.account-id": "DOOR_CF_ACCOUNT_ID",
+              "cloudflare.r2-access-key-id": "DOOR_R2_ACCESS_KEY_ID",
+              "cloudflare.r2-secret-access-key": "DOOR_R2_SECRET_ACCESS_KEY",
+              # Dual-account (#37268): optional until #37263 lands;
+              # absent names stay empty and personal resources gate off.
+              "cloudflare.personal-api-token": "TF_VAR_personal_cloudflare_api_token",
+              "cloudflare.personal-account-id": "TF_VAR_personal_cloudflare_account_id",
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              for name, env_name in mapping.items():
+                  value = entries.get(name, "")
+                  if value:
+                      print(f"::add-mask::{value}")
+                      fh.write(f"{env_name}<<__EOF_SECRET__\n{value}\n__EOF_SECRET__\n")
+          present = sorted(n for n in mapping if entries.get(n))
+          missing = sorted(n for n in mapping if not entries.get(n))
+          print(f"Secrets door credential fetch: present={present} missing={missing} (names only, values masked).")
+          PYEOF
 
       - name: Resolve credentials (Fleet/BWS with repo-secret fallback)
         if: steps.guards.outputs.mode != 'validate'
@@ -300,12 +377,12 @@ jobs:
           }
 
           missing=""
-          resolve_secret "CLOUDFLARE_API_TOKEN" "cloudflare.api-token-account-wide" "${FALLBACK_CF_API_TOKEN:-}" || missing="$missing CLOUDFLARE_API_TOKEN"
-          resolve_secret "CLOUDFLARE_ACCOUNT_ID" "cloudflare.account-id" "${FALLBACK_CF_ACCOUNT_ID:-}" || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          resolve_secret "CLOUDFLARE_API_TOKEN" "cloudflare.api-token-account-wide" "${DOOR_CF_API_TOKEN:-${FALLBACK_CF_API_TOKEN:-}}" || missing="$missing CLOUDFLARE_API_TOKEN"
+          resolve_secret "CLOUDFLARE_ACCOUNT_ID" "cloudflare.account-id" "${DOOR_CF_ACCOUNT_ID:-${FALLBACK_CF_ACCOUNT_ID:-}}" || missing="$missing CLOUDFLARE_ACCOUNT_ID"
 
           if [[ "$NEED_R2" == "true" ]]; then
-            resolve_secret "AWS_ACCESS_KEY_ID" "cloudflare.r2-access-key-id" "${FALLBACK_R2_ACCESS_KEY_ID:-}" || missing="$missing R2_ACCESS_KEY_ID"
-            resolve_secret "AWS_SECRET_ACCESS_KEY" "cloudflare.r2-secret-access-key" "${FALLBACK_R2_SECRET_ACCESS_KEY:-}" || missing="$missing R2_SECRET_ACCESS_KEY"
+            resolve_secret "AWS_ACCESS_KEY_ID" "cloudflare.r2-access-key-id" "${DOOR_R2_ACCESS_KEY_ID:-${FALLBACK_R2_ACCESS_KEY_ID:-}}" || missing="$missing R2_ACCESS_KEY_ID"
+            resolve_secret "AWS_SECRET_ACCESS_KEY" "cloudflare.r2-secret-access-key" "${DOOR_R2_SECRET_ACCESS_KEY:-${FALLBACK_R2_SECRET_ACCESS_KEY:-}}" || missing="$missing R2_SECRET_ACCESS_KEY"
             if [[ -z "${TFSTATE_BUCKET:-}" ]]; then
               missing="$missing vars.CLOUDFLARE_TFSTATE_BUCKET"
             fi
@@ -446,7 +523,9 @@ jobs:
           dns_records = []
           rulesets = []
           zone_settings = []
+          zone_dnssec = []
           cert_packs = []
+          workers_routes = []
           for z in zones:
               zid = z["id"]
               for rec in probe_list(f"/zones/{zid}/dns_records"):
@@ -461,9 +540,16 @@ jobs:
                   if isinstance(st, dict):
                       st.setdefault("zone_id", zid)
                       zone_settings.append(st)
+              dnssec_res = probe_result(f"/zones/{zid}/dnssec", allow_404=True)
+              if isinstance(dnssec_res, dict):
+                  dnssec_res.setdefault("zone_id", zid)
+                  zone_dnssec.append(dnssec_res)
               for cp in probe_list(f"/zones/{zid}/ssl/certificate_packs", allow_404=True):
                   cp.setdefault("zone_id", zid)
                   cert_packs.append(cp)
+              for wr in probe_list(f"/zones/{zid}/workers/routes", allow_404=True):
+                  wr.setdefault("zone_id", zid)
+                  workers_routes.append(wr)
 
           r2_buckets = []
           r2_custom_domains = []
@@ -505,9 +591,11 @@ jobs:
               "dns_records": dns_records,
               "rulesets": rulesets,
               "zone_settings": zone_settings,
+              "zone_dnssec": zone_dnssec,
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
               "workers_custom_domains": workers_custom_domains,
+              "workers_routes": workers_routes,
               "certificate_packs": cert_packs,
               "permission_denied": permission_denied,
           }

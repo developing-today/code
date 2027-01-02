@@ -119,21 +119,53 @@ WorkspaceLine := {}.{
         }
     }
 
+    ## Storage result shared with tools that also have built-in presets.
+    ## Callers perform their own domain-empty check before saving.
+    save_named = |model, name, input, summary| match Workspace.save_preset(model.workspace, name, input, summary) {
+        Err(EmptyPresetName) => { ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." }
+        Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." }
+    }
+
+    ## Replay the exact saved input and retain the original model on failure.
+    ## Built-in selectors choose a different missing-name hint.
+    load_named = |model, name, replay, missing| match Workspace.load_preset(model.workspace, name) {
+        Err(PresetNotFound) => { ..model, ok: Bool.False, message: missing }
+        Ok(next_ws) => match replay({ ..model, workspace: next_ws }, next_ws.active.input) {
+            Ok(loaded) => { ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${name}\"." }
+            Err(BadState) => { ..model, ok: Bool.False, message: "Preset \"${name}\" contains invalid input." }
+        }
+    }
+
+    delete_named = |model, name| {
+        if name == "" {
+            { ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." }
+        } else {
+            match Workspace.delete_preset(model.workspace, name) {
+                Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset \"${name}\" not found." }
+                Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." }
+            }
+        }
+    }
+
+    presets = |model, words| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, message: "Use presets with no arguments." }
+        } else {
+            items = Workspace.list_presets(model.workspace)
+            msg = if List.is_empty(items) {
+                "No presets saved yet. Try preset save <name>."
+            } else {
+                formatted = List.map(items, |p| "${p.name} (${p.summary})")
+                "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
+            }
+            { ..model, ok: Bool.True, message: msg }
+        }
+    }
+
     apply = |model, words, app_id, hooks| {
         cmd = word(words, 0)
         if cmd == "presets" {
-            if List.len(words) != 1 {
-                Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
-            } else {
-                items = Workspace.list_presets(model.workspace)
-                msg = if List.is_empty(items) {
-                    "No presets saved yet. Try preset save <name>."
-                } else {
-                    formatted = List.map(items, |p| "${p.name} (${p.summary})")
-                    "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
-                }
-                Handled({ ..model, ok: Bool.True, message: msg })
-            }
+            Handled(presets(model, words))
         } else if cmd == "preset" {
             sub = word(words, 1)
             name = Str.join_with(List.drop_first(words, 2), " ")
@@ -142,32 +174,16 @@ WorkspaceLine := {}.{
                 if input == "" {
                     Handled({ ..model, ok: Bool.False, message: "Run a calculation before saving a preset." })
                 } else {
-                    match Workspace.save_preset(model.workspace, name, input, (hooks.summary)(model)) {
-                        Err(EmptyPresetName) => Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." })
-                        Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." })
-                    }
+                    Handled(save_named(model, name, input, (hooks.summary)(model)))
                 }
             } else if sub == "load" {
                 if name == "" {
                     Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset load <name>." })
                 } else {
-                    match Workspace.load_preset(model.workspace, name) {
-                        Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                        Ok(next_ws) => match (hooks.replay)({ ..model, workspace: next_ws }, next_ws.active.input) {
-                            Ok(loaded) => Handled({ ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${name}\"." })
-                            Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" contains invalid input." })
-                        }
-                    }
+                    Handled(load_named(model, name, hooks.replay, "Preset \"${name}\" not found."))
                 }
             } else if sub == "del" {
-                if name == "" {
-                    Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." })
-                } else {
-                    match Workspace.delete_preset(model.workspace, name) {
-                        Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                        Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." })
-                    }
-                }
+                Handled(delete_named(model, name))
             } else {
                 Handled({ ..model, ok: Bool.False, message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." })
             }

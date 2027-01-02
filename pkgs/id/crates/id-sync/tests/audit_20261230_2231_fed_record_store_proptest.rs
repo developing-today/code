@@ -113,8 +113,7 @@ fn arb_version_ref() -> impl Strategy<Value = VersionRef> {
 fn arb_report_status() -> impl Strategy<Value = ReportStatus> {
     prop_oneof![
         Just(ReportStatus::Open),
-        (any::<[u8; 32]>(), any::<u64>())
-            .prop_map(|(by, at)| ReportStatus::Resolved { by, at }),
+        (any::<[u8; 32]>(), any::<u64>()).prop_map(|(by, at)| ReportStatus::Resolved { by, at }),
         any::<[u8; 32]>().prop_map(|by| ReportStatus::Superseded { by }),
     ]
 }

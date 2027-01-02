@@ -46,4 +46,4 @@ python3 scripts/docs-check/check_books.py --book id --strict-no-baseline
 - [`id-events/src/lib.rs`](../../../pkgs/id/crates/id-events/src/lib.rs)
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-verified at `d47bdc503cb7`: `98/98` scheduled workflows matched across `193` workflows with `0` unregistered; [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) `17 7 * * *` is now registered)
-- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC)
+- Scheduled drift/docs verification workflows: [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC and `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`push` to `main`, `17 7 * * *` UTC, and `workflow_dispatch`)

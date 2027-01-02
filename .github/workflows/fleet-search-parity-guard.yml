@@ -14,15 +14,8 @@ name: fleet-search-parity-guard
 # divergences), and still by hand.
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/atlas-search/crates/atlas-search/src/**"
-      - "pkgs/fleet/crates/fleet-search/src/**"
-      - ".github/scripts/check-fleet-search-parity.sh"
-      - ".github/scripts/check-fleet-search-parity.test.sh"
-      - ".github/workflows/fleet-search-parity-guard.yml"
 permissions:
   contents: read
 

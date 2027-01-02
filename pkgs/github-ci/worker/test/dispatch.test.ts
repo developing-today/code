@@ -1,20 +1,24 @@
 // Tests for the #32397 sync-queue dispatcher (src/dispatch.ts).
 // Oracles:
-//   - #32234 / REPLICATION-OBSERVABILITY.md rollout step 6: queued
+//   - #32234 / REPLICATION-OBSERVABILITY.md rollout step 6 + P1-9: queued
 //     syncs dispatch unattended to github-backup-rehost-sync.yml
-//     with incremental=false (kept-open hold) and reconcile to
-//     synced only on a completed+success run for the dispatched
-//     generation.
-//   - sync_queue.ts transitions: failure goes through
-//     nextSyncStateOnFailure (bounded backoff, dead_letter at
-//     max_attempts); success is markSyncSuccessStmt (a generation
-//     that advanced mid-run returns to pending, not synced).
+//     with incremental=true (M3 conjunctive delta selection live on
+//     git.security.cab) and reconcile to synced only on a
+//     completed+success run for the dispatched generation.
+//   - sync_queue.ts transitions + P0-6 bounded dead_letter auto-recovery:
+//     failure goes through nextSyncStateOnFailure (bounded backoff,
+//     dead_letter at max_attempts); success is markSyncSuccessStmt (a
+//     generation that advanced mid-run returns to pending, not synced);
+//     dead_letter rows auto-probe once every 6 hours anchored on
+//     last_dispatched_at (immune to push webhooks bumping updated_at).
 // The Turso/D1 store is an in-memory fake behind the D1GW pipeline
 // shape; GitHub is a fetch stub keyed by URL. No network.
 
 import { describe, expect, it, beforeAll } from "vitest";
 import { configureTursoGateway, type D1Gateway, type TursoArg } from "../src/turso";
 import {
+  DEAD_LETTER_RECOVERY_COOLDOWN_MS,
+  isDeadLetterRecoveryDue,
   runSyncDispatch,
   parseGitHubAppConfig,
   REHOST_SYNC_WORKFLOW_FILE,
@@ -137,6 +141,13 @@ class FakeQueueDb {
         row.next_retry_at = argText(2);
         row.last_error = argText(3);
         row.updated_at = argText(4) ?? row.updated_at;
+      }
+      return [];
+    }
+    if (sql.includes("UPDATE github_rehost_sync_queue SET last_dispatched_at = ?")) {
+      const row = this.queue.get(argText(1) ?? "");
+      if (row) {
+        row.last_dispatched_at = argText(0);
       }
       return [];
     }
@@ -285,7 +296,7 @@ describe("sync-queue dispatcher (#32397)", () => {
     expect(sent.ref).toBe("main");
     expect(sent.inputs).toEqual({
       repo: "developing-today/code",
-      incremental: "false",
+      incremental: "true",
       include_pull_refs: "true",
       reason: "dispatcher:gen-7",
     });
@@ -465,5 +476,207 @@ describe("sync-queue dispatcher (#32397)", () => {
     expect(summary.waiting).toBe(1);
     expect(db.queue.get("developing-today/code")?.status).toBe("running");
     expect(db.dispatch.get("developing-today/code")?.run_id).toBe(9004);
+  });
+
+  it("skips a dead_letter row whose 6-hour recovery cooldown has not elapsed", async () => {
+    // Oracle: P0-6 bounded dead_letter auto-recovery — a dead_letter row with
+    // last_dispatched_at less than DEAD_LETTER_RECOVERY_COOLDOWN_MS (6h) ago
+    // must be skipped (revivedDeadLetter === 0, dispatched === 0).
+    const db = new FakeQueueDb();
+    db.seedQueue({
+      repo: "developing-today/code",
+      generation_seq: 42,
+      status: "dead_letter",
+      attempts: 5,
+      max_attempts: 5,
+      last_dispatched_at: new Date(NOW.getTime() - DEAD_LETTER_RECOVERY_COOLDOWN_MS + 60_000).toISOString(),
+      updated_at: NOW_ISO,
+    });
+    const gh = makeGitHubStub({});
+    const summary = await runSyncDispatch(makeEnv(db), { now: NOW, fetchFn: gh.fetchFn });
+    expect(summary).toMatchObject({ configured: true, dispatched: 0, revivedDeadLetter: 0, skipped: 1 });
+    expect(gh.calls.some((c) => c.url.endsWith("/dispatches"))).toBe(false);
+    expect(db.queue.get("developing-today/code")?.status).toBe("dead_letter");
+  });
+
+  it("dispatches a dead_letter row past 6h cooldown even when push webhooks recently bumped updated_at", async () => {
+    // Oracle: P0-6 webhook-starvation invariant — enqueueRehostSyncStmt() bumps
+    // updated_at on every push webhook while preserving dead_letter; anchoring
+    // recovery on last_dispatched_at ensures busy repos like developing-today/code
+    // still auto-probe after 6h with incremental="true" and dead-letter-recovery reason.
+    const db = new FakeQueueDb();
+    db.seedQueue({
+      repo: "developing-today/code",
+      generation_seq: 99,
+      status: "dead_letter",
+      attempts: 5,
+      max_attempts: 5,
+      last_dispatched_at: new Date(NOW.getTime() - DEAD_LETTER_RECOVERY_COOLDOWN_MS).toISOString(),
+      // Simulates a push webhook arriving 30 seconds before this cron tick.
+      updated_at: new Date(NOW.getTime() - 30_000).toISOString(),
+    });
+    const gh = makeGitHubStub({});
+    const summary = await runSyncDispatch(makeEnv(db), { now: NOW, fetchFn: gh.fetchFn });
+    expect(summary).toMatchObject({ configured: true, dispatched: 1, revivedDeadLetter: 1, failed: 0 });
+    const dispatch = gh.calls.find((c) => c.url.endsWith("/dispatches"));
+    expect(dispatch).toBeDefined();
+    const sent = JSON.parse(dispatch!.body) as { ref: string; inputs: Record<string, string> };
+    expect(sent.inputs).toEqual({
+      repo: "developing-today/code",
+      incremental: "true",
+      include_pull_refs: "true",
+      reason: "dispatcher:dead-letter-recovery:gen-99",
+    });
+    const row = db.queue.get("developing-today/code");
+    expect(row?.status).toBe("running");
+    expect(row?.last_dispatched_at).toBe(NOW_ISO);
+  });
+
+  it("returns a failed dead_letter recovery probe immediately to dead_letter with refreshed cooldown", async () => {
+    // Oracle: P0-6 self-bounding failure semantics — whether a recovery probe
+    // fails at dispatch time (HTTP 500) or during workflow reconciliation, the
+    // row returns directly to dead_letter with last_dispatched_at stamped to now
+    // so the next 5-minute cron tick does NOT thrash-retry it.
+    const db = new FakeQueueDb();
+    const sevenHoursAgo = new Date(NOW.getTime() - 7 * 3600_000).toISOString();
+    db.seedQueue({
+      repo: "developing-today/code",
+      generation_seq: 12,
+      status: "dead_letter",
+      attempts: 5,
+      max_attempts: 5,
+      last_dispatched_at: sevenHoursAgo,
+      updated_at: NOW_ISO,
+    });
+    const ghRefused = makeGitHubStub({ dispatchStatus: 500 });
+    const first = await runSyncDispatch(makeEnv(db), { now: NOW, fetchFn: ghRefused.fetchFn });
+    expect(first).toMatchObject({ dispatched: 0, revivedDeadLetter: 0, failed: 1 });
+    const afterRefusal = db.queue.get("developing-today/code");
+    expect(afterRefusal?.status).toBe("dead_letter");
+    expect(afterRefusal?.last_dispatched_at).toBe(NOW_ISO);
+    expect(afterRefusal?.attempts).toBe(6);
+
+    // Next 5-minute cron tick must skip it (cooldown refreshed).
+    const fiveMinLater = new Date(NOW.getTime() + 5 * 60_000);
+    const ghNext = makeGitHubStub({});
+    const second = await runSyncDispatch(makeEnv(db), { now: fiveMinLater, fetchFn: ghNext.fetchFn });
+    expect(second).toMatchObject({ dispatched: 0, revivedDeadLetter: 0, skipped: 1 });
+    expect(ghNext.calls.some((c) => c.url.endsWith("/dispatches"))).toBe(false);
+
+    // Also verify run-level failure after a dispatched recovery probe refreshes cooldown.
+    const sevenHoursAfter = new Date(NOW.getTime() + 7 * 3600_000);
+    const ghDispatchOk = makeGitHubStub({});
+    const third = await runSyncDispatch(makeEnv(db), { now: sevenHoursAfter, fetchFn: ghDispatchOk.fetchFn });
+    expect(third).toMatchObject({ dispatched: 1, revivedDeadLetter: 1 });
+    const runFailTime = new Date(sevenHoursAfter.getTime() + 10 * 60_000);
+    const ghRunFailed = makeGitHubStub({
+      runs: [
+        {
+          id: 9500,
+          status: "completed",
+          conclusion: "failure",
+          created_at: new Date(sevenHoursAfter.getTime() + 15_000).toISOString(),
+        },
+      ],
+    });
+    const fourth = await runSyncDispatch(makeEnv(db), { now: runFailTime, fetchFn: ghRunFailed.fetchFn });
+    expect(fourth).toMatchObject({ failed: 1 });
+    expect(db.queue.get("developing-today/code")?.status).toBe("dead_letter");
+    expect(db.queue.get("developing-today/code")?.last_dispatched_at).toBe("2026-12-26T19:10:00Z");
+
+    const fiveMinAfterFail = new Date(runFailTime.getTime() + 5 * 60_000);
+    const ghPostFail = makeGitHubStub({});
+    const fifth = await runSyncDispatch(makeEnv(db), { now: fiveMinAfterFail, fetchFn: ghPostFail.fetchFn });
+    expect(fifth).toMatchObject({ dispatched: 0, revivedDeadLetter: 0, skipped: 1 });
+  });
+
+  it("clears dead_letter and resets attempts to 0 when a recovery probe succeeds", async () => {
+    // Oracle: sync_queue.ts markSyncSuccessStmt contract — a completed+success
+    // recovery probe clears dead_letter, resets attempts to 0 and last_error to
+    // null, and transitions to synced (when generation matches).
+    const db = new FakeQueueDb();
+    db.seedQueue({
+      repo: "developing-today/code",
+      generation_seq: 15,
+      status: "dead_letter",
+      attempts: 5,
+      max_attempts: 5,
+      last_error: "prior Cloudflare 1010",
+      last_dispatched_at: new Date(NOW.getTime() - 8 * 3600_000).toISOString(),
+      updated_at: NOW_ISO,
+    });
+    const ghDispatch = makeGitHubStub({});
+    const dispatched = await runSyncDispatch(makeEnv(db), { now: NOW, fetchFn: ghDispatch.fetchFn });
+    expect(dispatched).toMatchObject({ dispatched: 1, revivedDeadLetter: 1 });
+
+    const reconcileTime = new Date(NOW.getTime() + 10 * 60_000);
+    const ghSuccess = makeGitHubStub({
+      runs: [
+        {
+          id: 9600,
+          status: "completed",
+          conclusion: "success",
+          created_at: new Date(NOW.getTime() + 20_000).toISOString(),
+        },
+      ],
+    });
+    const reconciled = await runSyncDispatch(makeEnv(db), { now: reconcileTime, fetchFn: ghSuccess.fetchFn });
+    expect(reconciled).toMatchObject({ reconciledSynced: 1, failed: 0 });
+    const row = db.queue.get("developing-today/code");
+    expect(row?.status).toBe("synced");
+    expect(row?.attempts).toBe(0);
+    expect(row?.last_error).toBeNull();
+    expect(row?.dirty_refs_json).toBe("[]");
+    expect(db.dispatch.has("developing-today/code")).toBe(false);
+  });
+
+  it("fails safe on malformed, missing, or future dead_letter timestamps without thrashing", async () => {
+    // Oracle: P0-6 fail-safe timestamp handling — malformed/NaN/empty or future
+    // anchor timestamps must never trigger recovery dispatches.
+    const db = new FakeQueueDb();
+    db.seedQueue({
+      repo: "developing-today/code",
+      status: "dead_letter",
+      attempts: 5,
+      last_dispatched_at: "not-a-timestamp",
+      updated_at: "2020-01-01T00:00:00Z",
+    });
+    db.seedQueue({
+      repo: "developing-today/fleet",
+      status: "dead_letter",
+      attempts: 5,
+      last_dispatched_at: null,
+      updated_at: "",
+    });
+    db.seedQueue({
+      repo: "developing-today-forks/opencode",
+      status: "dead_letter",
+      attempts: 5,
+      last_dispatched_at: new Date(NOW.getTime() + 3600_000).toISOString(),
+      updated_at: NOW_ISO,
+    });
+    const gh = makeGitHubStub({});
+    const summary = await runSyncDispatch(makeEnv(db), { now: NOW, fetchFn: gh.fetchFn });
+    expect(summary).toMatchObject({ dispatched: 0, revivedDeadLetter: 0, skipped: 3 });
+    expect(gh.calls.some((c) => c.url.endsWith("/dispatches"))).toBe(false);
+    expect(
+      isDeadLetterRecoveryDue(
+        {
+          repo: "developing-today/code",
+          generation_seq: 1,
+          dirty_refs: ["*"],
+          status: "dead_letter",
+          attempts: 5,
+          max_attempts: 5,
+          next_retry_at: null,
+          last_error: null,
+          last_dispatched_at: "not-a-date",
+          last_synced_at: null,
+          source_provenance: null,
+          updated_at: "2020-01-01T00:00:00Z",
+        },
+        NOW.getTime(),
+      ),
+    ).toBe(false);
   });
 });

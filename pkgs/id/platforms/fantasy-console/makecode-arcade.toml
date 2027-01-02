@@ -23,7 +23,7 @@ companions = []
 upstream_name = "MakeCode Arcade"
 tier = "clean-room-subset"
 guest_format = "Offline Arcade Block Simulator bundle (.mkcd, schema id.arcade-bundle/v1)"
-scope = "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, event-driven WebAudio tone synthesis); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID/Roc app platform."
+scope = "Clean-room strictly offline JSON bundle subset (id.arcade-bundle/v1, 160x120 16-color, event-driven WebAudio tone synthesis); not affiliated with Microsoft/MakeCode and does not execute TypeScript, UF2, or PNG carts. Not an ID app platform."
 
 [components.vm]
 kind = "structured-block-vm"
@@ -76,3 +76,7 @@ optional = ["audio.tone"]
 class = "ecs-frame-locked"
 frame_rate_hz = 30
 iteration = "bounded-command-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:makecode-arcade:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

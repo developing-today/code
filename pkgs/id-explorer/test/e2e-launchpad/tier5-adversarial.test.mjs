@@ -576,13 +576,13 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
     const out = superCatalog(inputs);
     const byId = new Map(out.map((item) => [item.id, item]));
 
-    // Round 6 intentionally filters non-game kinds (cartridge-machine, fixture-subset) from Super Warehouse cabinets,
-    // while super/cabinet.mjs resolvePrimaryGenre still maps them deterministically.
-    assert.equal(byId.get("machine-singular"), undefined);
+    // Round 8 Finding #19B admits 'cartridge-machine' VM hosts into Super Warehouse cabinets with primaryGenre 'programming',
+    // while non-game 'fixture-subset' entries remain filtered and super/cabinet.mjs resolvePrimaryGenre still maps them deterministically.
+    assert.equal(byId.get("machine-singular")?.primaryGenre, "programming");
     assert.equal(resolvePrimaryGenre(inputs[0]), "programming");
     assert.equal(byId.get("fixture-singular"), undefined);
     assert.equal(resolvePrimaryGenre(inputs[1]), "simulation");
-    assert.equal(byId.get("kind-only-machine"), undefined);
+    assert.equal(byId.get("kind-only-machine")?.primaryGenre, "programming");
     assert.equal(byId.get("empty-pg")?.primaryGenre, "puzzle");
     assert.equal(byId.get("ws-pg")?.primaryGenre, "calculator");
     assert.equal(byId.get("null-pg")?.primaryGenre, "strategy");

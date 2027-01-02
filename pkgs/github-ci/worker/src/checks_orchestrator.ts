@@ -1,6 +1,6 @@
 /**
- * GitHub App check-run orchestrator with Blacksmith-first runner placement
- * and automatic GitHub-hosted fallback.
+ * GitHub App check-run orchestrator with GitHub-hosted-only new dispatch
+ * and legacy Blacksmith reconciliation/fallback.
  *
  * Reuses the fleet GitHub App (5612056) installation-token helpers from
  * src/dispatch.ts so endpoint/app wiring stays single-point config.
@@ -13,12 +13,12 @@
  *      developing-today/code@main, and persists tracking state in
  *      fleet-queue (github_app_check_runs).
  *   2. reconcileCheckOnWorkflowRun(): on completed workflow_run webhooks,
- *      triggers automatic Blacksmith -> GitHub-hosted fallback on
+ *      reconciles historical Blacksmith runs with GitHub-hosted fallback on
  *      startup_failure (once), otherwise inspects run jobs and PATCHes the
  *      Check Run green/red with a concise failure summary.
  *   3. runCheckReconcilerSweep(): runs on the 5-minute cron to link missing
- *      workflow_run_ids, trigger automatic Blacksmith -> GitHub-hosted
- *      fallback when a Blacksmith run stays queued past
+ *      workflow_run_ids, trigger historical Blacksmith -> GitHub-hosted
+ *      fallback when a pre-existing Blacksmith run stays queued past
  *      CHECK_BLACKSMITH_FALLBACK_MS (default 5 min), and finish Check Runs
  *      if a completion webhook was missed.
  *   4. reportManualCheckRun(): lets manually dispatched
@@ -152,12 +152,10 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
 }
 
 export function selectRunner(_repo: string, _requested?: string | null): RunnerProvider {
-  // Keep accepting older callers while fleet-check-orchestrator.yml exposes
-  // only auto/github. Historical Blacksmith records still reconcile below.
-  // Disabled Blacksmith selection (#34917):
-  // const norm = (requested ?? "").trim().toLowerCase();
-  // if (norm === "blacksmith" || norm === "github") return norm;
-  // if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) return "blacksmith";
+  // Drew reaffirmed Blacksmith is disabled on 2027-01-02 at 07:24 CT. Normalize all new
+  // ingress, including explicit legacy Blacksmith requests, to GitHub.
+  // Existing Blacksmith ledger records still reconcile and may only
+  // fall back to GitHub; no new Blacksmith workflow can be dispatched.
   return "github";
 }
 
@@ -888,18 +886,48 @@ export async function runCheckReconcilerSweep(
       const dispatchedAtMs = Date.parse(rec.dispatched_at);
       const ageMs = Number.isFinite(dispatchedAtMs) ? nowMs - dispatchedAtMs : 0;
       const runStatus = matched && typeof matched.status === "string" ? matched.status : "queued";
-      if (rec.runner === "blacksmith" && rec.fallback_used === 0 && runStatus === "queued" && ageMs >= thresholdMs) {
-        await triggerFallback(
-          env,
-          rec,
-          `Blacksmith run remained queued for ${Math.round(ageMs / 60_000)}m (threshold ${Math.round(thresholdMs / 60_000)}m); falling back automatically.`,
-          workflowToken,
-          repoToken,
-          fetchFn,
-          nowIso,
-        );
-        summary.fallbacks++;
-        continue;
+      if (rec.runner === "blacksmith" && rec.fallback_used === 0 && ageMs >= thresholdMs) {
+        let shouldFallback = runStatus === "queued";
+        if (!shouldFallback && runStatus === "in_progress" && matched && typeof matched.id === "number") {
+          try {
+            const { status: jobsStatus, body: jobsBody } = await ghJson(
+              workflowToken,
+              `https://api.github.com/repos/${CHECK_ORCHESTRATOR_WORKFLOW_REPO}/actions/runs/${matched.id}/jobs?per_page=30`,
+              fetchFn,
+            );
+            if (jobsStatus === 200 && Array.isArray((jobsBody as { jobs?: unknown })?.jobs)) {
+              const jobs = (jobsBody as { jobs: Record<string, unknown>[] }).jobs;
+              const downstream = jobs.filter((j) => {
+                const name = typeof j.name === "string" ? j.name : "";
+                return name !== "resolve" && !name.startsWith("resolve ");
+              });
+              const anyDownstreamStarted = downstream.some(
+                (j) => j.status === "in_progress" || j.status === "completed",
+              );
+              if (
+                !anyDownstreamStarted &&
+                (downstream.length === 0 || downstream.some((j) => j.status === "queued" || j.status === "waiting"))
+              ) {
+                shouldFallback = true;
+              }
+            }
+          } catch {
+            // Fail safely if the jobs API fetch fails; leave the run waiting.
+          }
+        }
+        if (shouldFallback) {
+          await triggerFallback(
+            env,
+            rec,
+            `Blacksmith run remained queued for ${Math.round(ageMs / 60_000)}m (threshold ${Math.round(thresholdMs / 60_000)}m); falling back automatically.`,
+            workflowToken,
+            repoToken,
+            fetchFn,
+            nowIso,
+          );
+          summary.fallbacks++;
+          continue;
+        }
       }
       summary.waiting++;
     } catch (e) {

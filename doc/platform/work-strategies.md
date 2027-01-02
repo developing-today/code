@@ -254,3 +254,7 @@ declared fleet/repo state — generate the expected results from the model and c
 of hand-writing expected outputs case by case.
 
 Example-based tests stay fine for smoke coverage; they do not replace PBT/MBT where those fit.
+
+## Related Governance
+
+- Recurring fleet scheduler surfaces (Muse cron, systemd timers, GitHub Actions, PM-stack intervals, and Cloudflare Workers) are inventoried in [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md).

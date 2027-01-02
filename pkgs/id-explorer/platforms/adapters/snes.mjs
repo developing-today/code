@@ -22,6 +22,8 @@ import {
   deepFreeze,
   defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const SNES_WIDTH = 256;
@@ -56,7 +58,7 @@ export const SNES_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "SNES LoROM homebrew cartridge (.sfc, .smc)",
     scope:
-      "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + SPC700 IPL/S-DSP 8-voice BRR ADPCM + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1-BG4/OAM sprites/Mode 7 PPU + full 256-opcode SPC700/S-DSP 8-voice BRR ADPCM + Joypad1 core (128 KiB WRAM, 64 KiB VRAM, 64 KiB ARAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/snes.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/snes.mjs",
@@ -912,6 +914,12 @@ export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

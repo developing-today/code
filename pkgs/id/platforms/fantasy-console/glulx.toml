@@ -23,7 +23,7 @@ companions = []
 upstream_name = "Glulx"
 tier = "clean-room-subset"
 guest_format = "Glulx story / Blorb archive (.ulx, .gblorb, .blb)"
-scope = "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID/Roc app platform."
+scope = "Clean-room 32-bit Glulx v2/v3 bytecode interpreter with default-deny mediated Glk text-buffer subset (line input, text output, gestalt, select, exit; file/sound/external Glk selectors denied). Not an ID app platform."
 
 [components.cpu]
 kind = "story-vm"
@@ -66,3 +66,7 @@ optional = ["storage.snapshot"]
 [performance]
 class = "ecs-turn-based"
 iteration = "bounded-instruction-budget-per-turn"
+
+[leaderboard]
+canonical_board_id = "system:glulx:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

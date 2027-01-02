@@ -17,18 +17,21 @@ December 2026 brought two major inflection points for AT Protocol ([AT Protocol 
 Holmgren's audit draws a sharp boundary between ATProto's symmetric/hash primitives and its elliptic-curve surfaces ([Post-Quantum Atproto](https://atproto.com/blog/post-quantum-atproto)):
 
 ### Unaffected (Considered Post-Quantum Secure)
+
 - **SHA-256** hashes across content addressing and protocol structures.
 - **Merkle Search Tree (MST)** used for public broadcast repositories.
 - **LtHash** homomorphic cryptographic commitment used for Spaces repositories.
 - **HMAC-SHA256 / HKDF-SHA256** used to authenticate Spaces repositories.
 
 ### Elliptic-Curve Surfaces Requiring Migration (No RSA Used)
+
 - **ECDSA signatures** on public broadcast repository commits.
 - **ECDSA signatures** on `did:plc` operations.
 - **ECDSA signatures** on OAuth credentials, service auth tokens, and Spaces credentials.
 - **ECDH** used to establish a shared secret for Spaces repository HMACs.
 
 ### Store-Now-Decrypt-Later (SNDL) Threat Model Distinction
+
 - **Protocol layer:** ATProto carries **no protocol-level ciphertext**; ECDH is used only to derive shared secrets for HMAC authentication rather than payload encryption, so ATProto itself is not exposed to SNDL decryption at the protocol layer ([Post-Quantum Atproto](https://atproto.com/blog/post-quantum-atproto), [Daniel Holmgren clarification](https://bsky.app/profile/dholms.xyz?ref=atprotocol.dev)).
 - **Transport layer (immediate priority):** Because ATProto relies on HTTPS/TLS for transport confidentiality, Bluesky is upgrading its infrastructure to hybrid post-quantum TLS key exchange (**`X25519MLKEM768`**) and urging all Atmosphere service operators to do the same ahead of the **March 15, 2027** Chrome P-256 CA distrust cutoff ([Post-Quantum Atproto](https://atproto.com/blog/post-quantum-atproto)).
 

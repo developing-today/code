@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 import { SHELL_APPS, isCurrentPath, mountShell, shouldMountShell, syncStateLabel } from "../community/shell.mjs";
@@ -25,7 +26,10 @@ async function makeWorker(t, fixtures = new Map(), { passThroughStarter = false 
             b.onResolve({ filter: /^\.\/starter$/ }, () => ({ path: "starter-stub", namespace: "stub" }));
             b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
               contents:
-                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); }",
+                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); } " +
+                // The shell-only fixture must never retrieve cartridge bytes.
+                // Production resolver tests use the real starter module.
+                "export async function fetchPinnedVendoredRomBytes() { throw new Error('Unexpected vendored ROM fetch in shell fixture'); }",
               loader: "js",
             }));
           },
@@ -33,6 +37,7 @@ async function makeWorker(t, fixtures = new Map(), { passThroughStarter = false 
       ]
     : [];
   const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
     entryPoints: ["src/public.ts"],
     format: "esm",
     bundle: true,
@@ -553,6 +558,7 @@ test("oracle: community/shell.mjs handles sync states safely via textContent and
 
 test("oracle: POST /try/store/auth forwards sec-fetch-site verbatim (never fabricated) through public.ts to real identity.mjs link-approve-same-machine gate", async (t) => {
   const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
     entryPoints: ["src/public.ts"],
     format: "esm",
     bundle: true,
@@ -671,7 +677,7 @@ test("oracle (R5-M6 i3): data-discuss-app omits target=_blank on non-localOnly r
   assert.throws(() => discussionURL("forum", sampleId, true));
   assert.equal(
     conversationURL("forum", sampleId, true),
-    "/try/player/?app=phpbb&room=forum&thread=" + encodeURIComponent(sampleId),
+    "/try/player/?app=forums&room=forum&thread=" + encodeURIComponent(sampleId),
   );
   assert.equal(
     conversationURL("general", sampleId, false),

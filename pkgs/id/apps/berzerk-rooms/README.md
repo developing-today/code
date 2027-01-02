@@ -16,7 +16,7 @@ Every robot you get rid of earns 50 points, leaving a room with no robots left a
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `wasm_bundle = "web/berzerk-rooms-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"` and not paused (26 inline `expect` checks in `game/Game.roc`).
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"` and not paused (27 inline `expect` checks in `game/Game.roc`).
 
 From the repository root (remote CI is the supported verification path):
 
@@ -42,7 +42,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/stdio/build.sh
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native
-  `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
+  `x64musl` and `arm64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
   driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:401` calls
@@ -50,5 +50,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/stdio/build.sh
   subscribing to `time.tick:250` while active, matching `purity = "impure"` and
   `permissions = ["time.tick"]` in `app.toml` under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (26 inline `expect` checks in `game/Game.roc`, including `wants` assertions
-  at lines 540 and 556).
+  (27 inline `expect` checks in `game/Game.roc`, including `wants` assertions
+  at lines 543 and 559).
+
+### Manifest (app.toml) Audit
+
+- **Audit run:** `2027-01-02T03:56:22Z` / `2027-01-01T21:56:22-06:00` (`base_sha` `1d0b47d2e32e6f6cc71358217880fc37e88d284f`; model: `Gemini (executing runtime exposes only the generic model name Gemini)`)
+- **Manifest (`app.toml`, parsed via `tomllib.loads`):** `id = "berzerk-rooms"`, `name = "Berzerk Rooms"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/berzerk-rooms"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/berzerk-rooms-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Source & entrypoint parity (`game/Game.roc`, 572 lines):** `program` (`L54`), `wants` (`L400-401`, `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`), `layout` (`L454-455`), `records` (`L457-462`, `"app_id":"berzerk-rooms"`), `snapshot` (`L478-479`, `BR1`), `restore` (`L481-482`), `27` inline `expect` checks (including `wants` assertions at `L543` and `L559`). Platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc` with `Inspect.stdio(Game.program)`) and zero-arg Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) all match.
+- **Drift status:** Zero manifest/source drift; fixed stale README `expect` count (`26` -> `27`) and `wants` assertion line refs (`540`/`556` -> `543`/`559`).

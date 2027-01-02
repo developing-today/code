@@ -822,6 +822,24 @@ impl Wants {
     }
 }
 
+/// An unrecognized field in a `wants` document.
+///
+/// `path` is a JSON Pointer. The pointer identifies the exact field; `key`
+/// retains its unescaped spelling for a useful warning message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WantsDiagnostic {
+    /// JSON Pointer to the unrecognized field, such as `/requests/0/arg`.
+    pub path: String,
+    /// Unrecognized field name, before JSON Pointer escaping.
+    pub key: String,
+}
+
+impl std::fmt::Display for WantsDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown wants key {:?} at {}", self.key, self.path)
+    }
+}
+
 /// Parse and bound a `wants` document.
 ///
 /// # Errors
@@ -829,6 +847,28 @@ impl Wants {
 /// Anything outside the schema or its bounds. The caller treats that as a
 /// program failure, like invalid records.
 pub fn parse_wants(text: &str) -> Result<Wants> {
+    parse_wants_internal(text, false).map(|(wants, _)| wants)
+}
+
+/// Parse and bound a `wants` document while reporting unrecognized fields.
+///
+/// The returned diagnostics are warnings, not parse failures. This opt-in
+/// entry point is intended for development and CI validation; production
+/// callers can keep using [`parse_wants`] to preserve the existing behavior.
+/// Paths use JSON Pointer escaping (RFC 6901), for example
+/// `/requests/0/arg`.
+///
+/// # Errors
+///
+/// Returns the same schema, size, and duplicate-key errors as [`parse_wants`].
+pub fn parse_wants_with_diagnostics(text: &str) -> Result<(Wants, Vec<WantsDiagnostic>)> {
+    parse_wants_internal(text, true)
+}
+
+fn parse_wants_internal(
+    text: &str,
+    collect_diagnostics: bool,
+) -> Result<(Wants, Vec<WantsDiagnostic>)> {
     ensure!(
         text.len() <= MAX_WANTS_BYTES,
         "wants exceeds {MAX_WANTS_BYTES} bytes"
@@ -839,6 +879,11 @@ pub fn parse_wants(text: &str) -> Result<Wants> {
     let value: serde_json::Value = id_core::json_unique::parse_json_without_duplicate_keys(text)
         .context("wants is not JSON")?;
     let object = value.as_object().context("wants must be a JSON object")?;
+    let diagnostics = if collect_diagnostics {
+        collect_unknown_wants_keys(object)
+    } else {
+        Vec::new()
+    };
     if let Some(version) = object.get("v") {
         ensure!(
             version.as_u64() == Some(WANTS_VERSION),
@@ -946,7 +991,52 @@ pub fn parse_wants(text: &str) -> Result<Wants> {
         loc_watches <= MAX_LOC_WATCHES,
         "at most {MAX_LOC_WATCHES} location watches"
     );
-    Ok(wants)
+    Ok((wants, diagnostics))
+}
+
+fn collect_unknown_wants_keys(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<WantsDiagnostic> {
+    fn append_unknown_fields(
+        object: &serde_json::Map<String, serde_json::Value>,
+        known: &[&str],
+        parent_path: &str,
+        diagnostics: &mut Vec<WantsDiagnostic>,
+    ) {
+        for key in object.keys().filter(|key| !known.contains(&key.as_str())) {
+            let pointer_key = key.replace('~', "~0").replace('/', "~1");
+            diagnostics.push(WantsDiagnostic {
+                path: format!("{parent_path}/{pointer_key}"),
+                key: key.clone(),
+            });
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    append_unknown_fields(
+        object,
+        &["v", "subscribe", "requests"],
+        "",
+        &mut diagnostics,
+    );
+    if let Some(requests) = object.get("requests").and_then(serde_json::Value::as_array) {
+        for (index, request) in requests.iter().enumerate() {
+            if let Some(request) = request.as_object() {
+                append_unknown_fields(
+                    request,
+                    &["id", "cap", "args"],
+                    &format!("/requests/{index}"),
+                    &mut diagnostics,
+                );
+            }
+        }
+    }
+    diagnostics.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.key.cmp(&right.key))
+    });
+    diagnostics
 }
 
 /// The event delivered for a finished request.
@@ -1213,6 +1303,17 @@ pub fn is_sensor_cap(cap: &str) -> bool {
             cap,
             "speech.transcribe" | "speech.capture" | "layout.inspect.background"
         )
+}
+
+/// Whether `cap` requires an explicit, non-wildcard grant before use.
+///
+/// Sensor capabilities ([`is_sensor_cap`]) and `terminal.direct`
+/// (`WANTS_PROTOCOL.md` §6.3) are excluded from wildcard (`"*"`) expansion and
+/// `grant_on_use` silent minting: any ungranted use fails closed with
+/// [`CapError::consent_required`].
+#[must_use]
+pub fn requires_explicit_grant(cap: &str) -> bool {
+    is_sensor_cap(cap) || cap == "terminal.direct"
 }
 
 /// Where a location reading came from (#2341). The source is part of
@@ -1570,8 +1671,9 @@ pub struct CapUsage {
 /// asked for.
 ///
 /// A use is allowed only when the capability is allowed **and** granted. `*` in
-/// the grant set counts as every allowed name — except sensor caps
-/// ([#2341](is_sensor_cap)), which a wildcard never reaches.
+/// the grant set counts as every allowed name — except capabilities that
+/// require an explicit grant ([`requires_explicit_grant`]: sensor caps #2341
+/// and `terminal.direct` §6.3), which a wildcard never reaches.
 #[derive(Clone, Debug)]
 pub struct CapLedger {
     granted: BTreeSet<String>,
@@ -1620,11 +1722,13 @@ impl CapLedger {
     }
 
     /// Whether `cap` is allowed and granted (`*` grants everything
-    /// allowed except sensor caps, which need an explicit grant).
+    /// allowed except capabilities matching [`requires_explicit_grant`],
+    /// which always need an explicit grant).
     #[must_use]
     pub fn is_granted(&self, cap: &str) -> bool {
         self.allowed.contains(cap)
-            && (self.granted.contains(cap) || (self.granted.contains("*") && !is_sensor_cap(cap)))
+            && (self.granted.contains(cap)
+                || (self.granted.contains("*") && !requires_explicit_grant(cap)))
     }
 
     /// Record one use of `cap` and decide it.
@@ -1658,15 +1762,17 @@ impl CapLedger {
             entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::actor_denied());
         }
-        if self.granted.contains(cap) || (self.granted.contains("*") && !is_sensor_cap(cap)) {
+        if self.granted.contains(cap)
+            || (self.granted.contains("*") && !requires_explicit_grant(cap))
+        {
             entry.allowed = entry.allowed.saturating_add(1);
             return Decision::Allow;
         }
-        if is_sensor_cap(cap) {
-            // Sensor caps and microphone input are per-use: neither a
-            // wildcard grant nor grant-on-use reaches them, so an
-            // ungranted use is a consent refusal — never a silently
-            // minted durable grant.
+        if requires_explicit_grant(cap) {
+            // Sensor caps, microphone input, and `terminal.direct` require
+            // explicit consent: neither a wildcard grant nor grant-on-use
+            // reaches them, so an ungranted use is a consent refusal — never
+            // a silently minted durable grant.
             entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::consent_required());
         }
@@ -1695,18 +1801,19 @@ impl CapLedger {
     #[must_use]
     pub fn effective(&self) -> BTreeSet<String> {
         if self.granted.contains("*") {
-            // The wildcard expands to every allowed name except sensor
-            // caps (#2341); explicitly granted sensor caps still count.
+            // The wildcard expands to every allowed name except capabilities
+            // requiring an explicit grant (sensor caps #2341 and
+            // `terminal.direct` §6.3); explicitly granted names still count.
             let mut effective: BTreeSet<String> = self
                 .allowed
                 .iter()
-                .filter(|name| !is_sensor_cap(name.as_str()))
+                .filter(|name| !requires_explicit_grant(name.as_str()))
                 .cloned()
                 .collect();
             effective.extend(
                 self.granted
                     .intersection(&self.allowed)
-                    .filter(|name| is_sensor_cap(name.as_str()))
+                    .filter(|name| requires_explicit_grant(name.as_str()))
                     .cloned(),
             );
             return effective;
@@ -2679,6 +2786,21 @@ mod tests {
             ]
             .into_iter()
             .chain(CONSOLE_REQUESTS)
+            .chain([
+                "graph.get",
+                "graph.query",
+                "hints.suggest",
+                "activity.recent",
+                "search.atlas",
+                "boards",
+                "chat",
+                "feed",
+                "issues",
+                "media",
+                "notes",
+                "terminal.sandboxed",
+                "terminal.direct",
+            ])
             .collect::<Vec<_>>(),
             "registry retains the catalog names and order"
         );
@@ -2768,6 +2890,18 @@ mod tests {
             "clipboard.write",
             "fs.sandbox.read",
             "fs.sandbox.write",
+            "graph.get",
+            "graph.query",
+            "hints.suggest",
+            "activity.recent",
+            "search.atlas",
+            "boards",
+            "chat",
+            "feed",
+            "issues",
+            "media",
+            "notes",
+            "terminal.direct",
             CLIENT_FILE_READ_NAME,
             CLIENT_NOTIFY_NAME,
         ]);
@@ -3538,5 +3672,75 @@ mod tests {
         gou_ledger.usage.insert("time.now".to_owned(), max_usage);
         assert_eq!(gou_ledger.decide("time.now"), Decision::AllowAndGrant);
         assert_eq!(gou_ledger.usage()["time.now"], max_usage);
+    }
+
+    #[test]
+    fn terminal_direct_requires_explicit_grant_and_never_mints_or_expands_wildcard() {
+        // `is_sensor_cap` stays strictly the 5 locked sensor caps, while
+        // `requires_explicit_grant` adds `terminal.direct`.
+        assert!(!is_sensor_cap("terminal.direct"));
+        assert!(requires_explicit_grant("terminal.direct"));
+        assert!(requires_explicit_grant("loc.position"));
+        assert!(!requires_explicit_grant("terminal.sandboxed"));
+        assert!(!default_ceiling_names().contains("terminal.direct"));
+
+        let ceiling = names(&["terminal.direct"]);
+
+        // 1. Wildcard `*` only (with grant_on_use=false and grant_on_use=true):
+        //    never authorizes, never appears in effective(), never mints.
+        for grant_on_use in [false, true] {
+            let mut ledger = CapLedger::new(names(&["*"]), grant_on_use);
+            ledger.set_allowed(ceiling.clone());
+            assert!(!ledger.is_granted("terminal.direct"));
+            assert!(!ledger.effective().contains("terminal.direct"));
+            assert_eq!(
+                ledger.decide_for("terminal.direct", true),
+                Decision::Deny(CapError::consent_required())
+            );
+            assert_eq!(ledger.granted(), &names(&["*"]));
+            assert_eq!(
+                ledger.usage().get("terminal.direct"),
+                Some(&CapUsage {
+                    allowed: 0,
+                    denied: 1,
+                })
+            );
+        }
+
+        // 2. Empty granted set with grant_on_use=true:
+        //    fails closed with consent_required, never mints, records denied usage.
+        let mut gou_ledger = CapLedger::new(BTreeSet::new(), true);
+        gou_ledger.set_allowed(ceiling.clone());
+        assert!(!gou_ledger.is_granted("terminal.direct"));
+        assert!(gou_ledger.effective().is_empty());
+        assert_eq!(
+            gou_ledger.decide_for("terminal.direct", true),
+            Decision::Deny(CapError::consent_required())
+        );
+        assert!(gou_ledger.granted().is_empty());
+        assert!(gou_ledger.effective().is_empty());
+        assert_eq!(
+            gou_ledger.usage().get("terminal.direct"),
+            Some(&CapUsage {
+                allowed: 0,
+                denied: 1,
+            })
+        );
+
+        // 3. Explicit grant in ceiling succeeds (both standalone and alongside `*`).
+        for grant_set in [names(&["terminal.direct"]), names(&["*", "terminal.direct"])] {
+            let mut explicit = CapLedger::new(grant_set, false);
+            explicit.set_allowed(ceiling.clone());
+            assert!(explicit.is_granted("terminal.direct"));
+            assert!(explicit.effective().contains("terminal.direct"));
+            assert_eq!(explicit.decide_for("terminal.direct", true), Decision::Allow);
+            assert_eq!(
+                explicit.usage().get("terminal.direct"),
+                Some(&CapUsage {
+                    allowed: 1,
+                    denied: 0,
+                })
+            );
+        }
     }
 }

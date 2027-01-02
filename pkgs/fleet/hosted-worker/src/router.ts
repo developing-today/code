@@ -27,9 +27,11 @@ import { assertCallerTenancy, authenticate, authorizeRoute, type AuthDeps, type 
 import { buildCapabilitiesDocument } from "./capabilities.ts";
 import { FailClosed } from "./errors.ts";
 import { buildHealthDocument, versionAnswer } from "./health.ts";
+import { readAtlasSchedulerStatus } from "./atlas-scheduler.ts";
 import { routes as bridgeRoutes } from "./routes/bridge.ts";
 import { DECISIONS_ROUTES as decisionsRoutes } from "./routes/decisions.ts";
 import { routes as feedRoutes } from "./routes/feed.ts";
+import { routes as fleetParityRoutes } from "./routes/fleet-parity.ts";
 import { routes as gitHttpRoutes } from "./routes/git-http.ts";
 import { routes as hostsRoutes } from "./routes/hosts.ts";
 import { routes as actionsExecRoutes } from "./routes/actions-exec.ts";
@@ -81,6 +83,24 @@ const META_ROUTES: RouteDef[] = [
     handler: (_req, _ctx, deps) => json(versionAnswer(deps.config)),
   },
   {
+    // Atlas scheduler watchdog read-back (#37326/#37340): the last
+    // tick's per-loop outcomes (counts and run ids only, no config
+    // values), public like /health so a silent scheduler is
+    // diagnosable from outside. Absent record answers honestly
+    // instead of inventing a state.
+    method: "GET",
+    path: "/v1/atlas-scheduler/status",
+    door: null,
+    public: true,
+    handler: async (_req, _ctx, deps) => {
+      if (!deps.atlasSchedulerKv) {
+        return json({ status: "unbound", loops: [] });
+      }
+      const report = await readAtlasSchedulerStatus(deps.atlasSchedulerKv);
+      return json(report ?? { status: "no_tick_recorded", loops: [] });
+    },
+  },
+  {
     method: "GET",
     path: "/capabilities",
     door: null,
@@ -107,6 +127,7 @@ export const ROUTES: RouteDef[] = [
   ...mcpToolsRoutes,
   ...gitHttpRoutes,
   ...hostsRoutes,
+  ...fleetParityRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {

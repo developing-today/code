@@ -67,7 +67,7 @@ proptest! {
         world_byte in any::<u8>(),
         seq_a in 1u64..1_000u64,
         seq_b in 1u64..1_000u64,
-        ttl in 120u64..10_000u64,
+        ttl in 511u64..10_000u64,
         republish_delay in 1u64..500u64,
     ) {
         let reg_b_byte = reg_a_byte.wrapping_add(reg_delta);

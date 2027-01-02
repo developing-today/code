@@ -5901,6 +5901,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "id",
+ "id-caps",
  "id-wire",
  "id-worlds",
  "iroh",
@@ -5953,6 +5954,7 @@ dependencies = [
  "bevy",
  "id",
  "id-core",
+ "id-render",
  "id-worlds",
  "iroh",
  "iroh-blobs",
@@ -10494,13 +10496,13 @@ dependencies = [
 
 [[package]]
 name = "rpassword"
-version = "7.5.5"
+version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+checksum = "31faf93cc417e2ac862450bc241c6ec2453ad2e35cf3a6721e5fd5617ef6de8f"
 dependencies = [
  "libc",
  "rtoolbox",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -10569,9 +10571,9 @@ dependencies = [
 
 [[package]]
 name = "russh"
-version = "0.66.2"
+version = "0.67.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25af06e8bdcf60aef54e1aae1f26aa586eabdd7692c5167e15f7d5906c9963ec"
+checksum = "40833aaf5f9a97e05238fc541e7439389c61588b5b9249bc74bf93e13821b50f"
 dependencies = [
  "aes 0.9.4",
  "aws-lc-rs",
@@ -10600,6 +10602,7 @@ dependencies = [
  "hmac 0.13.0",
  "inout 0.2.6",
  "keccak",
+ "libc",
  "log",
  "md5",
  "ml-kem",

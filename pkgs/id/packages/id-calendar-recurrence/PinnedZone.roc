@@ -60,6 +60,13 @@ PinnedZone := {}.{
     au_dst : DstRule
     au_dst = { save: 60, smon: 10, sweek: 1, sday: 6, stime: 120, emon: 4, eweek: 1, eday: 6, etime: 180 }
 
+    ## Lord Howe since 2008: first Sunday of October 02:00 standard to
+    ## first Sunday of April 02:00 daylight, with a 30-minute saving.
+    ## IANA 2025b australasia, rules LH and zone Australia/Lord_Howe:
+    ## https://data.iana.org/time-zones/tzdb-2025b/australasia
+    lh_dst : DstRule
+    lh_dst = { save: 30, smon: 10, sweek: 1, sday: 6, stime: 120, emon: 4, eweek: 1, eday: 6, etime: 120 }
+
     ## New Zealand since 2008: last Sunday of September 02:00 to first Sunday of
     ## April 03:00.
     nz_dst : DstRule
@@ -172,6 +179,7 @@ PinnedZone := {}.{
         east("Australia/Sydney", 600, 2008, au_dst),
         east("Australia/Melbourne", 600, 2008, au_dst),
         east("Australia/Hobart", 600, 2008, au_dst),
+        east("Australia/Lord_Howe", 630, 2008, lh_dst),
         east("Pacific/Auckland", 720, 2008, nz_dst),
     ]
 

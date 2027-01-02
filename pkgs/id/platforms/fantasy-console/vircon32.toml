@@ -26,7 +26,7 @@ companions = []
 upstream_name = "Vircon32"
 tier = "clean-room-subset"
 guest_format = "Clean-room V32-CART subset binary (.v32)"
-scope = "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, event-driven WebAudio tone synthesis) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform."
+scope = "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, event-driven WebAudio tone synthesis) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID app platform."
 
 [components.cpu]
 kind = "register-vm"
@@ -91,3 +91,7 @@ optional = ["audio.tone", "storage.memory-card"]
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "bounded-instruction-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:vircon32:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

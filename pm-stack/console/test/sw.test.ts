@@ -446,6 +446,7 @@ test("installed, the worker has the app's own files, and one it cannot fetch doe
     "/console/icon.svg",
     "/console/look.css",
     "/console/look.js",
+    "/console/mark-orange.png",
     "/console/outbox.js",
     "/console/pages/components.js",
     "/console/pages/index.js",
@@ -749,6 +750,16 @@ test("a typeface is kept when it is first used, and shown from that copy with no
   // One never asked for is not there to show: the page falls back to
   // the device's own typeface.
   await expect(w.get("/console/fonts/lexend.woff2").given).rejects.toThrow("Failed to fetch");
+  // Same for optional PNG colorway marks (kept: "used" in files.json, matched by APP_FILE).
+  w.state.net = served;
+  const mark = "/console/mark-green.png";
+  expect(w.caches.kept()).not.toContain(mark);
+  const firstMark = w.get(mark);
+  expect(await (await firstMark.given)?.text()).toBe(`the file ${mark}`);
+  await firstMark.settled();
+  expect(w.caches.kept()).toContain(mark);
+  w.state.net = down;
+  expect(await (await w.get(mark).given)?.text()).toBe(`the file ${mark}`);
 });
 
 test("what is under /console and is not one of the app's files is left to the browser", async () => {
@@ -787,6 +798,7 @@ test("asked to forget, the worker drops what the app read and keeps the app itse
     "/console/icon.svg",
     "/console/look.css",
     "/console/look.js",
+    "/console/mark-orange.png",
     "/console/outbox.js",
     "/console/pages/components.js",
     "/console/pages/index.js",

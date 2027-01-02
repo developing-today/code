@@ -8,15 +8,15 @@ console changes.
 
 Around the site, the app uses what only an installed app has:
 
-| What                 | How it is used                                                                                                                                                    | Code                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Home-screen widget   | In progress, queued next, needs me, unread instructions, and the task being worked on. Each number opens its screen                                               | `StatusWidget`, `Fleet`               |
-| Dictation            | Long-press the icon and choose Dictate, or tap the "Ask the fleet" quick-settings tile: the words land in the Ask box                                             | `DictateActivity`, `AskTileService`   |
-| Unified search       | Pull down the shade and tap the Search tile: one box over Atlas, the Atlas Ledger, Drive and GitHub, answered by the search door                                  | `SearchActivity`, `SearchTileService` |
-| Share and selection  | Share text from any app, or select text and choose "Ask the fleet": it lands in the Ask box. An enroll command lands in provisioning on the Agents screen instead | `ShareActivity`, `Links`              |
-| Long-press shortcuts | Dictate, Ask, Needs me, Now, Messages. They move the open app to that screen and do not reload it                                                                 | `OpenActivity`, `res/xml/shortcuts`   |
-| Notifications        | The site's notifications arrive as the app's own, with its mark in the status bar; the app asks for the permission itself                                         | the helper library's activities       |
-| Links                | `https://pm.security.cab/...` links open in the app                                                                                                               | `PmLauncherActivity`                  |
+| What                 | How it is used                                                                                                                                                                                                                                                  | Code                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Home-screen widget   | In progress, queued next, needs me, unread instructions, and the task being worked on. Each number opens its screen                                                                                                                                             | `StatusWidget`, `Fleet`               |
+| Dictation            | Long-press the icon and choose Dictate, or tap the "Ask the fleet" quick-settings tile: the words land in the Ask box                                                                                                                                           | `DictateActivity`, `AskTileService`   |
+| Unified search       | Pull down the shade and tap the Search tile: one box over Atlas, the Atlas Ledger, Drive and GitHub, answered by the search door                                                                                                                                | `SearchActivity`, `SearchTileService` |
+| Share and selection  | Share text from any app, or select text and choose "Ask the fleet": it lands in the Ask box. An enroll command lands in provisioning on the Agents screen instead                                                                                               | `ShareActivity`, `Links`              |
+| Long-press shortcuts | Dictate, Ask, Needs me, Now, Icon color and updates, Messages (in that order: launchers show only the first four or five). The first four and Messages move the open app to that screen and do not reload it; Icon color and updates opens the app's own screen | `OpenActivity`, `res/xml/shortcuts`   |
+| Notifications        | The site's notifications arrive as the app's own, with its mark in the status bar; the app asks for the permission itself                                                                                                                                       | the helper library's activities       |
+| Links                | `https://pm.security.cab/...` links open in the app                                                                                                                                                                                                             | `PmLauncherActivity`                  |
 
 Words handed to the site (shared, selected or dictated) travel after the
 `#` of the address, which a browser never sends to a server; they sit in
@@ -151,6 +151,20 @@ only). What that is, in order:
    it kept at Cloudflare when the laptop is away.
 
 The page says which it is. Later builds install over it.
+
+### Checking for an update
+
+**More → This app → App update** (the bottom of the More screen) shows
+the installed version, the newest available version, and whether an
+update is waiting, with a **Check for updates now** button that asks
+GitHub afresh rather than reading a cached answer; a failed check says
+why on the card. The app tells the page its own version when it opens
+it (`appVersion`/`appCode` in the address, from `PmLauncherActivity`),
+so a build from before that reporting says so plainly there instead of
+guessing. The same check, with the icon-colour picker, is the app's own
+**Icon color and updates** screen: long-press the icon, or tap the link
+of that name on More (an intent address — a bare `pmconsole://` link is
+silently dropped inside the Trusted Web Activity).
 
 The native parts are checked by compiling the build and reading its
 merged manifest; site-settings shortcut capacity has a JVM regression test.

@@ -27,7 +27,7 @@ cp "$id/examples/roc-web-wasm/platform.roc" "$web/"
 cp "$id/examples/roc-web-wasm/host/"{build.zig,build.zig.zon} "$web/host/"
 cp -R "$id/examples/roc-web-wasm/host/src" "$web/host/"
 cp "$id/examples/roc-world/"*.roc "$tree/examples/roc-world/"
-for pkg in id-app-kit id-foundation id-portions id-utility-kit; do
+for pkg in id-app-kit id-app-primitives id-foundation id-json id-portions id-utility-kit; do
   mkdir "$tree/packages/$pkg"
   cp "$id/packages/$pkg/"*.roc "$tree/packages/$pkg/"
 done

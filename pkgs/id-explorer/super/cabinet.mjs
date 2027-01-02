@@ -213,6 +213,219 @@ export function resolveCabinetImageChain(game,origin){
   return out
 }
 
+export function resolveCabinetMediaTiers(game,originOrDesiredPx,maybeDesiredPx){
+  let origin,desiredPx
+  if(typeof originOrDesiredPx==='number'){
+    desiredPx=originOrDesiredPx
+  }else if(originOrDesiredPx&&typeof originOrDesiredPx==='object'){
+    origin=originOrDesiredPx.origin
+    desiredPx=originOrDesiredPx.desiredPx
+  }else{
+    origin=originOrDesiredPx
+    desiredPx=typeof maybeDesiredPx==='number'?maybeDesiredPx:undefined
+  }
+  const targetTier=Number.isFinite(desiredPx)&&desiredPx>0
+    ? (desiredPx<=32?32:desiredPx<=64?64:desiredPx<=128?128:256)
+    : 128
+  const safe=u=>safeCabinetImageUrl(u,origin)
+  const obj=game&&typeof game==='object'?game:null
+  const id=obj&&typeof obj.id==='string'?obj.id.trim():''
+  const iconFallback=VALID_CABINET_ID_RE.test(id)?`/try/store/cabinet-icons/${id}.svg`:null
+  const mt=obj?.mediaTiers&&typeof obj.mediaTiers==='object'?obj.mediaTiers:null
+  const screenshot=safe(obj?.screenshot??mt?.source??obj?.media?.screenshot)||null
+  const resizeUrl=(src,w)=>{
+    if(!src||typeof src!=='string'||!src.startsWith('/try/store/'))return null
+    return `/try/media/resize?src=${encodeURIComponent(src)}&w=${w}`
+  }
+  const thumb32=safe(mt?.thumb32??mt?.['32']??obj?.thumb32??obj?.media?.thumb32)||null
+  const explicitMid64=safe(mt?.mid64??mt?.['64']??obj?.mid64??obj?.media?.mid64)||null
+  const explicitHi128=safe(mt?.hi128??mt?.['128']??obj?.hi128??obj?.media?.hi128)||safe(obj?.image)||null
+  const explicitHi256=safe(mt?.hi256??mt?.['256']??obj?.hi256??obj?.media?.hi256)||null
+  const mid64=explicitMid64||resizeUrl(screenshot,64)||null
+  const hi128=explicitHi128||resizeUrl(screenshot,128)||null
+  const hi256=explicitHi256||(targetTier>128?resizeUrl(screenshot,targetTier):null)||null
+  const demoGif=safe(obj?.demoGif??obj?.media?.demoGif)||null
+  const demoMp4=safe(obj?.demoMp4??obj?.media?.demoMp4)||null
+  const rawFrames=Array.isArray(obj?.demoFrames??obj?.media?.demoFrames)?(obj?.demoFrames??obj?.media?.demoFrames):[]
+  const demoFrames=rawFrames.map(safe).filter(Boolean)
+  const cabinetIcon=safe(obj?.cabinetIcon)||iconFallback
+  const genreFallback=genreCabinetIconUrl(resolvePrimaryGenre(obj))
+  const defaultFallback=genreCabinetIconUrl('default')
+  const firstFrame=screenshot||demoFrames[0]||hi128||mid64||thumb32||null
+  const desiredUrl=targetTier<=32
+    ? (thumb32||mid64||hi128||screenshot||cabinetIcon||genreFallback)
+    : targetTier<=64
+      ? (mid64||hi128||screenshot||thumb32||cabinetIcon||genreFallback)
+      : targetTier<=128
+        ? (hi128||screenshot||mid64||thumb32||cabinetIcon||genreFallback)
+        : (hi256||resizeUrl(screenshot,targetTier)||screenshot||hi128||mid64||thumb32||cabinetIcon||genreFallback)
+  const progressiveChain=[]
+  const push=u=>{if(u&&!progressiveChain.includes(u))progressiveChain.push(u)}
+  push(thumb32)
+  push(mid64)
+  push(hi128)
+  if(hi256)push(hi256)
+  push(screenshot)
+  push(demoGif)
+  for(const f of demoFrames)push(f)
+  push(cabinetIcon)
+  push(genreFallback)
+  push(defaultFallback)
+  return {
+    thumb32,
+    mid64,
+    hi128,
+    hi256,
+    targetTier,
+    desiredUrl,
+    firstFrame,
+    screenshot,
+    source:screenshot,
+    demoGif,
+    demoMp4,
+    demoFrames,
+    cabinetIcon,
+    genreFallback,
+    defaultFallback,
+    progressiveChain,
+  }
+}
+
+export function createCabinetMediaPreview(game,opts={}){
+  const doc=opts.doc??globalThis.document
+  if(!doc||typeof doc.createElement!=='function')return null
+  const tiers=resolveCabinetMediaTiers(game,{
+    origin:opts.origin??globalThis.location?.origin,
+    desiredPx:opts.desiredPx??256,
+  })
+  const reducedMotion=Boolean(opts.reducedMotion)
+  const fallbackChain=[
+    tiers.demoGif,
+    tiers.firstFrame,
+    tiers.screenshot,
+    tiers.hi128,
+    tiers.mid64,
+    tiers.thumb32,
+    tiers.cabinetIcon,
+    tiers.genreFallback,
+    tiers.defaultFallback,
+  ].filter((u,i,a)=>u&&a.indexOf(u)===i)
+
+  const makeImgFallback=()=>{
+    if(!fallbackChain.length)return null
+    const img=doc.createElement('img')
+    img.className='cabinet-media-preview'
+    img.alt=''
+    img.setAttribute?.('aria-hidden','true')
+    img.decoding='async'
+    let idx=0
+    img.src=fallbackChain[idx]
+    img.onerror=()=>{
+      idx+=1
+      if(idx<fallbackChain.length){
+        img.src=fallbackChain[idx]
+      }else{
+        img.onerror=null
+        img.hidden=true
+      }
+    }
+    return img
+  }
+
+  if(tiers.demoMp4&&!reducedMotion){
+    const wrap=doc.createElement('div')
+    wrap.className='cabinet-inspect-preview'
+    const video=doc.createElement('video')
+    video.className='cabinet-media-preview cabinet-video-preview'
+    video.autoplay=true
+    video.loop=true
+    video.muted=true
+    video.playsInline=true
+    video.setAttribute?.('autoplay','')
+    video.setAttribute?.('loop','')
+    video.setAttribute?.('muted','')
+    video.setAttribute?.('playsinline','')
+    const poster=tiers.screenshot||tiers.firstFrame||tiers.hi128||''
+    if(poster){
+      video.poster=poster
+      video.setAttribute?.('poster',poster)
+    }
+    const source=doc.createElement('source')
+    source.src=tiers.demoMp4
+    source.type='video/mp4'
+    source.setAttribute?.('src',tiers.demoMp4)
+    source.setAttribute?.('type','video/mp4')
+    video.append?.(source)
+    let swapped=false
+    const swapToImg=()=>{
+      if(swapped)return
+      swapped=true
+      releasePreviewMedia(video)
+      const fallbackImg=makeImgFallback()
+      if(fallbackImg){
+        wrap.replaceChildren?.(fallbackImg)
+        if(!wrap.replaceChildren){video.remove?.();wrap.append?.(fallbackImg)}
+      }else{
+        video.hidden=true
+      }
+    }
+    video.onerror=swapToImg
+    source.onerror=swapToImg
+    wrap.append?.(video)
+    return wrap
+  }
+
+  if(tiers.demoGif||tiers.screenshot||tiers.firstFrame){
+    const wrap=doc.createElement('div')
+    wrap.className='cabinet-inspect-preview'
+    const img=makeImgFallback()
+    if(img){
+      wrap.append?.(img)
+      return wrap
+    }
+  }
+  return null
+}
+
+function releasePreviewMedia(root){
+  if(!root)return
+  const videos=[]
+  if(root.tagName==='VIDEO')videos.push(root)
+  if(typeof root.querySelectorAll==='function'){
+    for(const v of root.querySelectorAll('video'))videos.push(v)
+  }else if(Array.isArray(root.children)){
+    const stack=[...root.children]
+    while(stack.length){
+      const node=stack.pop()
+      if(!node)continue
+      if(node.tagName==='VIDEO')videos.push(node)
+      if(Array.isArray(node.children))stack.push(...node.children)
+    }
+  }
+  for(const video of videos){
+    try{video.pause?.()}catch{}
+    try{video.onerror=null;video.onloadeddata=null;video.oncanplay=null}catch{}
+    if(typeof video.querySelectorAll==='function'){
+      for(const s of video.querySelectorAll('source')){
+        try{s.onerror=null}catch{}
+        try{s.remove?.()}catch{}
+      }
+    }else if(Array.isArray(video.children)){
+      for(const child of video.children.slice()){
+        if(child?.tagName==='SOURCE'||child?.nodeName==='SOURCE'){
+          try{child.onerror=null}catch{}
+          try{child.remove?.()}catch{}
+        }
+      }
+    }
+    try{
+      if(typeof video.removeAttribute==='function')video.removeAttribute('src')
+      else video.src=''
+    }catch{}
+    try{video.load?.()}catch{}
+  }
+}
+
 const GENERATED_CABINET_SVG_RE=/^\/try\/store\/cabinet-icons\/(?:genres\/)?[^/]+\.svg$/i
 
 export function cabinetScreenSourceRect(url,naturalWidth,naturalHeight,destWidth=40,destHeight=29){
@@ -430,7 +643,7 @@ export async function fetchCabinetScores(game,{
   owner=null,
   readLocal=null,
   boardId=DEFAULT_BOARD_ID,
-  includeSelfReported=false,
+  includeSelfReported=undefined,
   includeOffline=false,
   trust=null,
 }={}){
@@ -447,8 +660,8 @@ export async function fetchCabinetScores(game,{
   if(isPoolExcludedId(id)||isPoolExcludedScope(id)){
     return {online:false,scores:[],replays:[],personal:[],totalPlayers:null,viewerRank:null,viewerWindow:[],
       offset:startOffset,rawCount:0,hasMore:false,nextCursor:null,publicPlays:0,more:false,moreMine:false,
-      boardId:activeBoardId,boardSpec:null,boards:[],selfReportedAvailable:false,verificationTiers:[],
-      includeSelfReported:false,errors:{},error:null}
+      boardId:activeBoardId,boardSpec:null,boards:[],selfReportedAvailable:false,defaultIncludeSelfReported:false,
+      verificationTiers:[],includeSelfReported:false,errors:{},error:null}
   }
   const signed=/^u-[a-f0-9]{64}$/.test(owner)
   async function read(url,field,personal=false,legacyURL=null) {
@@ -476,6 +689,7 @@ export async function fetchCabinetScores(game,{
   baseParams.set('filter','global')
   baseParams.set('trust',effectiveTrust)
   if(wantSelfReported)baseParams.set('includeSelfReported','1')
+  else if(includeSelfReported===false)baseParams.set('includeSelfReported','0')
   if(wantOffline)baseParams.set('includeOffline','1')
   const leagueBase=valid?'/try/league/api?'+baseParams.toString():''
   const pageParams=new URLSearchParams(baseParams)
@@ -490,8 +704,11 @@ export async function fetchCabinetScores(game,{
     valid&&readLocal?Promise.resolve().then(()=>readLocal(id,owner)):[],
   ])
   const personal=personalPlays(id,owner,device.value??[],mine.value?.items??[])
+  const boardValue=board.status==='fulfilled'?board.value:null
+  const defaultIncludeSelfReported=boardValue?.defaultIncludeSelfReported===true
+  const effectiveIncludeSelfReported=wantSelfReported||(includeSelfReported!==false&&defaultIncludeSelfReported&&explicitTrust==null)
   const sections=[['rows','Verified']]
-  if(wantSelfReported)sections.push(['selfReportedRows','Self-reported'])
+  if(effectiveIncludeSelfReported)sections.push(['selfReportedRows','Self-reported'])
   if(effectiveTrust==='all'||effectiveTrust==='step_assisted')sections.push(['stepAssistedRows','Step-assisted'])
   if(wantOffline)sections.push(['offlineRows','Offline'])
   const normProv=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s-]+/g,'_'):''
@@ -526,23 +743,28 @@ export async function fetchCabinetScores(game,{
   const isRowHidden=(norm,raw=null)=>{
     const rp=classifyRawProvenance(raw)
     const np=classifyRawProvenance(norm)
-    if(!wantSelfReported&&(norm?.verificationTier==='self_reported'||norm?.tier==='Self-reported'||rp.hasSelf||rp.hasUnknown||np.hasSelf||np.hasUnknown))return true
+    if(!effectiveIncludeSelfReported&&(rp.hasUnknown||np.hasUnknown))return true
     if(!wantOffline&&(norm?.tier==='Offline'||rp.hasOffline||np.hasOffline))return true
     if(effectiveTrust!=='all'&&effectiveTrust!=='step_assisted'&&(norm?.tier==='Step-assisted'||rp.hasStep||np.hasStep))return true
+    if(!effectiveIncludeSelfReported&&norm?.tier!=='Offline'&&norm?.tier!=='Step-assisted'&&(norm?.verificationTier==='self_reported'||norm?.tier==='Self-reported'||rp.hasSelf||np.hasSelf))return true
     return false
   }
   const normalizeRow=(r,fallback)=>{
     const prov=classifyRawProvenance(r)
     let verificationTier=normalizeVerificationTier(r.verificationTier,r.trust??r.tier)
     let tier=tierOf(r.verificationTier??r.trust??r.tier,fallback)
-    if(prov.hasOffline){
+    if(fallback==='Offline'||prov.hasOffline){
       tier='Offline'
       verificationTier='self_reported'
-    }else if(prov.hasSelf||prov.hasUnknown){
+    }else if(fallback==='Self-reported'||prov.hasSelf||prov.hasUnknown){
       tier='Self-reported'
       verificationTier='self_reported'
-    }else if(prov.hasStep){
+    }else if(fallback==='Step-assisted'||prov.hasStep){
       tier='Step-assisted'
+      verificationTier='self_reported'
+    }else if(!prov.hasVerified||verificationTier==='self_reported'){
+      tier='Self-reported'
+      verificationTier='self_reported'
     }
     const rid=runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null
     const norm={
@@ -559,11 +781,10 @@ export async function fetchCabinetScores(game,{
     cabinetRowKeys.set(norm,computeCabinetRowKey({...r,tier,id:rid,player:norm.player},tier))
     return norm
   }
-  const boardValue=board.status==='fulfilled'?board.value:null
   let scores=(Array.isArray(cached?.scores)?cached.scores:[]).filter(r=>{
     if(!r||isRowHidden(r,r))return false
     if(typeof r.score!=='number'||!Number.isFinite(r.score))return false
-    if(!wantSelfReported){
+    if(!effectiveIncludeSelfReported){
       const p=classifyRawProvenance(r)
       const allowed=p.hasVerified||(wantOffline&&p.hasOffline)||((effectiveTrust==='all'||effectiveTrust==='step_assisted')&&p.hasStep)
       if(!allowed)return false
@@ -632,8 +853,9 @@ export async function fetchCabinetScores(game,{
     boardSpec:boardValue?.boardSpec??null,
     boards:Array.isArray(boardValue?.boards)?boardValue.boards:[],
     selfReportedAvailable:boardValue?.selfReportedAvailable!==false,
+    defaultIncludeSelfReported,
     verificationTiers:Array.isArray(boardValue?.verificationTiers)?boardValue.verificationTiers:[],
-    includeSelfReported:wantSelfReported,
+    includeSelfReported:effectiveIncludeSelfReported,
     publicPlays:plays.length,more:!!runs.value?.nextCursor,moreMine:!!mine.value?.nextCursor,
     errors,error:errors.leaderboard||errors.replays||null}
 }
@@ -930,7 +1152,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   dialog?.addEventListener?.('close',onDialogCloseDuck)
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false
-  const iconChain=activeGame?resolveCabinetImageChain(activeGame,globalThis.location?.origin):[]
+  const mediaTiers=activeGame?resolveCabinetMediaTiers(activeGame,globalThis.location?.origin):null
+  const iconChain=mediaTiers?mediaTiers.progressiveChain:[]
   let headerIcon=null
   if(iconChain.length&&typeof document?.createElement==='function'&&header?.insertBefore){
     headerIcon=document.createElement('img')
@@ -940,7 +1163,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     headerIcon.width=24
     headerIcon.height=24
     headerIcon.decoding='async'
-    let iconIdx=0
+    const firstFallback=mediaTiers.thumb32||mediaTiers.mid64||mediaTiers.hi128||mediaTiers.cabinetIcon||mediaTiers.genreFallback||mediaTiers.defaultFallback
+    let iconIdx=Math.max(0,iconChain.indexOf(firstFallback))
     headerIcon.onerror=()=>{
       if(disposed){headerIcon.onerror=null;return}
       iconIdx+=1
@@ -951,7 +1175,15 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         headerIcon.hidden=true
       }
     }
-    headerIcon.src=iconChain[0]
+    headerIcon.src=iconChain[iconIdx]
+    const upgradeUrl=mediaTiers.demoGif||mediaTiers.hi128||mediaTiers.mid64
+    if(upgradeUrl&&upgradeUrl!==iconChain[iconIdx]&&typeof Image==='function'){
+      const loader=new Image()
+      loader.onload=()=>{
+        if(!disposed&&headerIcon&&!headerIcon.hidden)headerIcon.src=upgradeUrl
+      }
+      loader.src=upgradeUrl
+    }
   }
   const menu=document.createElement('button')
   menu.type='button'
@@ -1056,7 +1288,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     scoresBtn.setAttribute('aria-expanded','false')
     scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
   }
-  let drawer=null,drawerTab='leaderboard',loaded=null,loadingMore=false,activeBoardId=DEFAULT_BOARD_ID,showSelfReported=false
+  let drawer=null,drawerTab='leaderboard',loaded=null,loadingMore=false,activeBoardId=DEFAULT_BOARD_ID,showSelfReported=false,userToggledSelfReported=false,submitFeedback=''
   // Cabinet fullscreen is its own state, distinct from Super's. Opening an
   // app defaults to cabinet-fullscreen: the dialog fills the viewport (CSS)
   // and, when nothing is natively fullscreen yet, native fullscreen is
@@ -1084,17 +1316,19 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
     owned=false
   }
+  let entering=false
   async function enter(){
     cabinetFull=true
     applyCabinetFull()
-    if(!document.fullscreenElement&&document.fullscreenEnabled&&dialog.requestFullscreen){
-      try{
-        await dialog.requestFullscreen()
-        owned=nativeCabinet()
-        hadNative=owned
-        if(disposed)leave()
-      }catch{} // Denied: CSS cabinet-fullscreen still fills the viewport.
-    }
+    if(entering||document.fullscreenElement||!document.fullscreenEnabled||!dialog.requestFullscreen){update();return}
+    entering=true
+    try{
+      await dialog.requestFullscreen()
+      owned=nativeCabinet()
+      hadNative=owned
+      if(disposed)leave()
+    }catch{} // Denied (no live gesture): CSS fills viewport; next gesture retries via onGesture.
+    finally{entering=false}
     update()
   }
   function windowCabinet(){
@@ -1103,10 +1337,17 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
     owned=false
   }
+  let inspectPreview=null
   function renderDrawer(){
     if(!drawer)return
     const keepTabFocus=drawer.querySelector?.('.cabinet-score-tabs button:focus')
     drawer.replaceChildren?.()
+    if(activeGame&&mediaTiers&&(mediaTiers.demoMp4||mediaTiers.demoGif||mediaTiers.screenshot)){
+      if(!inspectPreview){
+        inspectPreview=createCabinetMediaPreview(activeGame,{origin:globalThis.location?.origin})
+      }
+      if(inspectPreview)drawer.append(inspectPreview)
+    }
     const tabs=document.createElement('div')
     tabs.className='cabinet-score-tabs'
     for(const [id,label] of [['leaderboard','Leaderboard'],['personal','My plays'],['replays','Replays']]){
@@ -1190,7 +1431,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           metricKey==='kda'?'kda':metricKey==='elo'?'elo':metricKey==='completionPct'||metricKey==='pct'?'pct':
           metricKey==='winRate'||metricKey==='ratio'?'ratio':metricKey==='moves'?'moves':'points'
         const scoreStr=Number.isFinite(row.score)?(loaded?.boardSpec?.metric?formatMetricValue(row.score,{unit:metricUnit}):String(row.score)):''
-        const tierLabel=row.verificationTier==='verified_roc'?'Verified · Roc':
+        const tierLabel=row.tier==='Offline'?'Offline':
+          row.tier==='Step-assisted'?'Step-assisted':
+          row.verificationTier==='verified_roc'?'Verified · Roc':
           row.verificationTier==='verified_replay'?'Verified · Replay':
           row.verificationTier==='verified_ram_watch'?'Verified · RAM Watch':
           row.verificationTier==='verified_host_abi'?'Verified · Host ABI':
@@ -1208,8 +1451,23 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           const kdaVal=computeKda(stats.kills,stats.deaths,a)
           detailParts.push(`${stats.kills}/${stats.deaths}/${a} · KDA ${Number.isFinite(kdaVal)?kdaVal.toFixed(2):'0.00'}`)
         }
+        if(Number.isFinite(stats.elo)&&metricKey!=='elo'){
+          detailParts.push(`Elo ${Math.round(stats.elo)}`)
+        }
         if(Number.isFinite(stats.laps))detailParts.push(`${stats.laps} laps`)
+        if(Number.isFinite(stats.bestLapMs)&&stats.bestLapMs>0&&stats.bestLapMs<=86_400_000){
+          detailParts.push(`Best ${formatMetricValue(stats.bestLapMs,{unit:'ms'})}`)
+        }
+        if(Array.isArray(stats.splitsMs)&&stats.splitsMs.length){
+          const validSplits=stats.splitsMs.filter(v=>Number.isFinite(v)&&v>0&&v<=86_400_000)
+          if(validSplits.length){
+            detailParts.push(`Splits ${validSplits.map(v=>formatMetricValue(v,{unit:'ms'})).join(' / ')}`)
+          }
+        }
         if(stats.level!==undefined&&stats.level!==null&&stats.level!=='')detailParts.push(`Lv ${stats.level}`)
+        if(Number.isFinite(stats.completionPct)&&stats.completionPct>=0&&stats.completionPct<=100){
+          detailParts.push(`${stats.completionPct}%`)
+        }
         item.textContent=(ranked?(row.rank??index+1)+'. ':'')+row.player+
           (scoreStr?' · '+scoreStr:'')+
           (detailParts.length?' · '+detailParts.join(' · '):'')+
@@ -1235,7 +1493,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           if(b.boardId===activeBoardId)opt.selected=true
           sel.append(opt)
         }
-        sel.onchange=()=>{activeBoardId=sel.value||DEFAULT_BOARD_ID;void refresh()}
+        sel.onchange=()=>{activeBoardId=sel.value||DEFAULT_BOARD_ID;submitFeedback='';void refresh()}
         controls.append(sel)
       }
       if(!isPoolExcludedId(activeGame?.id||'')&&loaded.selfReportedAvailable!==false){
@@ -1244,11 +1502,17 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         const cb=document.createElement('input')
         cb.type='checkbox'
         cb.checked=showSelfReported
-        cb.onchange=()=>{showSelfReported=Boolean(cb.checked);void refresh()}
+        cb.onchange=()=>{userToggledSelfReported=true;showSelfReported=Boolean(cb.checked);void refresh()}
         const span=document.createElement('span')
         span.textContent='Show unverified / self-reported'
         toggleLabel.append(cb,span)
         controls.append(toggleLabel)
+        if(loaded.defaultIncludeSelfReported===true&&showSelfReported){
+          const fallbackBadge=document.createElement('span')
+          fallbackBadge.className='cabinet-fallback-badge'
+          fallbackBadge.textContent='Self-reported fallback (no RAM-watch / native scorer)'
+          controls.append(fallbackBadge)
+        }
       }
       if(controls.children.length)drawer.append(controls)
       if(loaded.viewerRank){
@@ -1294,6 +1558,208 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         drawer.append(empty)
       }
       if(!top.length)group('Your recent plays',mine.slice(0,3))
+      const submitScope=String(activeGame?.id||'').trim()
+      if(isValidAppScope(submitScope)&&!isPoolExcludedId(submitScope)&&!isPoolExcludedScope(submitScope)){
+        const details=document.createElement('details')
+        details.className='cabinet-submit-details'
+        const summary=document.createElement('summary')
+        summary.textContent='Log score / match (unverified)'
+        details.append(summary)
+        const form=document.createElement('form')
+        form.className='cabinet-submit-form'
+        const makeInput=(type,name,placeholder,ariaLabel,extra={})=>{
+          const el=document.createElement('input')
+          el.type=type
+          el.name=name
+          el.placeholder=placeholder
+          el.setAttribute('aria-label',ariaLabel)
+          for(const [k,v] of Object.entries(extra))el[k]=v
+          return el
+        }
+        const outcomeSelect=document.createElement('select')
+        outcomeSelect.name='outcome'
+        outcomeSelect.setAttribute('aria-label','Entry type or match outcome')
+        for(const [val,lbl] of [['','Self-reported score'],['win','Match: Win'],['loss','Match: Loss'],['draw','Match: Draw']]){
+          const o=document.createElement('option')
+          o.value=val
+          o.textContent=lbl
+          outcomeSelect.append(o)
+        }
+        const scoreInput=makeInput('number','score','Score / Time (ms)','Score or metric value',{step:'any'})
+        const lapsInput=makeInput('number','laps','Laps','Laps',{min:'0',max:'1000',step:'1'})
+        const bestLapMsInput=makeInput('number','bestLapMs','Best lap (ms)','Best lap in milliseconds',{min:'1',max:'86400000',step:'any'})
+        const splitsMsInput=makeInput('text','splitsMs','Splits ms (e.g. 12340, 11900)','Splits in milliseconds')
+        const levelInput=makeInput('number','level','Level','Level',{min:'0',max:'10000',step:'1'})
+        const completionPctInput=makeInput('number','completionPct','Completion %','Completion percent',{min:'0',max:'100',step:'any'})
+        const opponentEloInput=makeInput('number','opponentElo','Opponent Elo','Opponent Elo',{min:'100',max:'4000',step:'any'})
+        const opponentIdInput=makeInput('text','opponentId','Opponent ID','Opponent ID')
+        const killsInput=makeInput('number','kills','K','Kills',{min:'0',max:'1000000',step:'1'})
+        const deathsInput=makeInput('number','deaths','D','Deaths',{min:'0',max:'1000000',step:'1'})
+        const assistsInput=makeInput('number','assists','A','Assists',{min:'0',max:'1000000',step:'1'})
+        const submitBtn=document.createElement('button')
+        submitBtn.type='submit'
+        submitBtn.className='cabinet-submit-btn'
+        submitBtn.textContent='Submit'
+        const submitStatus=document.createElement('p')
+        submitStatus.className='cabinet-submit-status'
+        submitStatus.setAttribute('role','status')
+        if(submitFeedback)submitStatus.textContent=submitFeedback
+        form.append(
+          outcomeSelect,scoreInput,lapsInput,bestLapMsInput,splitsMsInput,levelInput,completionPctInput,
+          opponentEloInput,opponentIdInput,killsInput,deathsInput,assistsInput,submitBtn,
+        )
+        form.onsubmit=async ev=>{
+          ev?.preventDefault?.()
+          const parseOptNum=(raw,{integer=false,min=-Infinity,max=Infinity}={})=>{
+            const s=String(raw??'').trim()
+            if(!s)return {present:false,invalid:false,value:undefined}
+            const n=Number(s)
+            if(!Number.isFinite(n)||(integer&&!Number.isInteger(n))||n<min||n>max){
+              return {present:true,invalid:true,value:NaN}
+            }
+            return {present:true,invalid:false,value:n}
+          }
+          const outcome=String(outcomeSelect.value||'').trim()
+          const kills=parseOptNum(killsInput.value,{integer:true,min:0,max:1_000_000})
+          const deaths=parseOptNum(deathsInput.value,{integer:true,min:0,max:1_000_000})
+          const assists=parseOptNum(assistsInput.value,{integer:true,min:0,max:1_000_000})
+          if(kills.invalid||deaths.invalid||assists.invalid){
+            submitFeedback='Kills, deaths, and assists must be non-negative integers (0-1000000).'
+            submitStatus.textContent=submitFeedback
+            return
+          }
+          const submitBoardId=typeof loaded?.boardId==='string'&&isValidBoardId(loaded.boardId)?loaded.boardId:activeBoardId
+          let payload
+          if(outcome==='win'||outcome==='loss'||outcome==='draw'){
+            const opponentElo=parseOptNum(opponentEloInput.value,{min:100,max:4000})
+            if(opponentElo.invalid){
+              submitFeedback='Opponent Elo must be a number between 100 and 4000.'
+              submitStatus.textContent=submitFeedback
+              return
+            }
+            const matchBoardId=
+              loaded?.boardSpec?.category==='match_competitive'
+                ?submitBoardId
+                :(Array.isArray(loaded?.boards)
+                  ?loaded.boards.find(b=>b?.category==='match_competitive'&&typeof b.boardId==='string'&&isValidBoardId(b.boardId))?.boardId
+                  :null)||'match:elo'
+            const opponentId=String(opponentIdInput.value??'').trim()
+            payload={
+              op:'record_match',
+              boardId:matchBoardId,
+              outcome,
+              ...(kills.present?{kills:kills.value}:{}),
+              ...(deaths.present?{deaths:deaths.value}:{}),
+              ...(assists.present?{assists:assists.value}:{}),
+              ...(opponentElo.present?{opponentElo:opponentElo.value}:{}),
+              ...(opponentId?{opponentId}:{}),
+            }
+          }else{
+            const score=parseOptNum(scoreInput.value)
+            if(!score.present||score.invalid){
+              submitFeedback='Enter a valid numeric score or select a match outcome.'
+              submitStatus.textContent=submitFeedback
+              return
+            }
+            const laps=parseOptNum(lapsInput.value,{integer:true,min:0,max:1000})
+            const bestLapMs=parseOptNum(bestLapMsInput.value,{min:1,max:86_400_000})
+            const completionPct=parseOptNum(completionPctInput.value,{min:0,max:100})
+            const level=parseOptNum(levelInput.value,{integer:true,min:0,max:10_000})
+            if(laps.invalid){
+              submitFeedback='Laps must be a non-negative integer (0-1000).'
+              submitStatus.textContent=submitFeedback
+              return
+            }
+            if(bestLapMs.invalid){
+              submitFeedback='Best lap ms must be a positive number (1-86400000).'
+              submitStatus.textContent=submitFeedback
+              return
+            }
+            if(completionPct.invalid){
+              submitFeedback='Completion % must be a number between 0 and 100.'
+              submitStatus.textContent=submitFeedback
+              return
+            }
+            if(level.invalid){
+              submitFeedback='Level must be a non-negative integer (0-10000).'
+              submitStatus.textContent=submitFeedback
+              return
+            }
+            const splitsRaw=String(splitsMsInput.value??'').trim()
+            const splitsMs=[]
+            if(splitsRaw){
+              const tokens=splitsRaw.split(/[,;/\s]+/).filter(Boolean)
+              if(!tokens.length||tokens.length>64){
+                submitFeedback='Splits ms must be 1 to 64 comma-separated positive numbers (1-86400000).'
+                submitStatus.textContent=submitFeedback
+                return
+              }
+              for(const tok of tokens){
+                const n=Number(tok)
+                const ms=Math.round(n)
+                if(!Number.isFinite(n)||n<1||n>86_400_000||!Number.isFinite(ms)||ms<=0||ms>86_400_000){
+                  submitFeedback='Splits ms must be comma-separated positive numbers (1-86400000).'
+                  submitStatus.textContent=submitFeedback
+                  return
+                }
+                splitsMs.push(ms)
+              }
+            }
+            const metrics={
+              ...(laps.present?{laps:laps.value}:{}),
+              ...(bestLapMs.present?{bestLapMs:bestLapMs.value}:{}),
+              ...(splitsMs.length?{splitsMs}:{}),
+              ...(level.present?{level:level.value}:{}),
+              ...(completionPct.present?{completionPct:completionPct.value}:{}),
+              ...(kills.present?{kills:kills.value}:{}),
+              ...(deaths.present?{deaths:deaths.value}:{}),
+              ...(assists.present?{assists:assists.value}:{}),
+            }
+            const rawMetric=loaded?.boardSpec?.metric
+            const normalizedMetric=!rawMetric||rawMetric==='score'?'points':rawMetric
+            const boardDirection=loaded?.boardSpec?.direction==='asc'||loaded?.boardSpec?.direction==='desc'
+              ?loaded.boardSpec.direction
+              :undefined
+            payload={
+              op:'submit_self_reported',
+              boardId:submitBoardId,
+              score:score.value,
+              metric:normalizedMetric,
+              ...(boardDirection?{sortDirection:boardDirection}:{}),
+              ...(Object.keys(metrics).length?{metrics}:{}),
+            }
+          }
+          submitBtn.disabled=true
+          submitStatus.textContent='Submitting…'
+          try{
+            const res=await fetch(`/try/league/api?scope=${encodeURIComponent(submitScope)}`,{
+              method:'POST',
+              credentials:'same-origin',
+              headers:{'content-type':'application/json'},
+              body:JSON.stringify(payload),
+            })
+            if(disposed)return
+            const body=await res.json().catch(()=>({}))
+            if(!res.ok||body?.ok===false){
+              submitFeedback=body?.error||'Submit failed (HTTP '+res.status+').'
+              submitStatus.textContent=submitFeedback
+            }else{
+              submitFeedback=payload.op==='record_match'?'Match recorded.':'Unverified score recorded.'
+              submitStatus.textContent=submitFeedback
+              await refresh()
+            }
+          }catch(err){
+            if(!disposed){
+              submitFeedback=err instanceof Error?err.message:'Submit failed.'
+              submitStatus.textContent=submitFeedback
+            }
+          }finally{
+            submitBtn.disabled=false
+          }
+        }
+        details.append(form,submitStatus)
+        drawer.append(details)
+      }
     }else if(drawerTab==='personal'){
       group('Your recent plays',mine)
       if(!mine.length&&!failure){status.textContent='Play a round to start your history.';drawer.append(status)}
@@ -1331,9 +1797,12 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     loaded=null
     renderDrawer()
     const stop=setTimeout(()=>current.abort(),10000)
-    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:0,boardId:activeBoardId,includeSelfReported:showSelfReported})
+    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:0,boardId:activeBoardId,includeSelfReported:userToggledSelfReported?showSelfReported:undefined})
     clearTimeout(stop)
     if(disposed||!drawer||request!==current||owner!==currentOwner())return
+    if(!userToggledSelfReported){
+      showSelfReported=data.defaultIncludeSelfReported===true
+    }
     loaded=data
     renderDrawer()
   }
@@ -1348,7 +1817,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     const stop=setTimeout(()=>current.abort(),10000)
     let data
     try{
-      data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset,boardId:activeBoardId,includeSelfReported:showSelfReported})
+      data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset,boardId:activeBoardId,includeSelfReported:userToggledSelfReported?showSelfReported:undefined})
     }catch(err){
       clearTimeout(stop)
       if(disposed||!drawer||request!==current||owner!==currentOwner()){loadingMore=false;return}
@@ -1408,6 +1877,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     }
     if(drawer){
       request?.abort()
+      releasePreviewMedia(inspectPreview)
+      inspectPreview?.remove?.()
+      inspectPreview=null
       drawer.remove()
       drawer=null
       scoresBtn.setAttribute('aria-expanded','false')
@@ -1494,6 +1966,63 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       detachFrame=null
     })
   }
+  let permissionBanner=null
+  function closePermissionBanner(){
+    if(permissionBanner){
+      try{permissionBanner.close?.()}catch{}
+      permissionBanner.remove?.()
+    }
+    permissionBanner=null
+  }
+  function replyDirectTerminal(decision){
+    closePermissionBanner()
+    try{
+      frame?.contentWindow?.postMessage(
+        {type:'id-terminal-direct-result',status:decision==='deny'?'deny':'grant',lifetime:decision},
+        globalThis.location?.origin
+      )
+    }catch{}
+  }
+  function showDirectTerminalPrompt(reason=''){
+    closePermissionBanner()
+    if(document.fullscreenElement||nativeCabinet())document.exitFullscreen?.().catch(()=>{})
+    if(cabinetFull)windowCabinet()
+    const host=document.body||dialog
+    const banner=document.createElement('dialog')
+    banner.id='direct-terminal-prompt'
+    banner.className='launchpad-system-prompt'
+    banner.setAttribute('role','alertdialog')
+    banner.setAttribute('aria-modal','true')
+    banner.setAttribute('aria-label','Launchpad system permission request: Direct Terminal access')
+    const titleEl=document.createElement('strong')
+    titleEl.textContent='LAUNCHPAD SYSTEM · Direct Terminal Access Request'
+    const bodyEl=document.createElement('p')
+    const appTitle=activeGame?.title||activeGame?.id||'This app'
+    bodyEl.textContent=`${appTitle} requests optional direct terminal access (chat, forums, notifications, settings, graph).${reason?' Reason: '+String(reason).slice(0,180):''}`
+    const btnRow=document.createElement('div')
+    btnRow.className='launchpad-system-prompt-actions'
+    const makeBtn=(label,decision,cls)=>{
+      const b=document.createElement('button')
+      b.type='button'
+      b.textContent=label
+      if(cls)b.className=cls
+      b.onclick=()=>replyDirectTerminal(decision)
+      return b
+    }
+    btnRow.append(
+      makeBtn('Allow once','once','prompt-allow-once'),
+      makeBtn('Allow session','session','prompt-allow-session'),
+      makeBtn('Deny','deny','prompt-deny'),
+    )
+    banner.append(titleEl,bodyEl,btnRow)
+    banner.addEventListener?.('cancel',ev=>{ev.preventDefault();replyDirectTerminal('deny')})
+    host.append(banner)
+    if(typeof banner.showModal==='function'){
+      try{banner.showModal()}catch{}
+    }
+    permissionBanner=banner
+    api.onClose(closePermissionBanner)
+  }
   const onCabinetMessage=e=>{
     if(disposed||!frame)return
     if(!e.origin||e.origin==='null'||e.origin!==globalThis.location?.origin)return
@@ -1501,11 +2030,25 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(e.data?.type==='id-cabinet-close')api.close()
     else if(e.data?.type==='id-cabinet-back-arm')backCapture.arm()
     else if(e.data?.type==='id-cabinet-back-disarm')backCapture.disarm()
+    else if(e.data?.type==='id-terminal-direct-request'){
+      if(!api.directTerminalEnabled?.()){
+        replyDirectTerminal('deny')
+        return
+      }
+      showDirectTerminalPrompt(e.data?.reason)
+    }
   }
   if(frame&&globalThis.addEventListener)globalThis.addEventListener('message',onCabinetMessage)
   // A real user gesture ends any consecutive-capture run: the cap only
   // stops back-to-back captures with no interaction in between.
-  const onGesture=()=>backCapture.gesture()
+  const onGesture=()=>{
+    backCapture.gesture()
+    // Launch often happens after the opening gesture's activation expires
+    // (walk-to arrival, async catalog), so native fullscreen was denied and
+    // games sat windowed under browser chrome. Retry on the first real
+    // gesture inside the cabinet; Window/Esc set cabinetFull=false first.
+    if(cabinetFull&&!disposed&&!document.fullscreenElement)enter()
+  }
   document.addEventListener?.('pointerdown',onGesture,true)
   document.addEventListener?.('keydown',onGesture,true)
   // Game options live in the … overflow, not as a button row over the game.
@@ -1599,6 +2142,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     document.removeEventListener('fullscreenchange',onFullscreenChange)
     if(headerIcon)headerIcon.onerror=null
     headerIcon?.remove()
+    releasePreviewMedia(inspectPreview)
+    inspectPreview?.remove?.()
+    inspectPreview=null
     watchLink?.remove()
     scoresBtn.remove()
     drawer?.remove()
@@ -1608,7 +2154,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     leave()
   })
   // Opening an app defaults to cabinet fullscreen. Native fullscreen is
-  // requested on the dialog when nothing is fullscreen yet and the opening
-  // gesture is still active; inside fullscreen Super the CSS fill applies.
-  if(cabinetFull&&navigator.userActivation?.isActive!==false)enter()
+  // requested on the dialog when nothing is fullscreen yet; if the opening
+  // gesture's activation already expired the request is denied and
+  // onGesture retries on the first pointer/key inside the cabinet.
+  if(cabinetFull)enter()
 }

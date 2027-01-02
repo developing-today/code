@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 class AtlasReleaseTests(unittest.TestCase):
     def test_workflow_only_selects_the_reader(self):
         workflow = (HERE.parents[3] / ".github/workflows/id-explorer-deploy.yml").read_text()
-        self.assertIn("LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}", workflow)
+        self.assertIn("LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'true' }}", workflow)
         self.assertNotIn("LAUNCHPAD_ATLAS_DOOR", workflow)
         self.assertNotIn("secrets.LAUNCHPAD_ATLAS_", workflow)
 
@@ -599,4 +599,86 @@ class SbomAndReceiptTests(unittest.TestCase):
             self.assertEqual(receipt["apk"]["sha256"], pub.digest(signed))
             self.assertEqual(receipt["web"]["sha256"], pub.digest(web))
             self.assertEqual(receipt["sbom"]["sha256"], pub.digest(sbom_path))
+
+
+class ExportDirTests(unittest.TestCase):
+    def test_export_dir_cli_parsing_and_3352_rejection(self):
+        # Oracle: #3352 strict CLI contract accepts --actions-run RUN_ID --sha SHA [--export-dir DIR]
+        # and rejects unknown flags, duplicate --export-dir, empty paths, or flag-like values.
+        with patch.object(pub, "actions_main") as actions_main:
+            with patch.object(pub.sys, "argv", [
+                "publish.py", "--actions-run", "456", "--sha", SHA, "--export-dir", "/tmp/launchpad-out",
+            ]):
+                pub.main()
+        actions_main.assert_called_once_with(456, SHA, export_dir=Path("/tmp/launchpad-out"))
+
+        for bad_argv in (
+            ["publish.py", "--export-dir", "/tmp/out"],
+            ["publish.py", "--actions-run", "456", "--sha", SHA, "--export-dir"],
+            ["publish.py", "--actions-run", "456", "--sha", SHA, "--export-dir", ""],
+            ["publish.py", "--actions-run", "456", "--sha", SHA, "--export-dir", "   "],
+            ["publish.py", "--actions-run", "456", "--sha", SHA, "--export-dir", "--other"],
+            ["publish.py", "--actions-run", "456", "--sha", SHA, "--unknown", "/tmp/out"],
+            ["publish.py", "--actions-run", "456", "--sha", SHA, "--export-dir", "/tmp/a", "--export-dir", "/tmp/b"],
+        ):
+            with self.subTest(argv=bad_argv), patch.object(pub.sys, "argv", bad_argv):
+                with self.assertRaises(SystemExit):
+                    pub.main()
+
+    def test_actions_main_exports_six_prepared_artifacts_past_tempdir_exit(self):
+        # Oracle: when export_dir is given, all 6 prepared files are copied into export_dir
+        # before TemporaryDirectory exits and remain readable with exact bytes afterwards.
+        name = "0.12.0"
+        expected_names = [
+            f"ID-Launchpad-{name}.apk",
+            f"ID-Launchpad-web-{name}.tar.gz",
+            f"ID-Launchpad-{name}.apk.cdx.json",
+            f"ID-Launchpad-{name}.receipt.json",
+            "SHA256SUMS",
+            "latest.json",
+        ]
+        item = dict(
+            id=77,
+            name=pub.ARTIFACT,
+            expired=False,
+            size_in_bytes=128,
+            digest="sha256:" + "0" * 64,
+            workflow_run=dict(id=999, head_sha=SHA),
+        )
+        captured_work = {}
+
+        def fake_prepare(work, code, ver_name, sha):
+            captured_work["dir"] = work
+            files = []
+            for fname in expected_names:
+                p = work / fname
+                p.write_bytes(f"fixture:{fname}:{sha}".encode("utf-8"))
+                files.append(p)
+            return files
+
+        with tempfile.TemporaryDirectory() as outer:
+            export_dir = Path(outer) / "nested" / "launchpad-published"
+            with patch.object(pub, "api", side_effect=[
+                    {"status": "identical"},
+                    None,
+                    {"artifacts": [item]},
+                ]), \
+                    patch.object(pub, "version_at", return_value=(20, name)), \
+                    patch.object(pub, "read_channel", return_value=None), \
+                    patch.object(pub.subprocess, "run"), \
+                    patch.object(pub, "unpack"), \
+                    patch.object(pub, "prepare", side_effect=fake_prepare), \
+                    patch.object(pub, "publish") as publish_mock:
+                pub.actions_main(999, SHA, export_dir=export_dir)
+            publish_mock.assert_called_once()
+            # TemporaryDirectory must already be cleaned up while exported files persist.
+            self.assertFalse(captured_work["dir"].exists())
+            self.assertTrue(export_dir.is_dir())
+            self.assertEqual(sorted(p.name for p in export_dir.iterdir()), sorted(expected_names))
+            for fname in expected_names:
+                self.assertEqual(
+                    (export_dir / fname).read_bytes(),
+                    f"fixture:{fname}:{SHA}".encode("utf-8"),
+                )
+
 

@@ -9,6 +9,14 @@
 import Workspace
 
 WorkspaceModes := {}.{
+    ## All mode-family preset lists share a count message. The caller only
+    ## supplies the empty hint so featured-default apps keep their guidance.
+    presets_message : Workspace.State, Str -> Str
+    presets_message = |workspace, empty_hint| {
+        count = List.len(Workspace.list_presets(workspace))
+        if count == 0 { empty_hint } else { "Showing ${count.to_str()} saved preset(s)." }
+    }
+
     ## Every workspace command, or `Err(NotWorkspace)`. `hooks` holds the
     ## app's `preset(model, words)` and `pin(model, words)` handlers, its
     ## `restore(model, workspace, message)` step for undo and redo, and its
@@ -29,36 +37,44 @@ WorkspaceModes := {}.{
             } else {
                 Ok({ ..model, ok: Bool.False, message: "Usage: compare" })
             }
-        "undo" =>
-            if List.len(words) == 1 {
-                Ok(match Workspace.undo(model.workspace) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
-                    Ok(ws) =>
-                        if Str.is_empty(ws.active.input) {
-                            (hooks.restore)(model, ws, "Undid to empty state.")
-                        } else {
-                            (hooks.restore)(model, ws, "Undid to: ${ws.active.input}")
-                        }
-                })
-            } else {
-                Ok({ ..model, ok: Bool.False, message: "Usage: undo" })
-            }
-        "redo" =>
-            if List.len(words) == 1 {
-                Ok(match Workspace.redo(model.workspace) {
-                    Err(_) => { ..model, ok: Bool.False, message: "Nothing to redo." }
-                    Ok(ws) =>
-                        if Str.is_empty(ws.active.input) {
-                            (hooks.restore)(model, ws, "Redid to empty state.")
-                        } else {
-                            (hooks.restore)(model, ws, "Redid to: ${ws.active.input}")
-                        }
-                })
-            } else {
-                Ok({ ..model, ok: Bool.False, message: "Usage: redo" })
-            }
+        "undo" => Ok(undo(model, words, hooks.restore))
+        "redo" => Ok(redo(model, words, hooks.restore))
         "export" => Ok(export(model, words))
         _ => Err(NotWorkspace)
+    }
+
+    ## Direct undo for apps which also own special view commands.
+    undo = |model, words, restore| {
+        if List.len(words) == 1 {
+            match Workspace.undo(model.workspace) {
+                Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
+                Ok(ws) =>
+                    if Str.is_empty(ws.active.input) {
+                        restore(model, ws, "Undid to empty state.")
+                    } else {
+                        restore(model, ws, "Undid to: ${ws.active.input}")
+                    }
+            }
+        } else {
+            { ..model, ok: Bool.False, message: "Usage: undo" }
+        }
+    }
+
+    ## Direct redo for apps which also own special view commands.
+    redo = |model, words, restore| {
+        if List.len(words) == 1 {
+            match Workspace.redo(model.workspace) {
+                Err(_) => { ..model, ok: Bool.False, message: "Nothing to redo." }
+                Ok(ws) =>
+                    if Str.is_empty(ws.active.input) {
+                        restore(model, ws, "Redid to empty state.")
+                    } else {
+                        restore(model, ws, "Redid to: ${ws.active.input}")
+                    }
+            }
+        } else {
+            { ..model, ok: Bool.False, message: "Usage: redo" }
+        }
     }
 
     ## `preset save|load|del <name>`. `first` says what to do before saving,
@@ -98,6 +114,28 @@ WorkspaceModes := {}.{
                     }
                 }
             _ => { ..model, ok: Bool.False, message: usage }
+        }
+    }
+
+    ## Seed domain-provided featured presets in their original order.
+    seed_defaults = |workspace, defaults, format, summary| List.fold(defaults, workspace, |acc, pair| {
+        (name, params) = pair
+        match Workspace.save_preset(acc, name, format(params), summary(params)) {
+            Ok(next) => next
+            Err(_) => acc
+        }
+    })
+
+    ## Featured defaults use the same mode and arity across calculator apps.
+    preset_with_defaults = |model, words, first, restore, seed, loaded_message| {
+        if word(words, 1) == "defaults" {
+            if List.len(words) == 2 {
+                { ..model, workspace: seed(model.workspace), mode: Presets, ok: Bool.True, message: loaded_message }
+            } else {
+                { ..model, ok: Bool.False, message: "Usage: preset defaults" }
+            }
+        } else {
+            preset_with(model, words, first, restore, "Usage: preset save|load|del <name> | preset defaults")
         }
     }
 

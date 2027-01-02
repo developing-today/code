@@ -77,7 +77,7 @@ Sources: [MAME `0.289` `dbreedjm72`](https://data.spludlow.co.uk/mame/machine/db
 
 ## Living Roc Host ABI Cross-Reference
 
-Deterministic ROC Arcade cartridges and frame-pacing host loops under `pkgs/id/` (informed by Irem M72/M92 hardware timing) run over host platforms implementing the living Roc host ABI contracts audited at `d1aeef9059d9`:
+Deterministic ROC Arcade cartridges and frame-pacing host loops under `pkgs/id/` (informed by Irem M72/M92 hardware timing) run over host platforms implementing the living Roc host ABI contracts audited at `44532836d5e3`:
 
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).

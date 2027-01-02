@@ -7,6 +7,7 @@ import {
   CHECK_ORCHESTRATOR_WORKFLOW_FILE,
   CHECK_RUNS_DDL,
   DEFAULT_BLACKSMITH_FALLBACK_MS,
+  getEnrolledCheckRepos,
   orchestrateCheckDispatch,
   reconcileCheckOnWorkflowRun,
   reportManualCheckRun,
@@ -167,30 +168,84 @@ function baseGitHubMock(
 }
 
 describe("selectRunner", () => {
-  it("always selects GitHub for new org, fork and personal checks, including old overrides", () => {
-    for (const repo of ["developing-today/code", "developing-today-forks/opencode", "dezren39/darwin-nix"]) {
-      for (const requested of [undefined, "auto", "github", "blacksmith", " Blacksmith "]) {
-        expect(selectRunner(repo, requested)).toBe("github");
+  it("never selects Blacksmith for new automatic or legacy explicit requests", () => {
+    for (const repo of [
+      "developing-today/code",
+      "developing-today-forks/openchamber",
+      "dezren39/darwin-nix",
+      "external-org/repo",
+    ]) {
+      for (const request of [
+        undefined,
+        null,
+        "",
+        "auto",
+        " AUTO ",
+        "github",
+        " GITHUB ",
+        "blacksmith",
+        " Blacksmith ",
+      ]) {
+        expect(selectRunner(repo, request)).toBe("github");
       }
     }
   });
 });
 
+describe("getEnrolledCheckRepos", () => {
+  // Oracle: P1-11 3-org check orchestrator rollout — default enrollment spans
+  // developing-today/*, developing-today-forks/*, and dezren39/* via FLEET_REPOS,
+  // while CHECK_ORCHESTRATOR_REPOS overrides the set when non-empty.
+  it("enrolls active repos across all 3 orgs by default", () => {
+    const db = new FakeCheckDb();
+    const enrolled = getEnrolledCheckRepos(makeEnv(db));
+    for (const repo of [
+      "developing-today/code",
+      "developing-today/hardware-doc",
+      "developing-today-forks/openchamber",
+      "developing-today-forks/kaneo",
+      "dezren39/darwin-nix",
+      "dezren39/magic-nix-cache",
+    ]) {
+      expect(enrolled.has(repo)).toBe(true);
+    }
+    expect(enrolled.has("unlisted/repo")).toBe(false);
+  });
+
+  it("honors explicit CHECK_ORCHESTRATOR_REPOS allowlist override", () => {
+    const db = new FakeCheckDb();
+    const enrolled = getEnrolledCheckRepos(
+      makeEnv(db, { CHECK_ORCHESTRATOR_REPOS: "dezren39/nix, developing-today/code" }),
+    );
+    expect([...enrolled]).toEqual(["dezren39/nix", "developing-today/code"]);
+  });
+});
+
 describe("orchestrateCheckDispatch", () => {
-  it.each([undefined, "blacksmith"])(
-    "creates a Check Run and dispatches GitHub-only input (%s)",
-    async (requestedRunner) => {
+  // New ingress is GitHub-only across all owners, including old callers
+  // which explicitly requested Blacksmith. Existing ledger fixtures below
+  // still exercise historical Blacksmith fallback and reconciliation.
+  it.each([
+    { repo: "developing-today/code", requestedRunner: undefined, expectedRunner: "github" as const },
+    { repo: "developing-today/code", requestedRunner: "auto", expectedRunner: "github" as const },
+    { repo: "developing-today/code", requestedRunner: "github", expectedRunner: "github" as const },
+    { repo: "developing-today-forks/openchamber", requestedRunner: "blacksmith", expectedRunner: "github" as const },
+    { repo: "developing-today-forks/openchamber", requestedRunner: "auto", expectedRunner: "github" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: undefined, expectedRunner: "github" as const },
+    { repo: "dezren39/darwin-nix", requestedRunner: "blacksmith", expectedRunner: "github" as const },
+  ])(
+    "creates a Check Run and dispatches $expectedRunner for $repo (requested=$requestedRunner)",
+    async ({ repo, requestedRunner, expectedRunner }) => {
       const db = new FakeCheckDb();
       const env = makeEnv(db);
       let dispatchedBody: { inputs: Record<string, string> } | undefined;
       const fetchFn = baseGitHubMock((url, init) => {
-        if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
+        if (url.endsWith(`/repos/${repo}/check-runs`) && init?.method === "POST") {
           return jsonResp({ id: 777 }, 201);
         }
         if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
           dispatchedBody = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
-          if (!["auto", "github"].includes(dispatchedBody.inputs.runner))
-            return jsonResp({ message: "Invalid runner choice" }, 422);
+          if (dispatchedBody.inputs.runner !== "github") return jsonResp({ message: "Invalid runner choice" }, 422);
           return new Response(null, { status: 204 });
         }
         return null;
@@ -199,7 +254,7 @@ describe("orchestrateCheckDispatch", () => {
       const res = await orchestrateCheckDispatch(
         env,
         {
-          repo: "developing-today/code",
+          repo,
           headSha: "abcdef1234567",
           headBranch: "feat/x",
           requestedRunner,
@@ -208,13 +263,13 @@ describe("orchestrateCheckDispatch", () => {
         { now: NOW, fetchFn },
       );
       expect(res.ok).toBe(true);
-      expect(res.runner).toBe("github");
+      expect(res.runner).toBe(expectedRunner);
       expect(res.checkRunId).toBe(777);
       expect(res.dispatched).toBe(true);
       expect(dispatchedBody).toBeDefined();
-      expect(dispatchedBody!.inputs.runner).toBe("github");
+      expect(dispatchedBody!.inputs.runner).toBe(expectedRunner);
       expect(db.rows.size).toBe(1);
-      expect([...db.rows.values()][0].runner).toBe("github");
+      expect([...db.rows.values()][0].runner).toBe(expectedRunner);
     },
   );
 
@@ -415,6 +470,127 @@ describe("runCheckReconcilerSweep", () => {
     expect(cancelled).toBe(true);
     expect(redispatchedRunner).toBe("github");
     expect(db.rows.get(dispatchId)?.fallback_used).toBe(1);
+  });
+
+  it("triggers fallback when parent workflow_run is in_progress past threshold but downstream execute job is still queued (oracle: Blacksmith queued-job fallback after resolve)", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-3001-dd";
+    const oldTime = new Date(NOW.getTime() - DEFAULT_BLACKSMITH_FALLBACK_MS - 60_000).toISOString();
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 558,
+      workflow_run_id: 9004,
+      status: "in_progress",
+      conclusion: null,
+      dispatched_at: oldTime,
+      updated_at: oldTime,
+    });
+
+    let cancelled = false;
+    let redispatchedRunner = "";
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/runs`)) {
+        return jsonResp({
+          workflow_runs: [{ id: 9004, display_title: `fleet-check-orchestrator ${dispatchId}`, status: "in_progress" }],
+        });
+      }
+      if (url.includes("/actions/runs/9004/jobs")) {
+        return jsonResp({
+          jobs: [
+            { name: "resolve", status: "completed", conclusion: "success" },
+            { name: "execute", status: "queued" },
+          ],
+        });
+      }
+      if (url.endsWith("/actions/runs/9004/cancel")) {
+        cancelled = true;
+        return jsonResp({}, 202);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        const body = JSON.parse(String(init?.body)) as { inputs: { runner: string } };
+        redispatchedRunner = body.inputs.runner;
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/repos/developing-today/code/check-runs/558") && init?.method === "PATCH") {
+        return jsonResp({ id: 558 });
+      }
+      return null;
+    });
+
+    const summary = await runCheckReconcilerSweep(env, { now: NOW, fetchFn });
+    expect(summary.fallbacks).toBe(1);
+    expect(cancelled).toBe(true);
+    expect(redispatchedRunner).toBe("github");
+    expect(db.rows.get(dispatchId)?.runner).toBe("github");
+    expect(db.rows.get(dispatchId)?.fallback_used).toBe(1);
+  });
+
+  it("does not trigger fallback when parent workflow_run is in_progress past threshold and downstream execute job is already in_progress (oracle: active Blacksmith job must not be cancelled)", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-3002-ee";
+    const oldTime = new Date(NOW.getTime() - DEFAULT_BLACKSMITH_FALLBACK_MS - 60_000).toISOString();
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 559,
+      workflow_run_id: 9005,
+      status: "in_progress",
+      conclusion: null,
+      dispatched_at: oldTime,
+      updated_at: oldTime,
+    });
+
+    let cancelled = false;
+    let redispatched = false;
+    const fetchFn = baseGitHubMock((url) => {
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/runs`)) {
+        return jsonResp({
+          workflow_runs: [{ id: 9005, display_title: `fleet-check-orchestrator ${dispatchId}`, status: "in_progress" }],
+        });
+      }
+      if (url.includes("/actions/runs/9005/jobs")) {
+        return jsonResp({
+          jobs: [
+            { name: "resolve", status: "completed", conclusion: "success" },
+            { name: "execute", status: "in_progress" },
+          ],
+        });
+      }
+      if (url.endsWith("/actions/runs/9005/cancel")) {
+        cancelled = true;
+        return jsonResp({}, 202);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        redispatched = true;
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    const summary = await runCheckReconcilerSweep(env, { now: NOW, fetchFn });
+    expect(summary.fallbacks).toBe(0);
+    expect(summary.waiting).toBe(1);
+    expect(cancelled).toBe(false);
+    expect(redispatched).toBe(false);
+    expect(db.rows.get(dispatchId)?.runner).toBe("blacksmith");
+    expect(db.rows.get(dispatchId)?.fallback_used).toBe(0);
   });
 });
 

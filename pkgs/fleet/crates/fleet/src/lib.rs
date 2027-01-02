@@ -25,9 +25,13 @@
 //! ungated — it compiles into every variant's library unchanged.
 
 pub mod deploy_host;
+#[cfg(feature = "enroll")]
 pub mod enroll;
 #[cfg(feature = "generate")]
 pub mod generate;
+#[cfg(any(feature = "enroll", feature = "host"))]
+pub mod host_creds;
+#[cfg(feature = "host")]
 pub mod host_telemetry;
 #[cfg(feature = "id")]
 pub mod id_key;

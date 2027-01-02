@@ -136,7 +136,19 @@ test(
         assert.equal(rec.workload.id, workloadId);
         assert.equal(rec.status, "ok", `${workloadId} failed budget: ${JSON.stringify(rec.budget.reasons)}`);
         assert.equal(rec.workload.frameCount, frames);
-        assert.equal(rec.timings.cpuWallRatio, null, "Node CPU cannot stand in for the native process");
+        if (process.platform === "linux") {
+          assert.ok(
+            typeof rec.timings.cpuWallRatio === "number" &&
+              Number.isFinite(rec.timings.cpuWallRatio) &&
+              rec.timings.cpuWallRatio >= 0,
+            `expected genuine child cpuWallRatio on Linux, got ${rec.timings.cpuWallRatio}`,
+          );
+        } else {
+          assert.ok(
+            rec.timings.cpuWallRatio === null ||
+              (typeof rec.timings.cpuWallRatio === "number" && rec.timings.cpuWallRatio >= 0),
+          );
+        }
         assert.equal(rec.workload.ticksExecuted, frames);
         assert.equal(rec.workload.ticksSkipped, 0);
         assert.match(rec.workload.actualFinalDigest, /^sha256:[0-9a-f]{64}$/);
@@ -317,4 +329,32 @@ test("createStdioVmHost fails fast without hanging or leaking /tmp/vmbench-host-
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("readChildProcessCpuUs parses Linux /proc/<pid>/schedstat and /proc/<pid>/stat and returns null when unreadable", async () => {
+  // Oracle: Genuine child CPU reader prefers nanosecond schedstat, falls back to
+  // stat utime+stime ticks, and returns null when neither file exists (never synthesizes).
+  const { readChildProcessCpuUs } = await import("./host-bridge.mjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vm-proc-cpu-"));
+  try {
+    assert.equal(readChildProcessCpuUs(0, root), null);
+    assert.equal(readChildProcessCpuUs(99999, root), null);
+
+    fs.mkdirSync(path.join(root, "101"), { recursive: true });
+    fs.writeFileSync(path.join(root, "101", "schedstat"), "2500000 100000 5\n", "utf8");
+    assert.equal(readChildProcessCpuUs(101, root), 2500);
+
+    fs.mkdirSync(path.join(root, "102"), { recursive: true });
+    // Field 2 has spaces/parens to verify lastIndexOf(')') parsing; fields 14 (utime)=12, 15 (stime)=3.
+    fs.writeFileSync(
+      path.join(root, "102", "stat"),
+      "102 (chip8 (stdio)) R 1 1 1 0 -1 0 0 0 0 0 12 3 0 0 20 0 1 0 0\n",
+      "utf8",
+    );
+    const statUs = readChildProcessCpuUs(102, root);
+    assert.ok(typeof statUs === "number" && statUs > 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 

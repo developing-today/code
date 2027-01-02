@@ -20,12 +20,12 @@ Between October 27 and November 24, 2026, Ghostty shipped **`1.4.0`** (2,889 com
 
 ## Release Matrix (`Oct`–`Nov 2026`)
 
-| Artifact | Release Date | Key ABI, Packaging & Performance Changes | Primary Reference |
-| --- | --- | --- | --- |
-| **Ghostty `1.4.0`** | Oct 27, 2026 | Zig `0.17` required; off-`@cImport` build; dedicated PTY drain thread (`+25%`–`55%` macOS I/O); idle scrollback compression (`70%`–`90%` RSS cut); Linux/FreeBSD EGL+`DMABUF` render thread (GTK `4.18`, `libadwaita 1.7`, true fractional scaling); 100% Kitty graphics (`16x` SIMD parse); `OSC 5522` clipboard; `OSC 7501` status parsing; 10 GHSAs patched. | [Ghostty 1.4.0 Release Notes](https://ghostty.org/docs/install/release-notes/1-4-0) |
-| **`libghostty-vt 1.0.0`** | Nov 6, 2026 | First stable C ABI release (`libc++`-free, freestanding-capable, CI-tested on macOS, Linux, Windows MSVC/GNU, FreeBSD, Android, iOS, Wasm). | [libghostty-vt Release Notes](https://lib.ghostty.org/vt/release-notes.html) |
-| **`libghostty-vt 1.0.1`** | Nov 11, 2026 | Prebuilt Windows `x86_64`/`aarch64` (`*-windows-gnu`) DLL/import/static zips + relocatable `pkg-config`; Linux `glibc` `memset`/`memcpy`/`memmove` (`+23%` arm64, `+10%` x86_64); Darwin static `memset` shadowing fix; AVX-512 system `simdutf` fix; line-limit decommit storm fix (`6.7x` Linux / `1.8x` macOS); CSI 14-insn parser; failed `RenderState` dirty-row safety fix. | [libghostty-vt Release Notes](https://lib.ghostty.org/vt/release-notes.html) |
-| **`libghostty-vt 1.0.2`** | Nov 24, 2026 | Single-copy styled row move for `IL`/`DL` with `DECSLRM` margins (`1.8x` x86_64, `1.6x` M1 Pro); one-pass `OSC 8` hyperlink hashing (`1.3x`); `CHA`/`HPA`/CR + blank-row erase speedups (`3%`–`6%`); C API ignores `OSC 72` Kitty DnD queries so apps fall back; snapshot pending-wrap preservation at any column. | [libghostty-vt Release Notes](https://lib.ghostty.org/vt/release-notes.html) |
+| Artifact                  | Release Date | Key ABI, Packaging & Performance Changes                                                                                                                                                                                                                                                                                                                                          | Primary Reference                                                                   |
+| ------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Ghostty `1.4.0`**       | Oct 27, 2026 | Zig `0.17` required; off-`@cImport` build; dedicated PTY drain thread (`+25%`–`55%` macOS I/O); idle scrollback compression (`70%`–`90%` RSS cut); Linux/FreeBSD EGL+`DMABUF` render thread (GTK `4.18`, `libadwaita 1.7`, true fractional scaling); 100% Kitty graphics (`16x` SIMD parse); `OSC 5522` clipboard; `OSC 7501` status parsing; 10 GHSAs patched.                   | [Ghostty 1.4.0 Release Notes](https://ghostty.org/docs/install/release-notes/1-4-0) |
+| **`libghostty-vt 1.0.0`** | Nov 6, 2026  | First stable C ABI release (`libc++`-free, freestanding-capable, CI-tested on macOS, Linux, Windows MSVC/GNU, FreeBSD, Android, iOS, Wasm).                                                                                                                                                                                                                                       | [libghostty-vt Release Notes](https://lib.ghostty.org/vt/release-notes.html)        |
+| **`libghostty-vt 1.0.1`** | Nov 11, 2026 | Prebuilt Windows `x86_64`/`aarch64` (`*-windows-gnu`) DLL/import/static zips + relocatable `pkg-config`; Linux `glibc` `memset`/`memcpy`/`memmove` (`+23%` arm64, `+10%` x86_64); Darwin static `memset` shadowing fix; AVX-512 system `simdutf` fix; line-limit decommit storm fix (`6.7x` Linux / `1.8x` macOS); CSI 14-insn parser; failed `RenderState` dirty-row safety fix. | [libghostty-vt Release Notes](https://lib.ghostty.org/vt/release-notes.html)        |
+| **`libghostty-vt 1.0.2`** | Nov 24, 2026 | Single-copy styled row move for `IL`/`DL` with `DECSLRM` margins (`1.8x` x86_64, `1.6x` M1 Pro); one-pass `OSC 8` hyperlink hashing (`1.3x`); `CHA`/`HPA`/CR + blank-row erase speedups (`3%`–`6%`); C API ignores `OSC 72` Kitty DnD queries so apps fall back; snapshot pending-wrap preservation at any column.                                                                | [libghostty-vt Release Notes](https://lib.ghostty.org/vt/release-notes.html)        |
 
 ## Deep Dive: Dynamic Linking, Symbol Interposition & ABI Boundaries
 
@@ -50,16 +50,16 @@ Between October 27 and November 24, 2026, Ghostty shipped **`1.4.0`** (2,889 com
 
 ## Deep Dive: Performance Engineering Benchmarks
 
-| Workload / Optimization | Before | After | Speedup / Reduction | Platform / Scope |
-| --- | --- | --- | --- | --- |
-| 1,000-line scrollback limit ASCII (no per-trim decommit) | `298 MB/s` | `1,983 MB/s` | **`6.7x`** | Linux (`libghostty-vt 1.0.1`) |
-| 1,000-line scrollback limit ASCII (no per-trim decommit) | `2,214 MB/s` | `4,093 MB/s` | **`1.8x`** | macOS (`libghostty-vt 1.0.1`) |
-| `IL`/`DL` styled row moves with `DECSLRM` margins (tmux/Neovim splits) | `1,716 ms` / `1,100 ms` | `936 ms` / `695 ms` | **`1.8x`** (`x86_64`) / **`1.6x`** (M1 Pro) | `libghostty-vt 1.0.2` |
-| Plain ASCII VT parser benchmark | `128 MB/s` | `725 MB/s` | **`5.7x`** | Ghostty `1.4.0` |
-| End-to-end `cat` of 150 MB file (dedicated PTY drain thread) | `1.5 s` | `566 ms` | **`2.65x`** (`+25%`–`55%` I/O) | macOS M4 Max (`1.4.0`) |
-| CSI parameter digit parsing | `23` insns, `5` branches | `14` insns, `2` branches | **`-39%` insns** (`+5%` style-heavy) | `x86_64` (`1.0.1`) |
-| Idle scrollback compression (physical RSS) | Uncompressed | Compressed on idle | **`70%`–`90%` RSS reduction** | macOS & 64-bit Linux (`1.4.0`) |
-| Hidden-tab GPU memory (1 visible + 20 hidden tabs) | `~385 MiB` | `~18 MiB` (`< 1 ms` rebuild) | **`-95%` GPU RAM** | macOS (`1.4.0`) |
+| Workload / Optimization                                                | Before                   | After                        | Speedup / Reduction                         | Platform / Scope               |
+| ---------------------------------------------------------------------- | ------------------------ | ---------------------------- | ------------------------------------------- | ------------------------------ |
+| 1,000-line scrollback limit ASCII (no per-trim decommit)               | `298 MB/s`               | `1,983 MB/s`                 | **`6.7x`**                                  | Linux (`libghostty-vt 1.0.1`)  |
+| 1,000-line scrollback limit ASCII (no per-trim decommit)               | `2,214 MB/s`             | `4,093 MB/s`                 | **`1.8x`**                                  | macOS (`libghostty-vt 1.0.1`)  |
+| `IL`/`DL` styled row moves with `DECSLRM` margins (tmux/Neovim splits) | `1,716 ms` / `1,100 ms`  | `936 ms` / `695 ms`          | **`1.8x`** (`x86_64`) / **`1.6x`** (M1 Pro) | `libghostty-vt 1.0.2`          |
+| Plain ASCII VT parser benchmark                                        | `128 MB/s`               | `725 MB/s`                   | **`5.7x`**                                  | Ghostty `1.4.0`                |
+| End-to-end `cat` of 150 MB file (dedicated PTY drain thread)           | `1.5 s`                  | `566 ms`                     | **`2.65x`** (`+25%`–`55%` I/O)              | macOS M4 Max (`1.4.0`)         |
+| CSI parameter digit parsing                                            | `23` insns, `5` branches | `14` insns, `2` branches     | **`-39%` insns** (`+5%` style-heavy)        | `x86_64` (`1.0.1`)             |
+| Idle scrollback compression (physical RSS)                             | Uncompressed             | Compressed on idle           | **`70%`–`90%` RSS reduction**               | macOS & 64-bit Linux (`1.4.0`) |
+| Hidden-tab GPU memory (1 visible + 20 hidden tabs)                     | `~385 MiB`               | `~18 MiB` (`< 1 ms` rebuild) | **`-95%` GPU RAM**                          | macOS (`1.4.0`)                |
 
 ## Concrete Relevance & Actionable Ideas for `developing-today/code`
 

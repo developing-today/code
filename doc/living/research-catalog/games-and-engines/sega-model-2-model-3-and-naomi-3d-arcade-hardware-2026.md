@@ -59,7 +59,7 @@ Sega's 1990s 3D arcade lineage—**Model 2** (1993), **Model 3** (1996–1999), 
 
 ## Living Roc Host ABI Cross-Reference
 
-ROC Arcade cartridges and host peripheral/effect boundaries under `pkgs/id/` (referenced in Section 6 above) run over host platforms implementing the living Roc host ABI contracts audited at `7791cb380148`:
+ROC Arcade cartridges and host peripheral/effect boundaries under `pkgs/id/` (referenced in Section 6 above) run over host platforms implementing the living Roc host ABI contracts audited at `80dc417aff1d`:
 
 - **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../../../pkgs/id/examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../../../pkgs/id/crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../../../pkgs/id/examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).

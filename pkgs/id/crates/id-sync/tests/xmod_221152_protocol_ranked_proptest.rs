@@ -62,7 +62,14 @@ fn oracle_rank(
 
 fn project_rows(rows: &[FindMatch]) -> Vec<(MatchKind, bool, String, u8)> {
     rows.iter()
-        .map(|m| (m.kind, m.is_hash_match, m.name.clone(), m.hash.as_bytes()[0]))
+        .map(|m| {
+            (
+                m.kind,
+                m.is_hash_match,
+                m.name.clone(),
+                m.hash.as_bytes()[0],
+            )
+        })
         .collect()
 }
 

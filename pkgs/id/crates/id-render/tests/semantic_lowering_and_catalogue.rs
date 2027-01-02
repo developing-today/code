@@ -481,6 +481,7 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
         TerminalLowerOptions {
             width: 80,
             ansi: true,
+            unicode: true,
         },
     );
     let plain = lower_semantic_terminal(
@@ -488,6 +489,7 @@ fn eleven_target_elements_lower_cleanly_across_all_four_targets() {
         TerminalLowerOptions {
             width: 80,
             ansi: false,
+            unicode: true,
         },
     );
     assert!(!plain.text.contains('\x1b'));
@@ -828,6 +830,7 @@ fn all_39_portable_kinds_have_dedicated_lowering_and_zero_fallthrough() {
             TerminalLowerOptions {
                 width: 80,
                 ansi: false,
+                unicode: true,
             },
         );
         assert!(
@@ -1095,6 +1098,7 @@ fn adversarial_terminal_plain_strips_ansi_csi_osc_c1_and_masks_secrets() {
         TerminalLowerOptions {
             width: 80,
             ansi: false,
+            unicode: true,
         },
     );
     assert!(!plain.text.contains('\x1b'), "ESC leaked in plain mode");
@@ -1154,6 +1158,7 @@ fn adversarial_terminal_plain_strips_ansi_csi_osc_c1_and_masks_secrets() {
         TerminalLowerOptions {
             width: 80,
             ansi: true,
+            unicode: true,
         },
     );
     assert!(

@@ -13,7 +13,7 @@ Declared in [`app.toml`](app.toml):
 - **App ID / name / version**: `id = "bellhop-peak"`, `name = "Bellhop Peak"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
 - **Program (`[program]`)**: `kind = "roc-world"`, `source = "program/"`
 - **Web route**: `/bellhop-peak` (`mode = "adapter"`, `wasm_bundle = "web/bellhop-peak-web.wasm"`)
-- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`)
 - **Purity and permissions**: `purity = "impure"`, `permissions = ["time.tick"]`
 
 ## Commands and host contract

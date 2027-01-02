@@ -1,5 +1,6 @@
 // One collision model for both touch and keyboard. Footprints stay in world pixels.
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
+import {pitches} from './floor.mjs'
 import {CABINET_REGISTRY} from './cabinet-registry.mjs'
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 export const AVATAR_RADIUS_RATIO = Object.freeze({ small: 0.29 / 0.35, medium: 1, large: 0.45 / 0.35 })
@@ -308,7 +309,30 @@ export function movement(p, api = {}) {
         }
         let blocked = false
         for (const o of list) {
-          if (!o || !o.solid || gap(q, o) >= r) continue
+          if (!o) continue
+          if (o.kind === 'net') {
+            const field = pitches.find(f =>
+              Math.abs(o.x - f.x) <= f.w / 2 + 55 && Math.abs(o.y - f.y) <= f.h / 2 + 55
+            )
+            if (!field) continue
+            const dir = Math.sign(o.x - field.x)
+            const panels = [
+              { x: o.x + dir * o.w / 2, y: o.y, w: 4, h: o.h },
+              { x: o.x, y: o.y - o.h / 2, w: o.w, h: 4 },
+              { x: o.x, y: o.y + o.h / 2, w: o.w, h: 4 },
+            ]
+            for (const panel of panels) {
+              if (gap(q, panel) >= r) continue
+              const inside = gap(p, panel) < r
+              if (!inside || gap(q, panel) <= gap(p, panel)) {
+                blocked = true
+                break
+              }
+            }
+            if (blocked) break
+            continue
+          }
+          if (!o.solid || gap(q, o) >= r) continue
           const inside = gap(p, o) < r
           if (o.kind === 'chair' && (inside || p.jump > 18)) continue
           if (o.surfaceHeight && (inside || p.jump >= o.surfaceHeight)) continue
@@ -340,7 +364,10 @@ export function movement(p, api = {}) {
     // blocked stick or a dropped render frame must not skate the feet.
     const travelled = Math.hypot(p.x - oldX, p.y - oldY)
     p.moving = safeDt > 0 && travelled > safeDt
-    if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
+    if (!airborne && travelled > 0) stride = (stride + travelled / 84) % 1
+    // A restored sit emote without internal seat state must not suppress
+    // the walking pose while the avatar is actually travelling (#37162).
+    if (p.moving && !seated && p.emote === 'sit') { p.emote = ''; delete p.seat }
     if (p.moving) {
       const mag = Math.hypot(vx, vy)
       const faceDir = mag > RUN_SPEED + 1 ? vx / mag : x
@@ -413,8 +440,8 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
-const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
+const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot','demoGif','demoMp4','demoFrames','mediaTiers','licenseUrl']
+const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|runtimes|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
 const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/
 const EXPLICIT_LAUNCH_CREDS_RE = /^https?:\/\/[^/?#]*@/i
 const SAFE_SYSTEM_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -533,7 +560,7 @@ function derivePrimaryGenre(o){
   return Object.hasOwn(CATEGORY_PRIMARY_GENRE,kind)?CATEGORY_PRIMARY_GENRE[kind]:'arcade'
 }
 const normKindToken=v=>typeof v==='string'?v.trim().toLowerCase().replace(/[\s_]+/g,'-'):''
-const NON_GAME_KINDS=new Set(['cartridge-machine','fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
+const NON_GAME_KINDS=new Set(['fixture-subset','platform','fixture','id-roc-platform','roc-app-platform'])
 const SEMANTIC_DUPLICATE_ALIASES=new Map([['chip-8','chip8']])
 function isNonGameListing(o){
   return NON_GAME_KINDS.has(normKindToken(o.kind))||

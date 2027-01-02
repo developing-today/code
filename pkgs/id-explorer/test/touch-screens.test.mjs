@@ -441,9 +441,10 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
   let nextId = 1;
   const timeouts = new Map();
   const intervals = new Map();
-  const fakeSetTimeout = fn => { const id = nextId++; timeouts.set(id, fn); return id; };
+  const timeoutDelays = [], intervalDelays = [];
+  const fakeSetTimeout = (fn, ms) => { const id = nextId++; timeouts.set(id, fn); timeoutDelays.push(ms); return id; };
   const fakeClearTimeout = id => { timeouts.delete(id); };
-  const fakeSetInterval = fn => { const id = nextId++; intervals.set(id, fn); return id; };
+  const fakeSetInterval = (fn, ms) => { const id = nextId++; intervals.set(id, fn); intervalDelays.push(ms); return id; };
   const fakeClearInterval = id => { intervals.delete(id); };
 
   const win = {
@@ -686,6 +687,54 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
     touch.stop();
     assert.equal(intervals.size, 0);
     surface.remove();
+  }
+
+  // Tetromino Well: explicit horizontal DAS 210ms and ARR 160ms,
+  // with rotation/drop edge-triggered and no timer after release/pause.
+  {
+    setPadStyle("dpad");
+    const records = { phase:"in_progress", topped_out:false, paused:false, score:0, lines:0, current_piece:"T", next_three:["I","O","S"] };
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const sent=[];
+    const touch=createTouch("tetromino-well",{send:c=>sent.push(c),active:()=>true});
+    const text=Array.from({length:20},(_,i)=>`${i+1}|..........|`).join("\n");
+    touch.paint(surface,records,text);
+    const root=surface.childNodes[0];
+    const button=name=>surface.querySelectorAll("button").find(b=>b.getAttribute("aria-label")===name);
+    const left=button("Left"), up=button("Up"), down=button("Down");
+    assert.ok(left&&up&&down);
+    timeouts.clear(); intervals.clear(); timeoutDelays.length=0; intervalDelays.length=0;
+    root.dispatchEvent(ptr("pointerdown",{target:left,pointerId:1}));
+    assert.deepEqual(sent,[["a"]]);
+    assert.equal(timeoutDelays.at(-1),210);
+    for(const [id,fn] of [...timeouts]) {timeouts.delete(id);fn();}
+    assert.deepEqual(sent,[["a"],["a"]],"first repeat at DAS, not DAS+ARR");
+    assert.equal(intervalDelays.at(-1),160);
+    for(const fn of [...intervals.values()]) fn();
+    assert.deepEqual(sent,[["a"],["a"],["a"]]);
+    root.dispatchEvent(ptr("pointerup",{target:left,pointerId:1}));
+    root.dispatchEvent(ptr("click",{target:left,detail:1}));
+    assert.equal(intervals.size,0);
+    assert.equal(sent.length,3,"no compatible-click extra command");
+    for(const [b,command] of [[up,"q"],[down,"drop"]]) {
+      // The renderer may already have a 180ms refused-command notice
+      // pending. A nonrepeat press must not add another timeout or interval.
+      const pending = [...timeouts.keys()];
+      const count = sent.length;
+      root.dispatchEvent(ptr("pointerdown",{target:b,pointerId:2}));
+      assert.deepEqual([...timeouts.keys()],pending,"rotation/drop never arms a hold timeout");
+      assert.equal(intervals.size,0);
+      assert.equal(sent.length,count,"edge action waits for compatible click");
+      root.dispatchEvent(ptr("pointerup",{target:b,pointerId:2}));
+      root.dispatchEvent(ptr("click",{target:b,detail:1}));
+      assert.equal(sent.length,count+1);
+      assert.deepEqual(sent.at(-1),[command]);
+    }
+    assert.equal(sent.length,5);
+    touch.paint(surface,{...records,paused:true},text);
+    assert.ok(!button("Left")&&!button("Down"),"paused well has no repeated movement target");
+    touch.stop(); surface.remove();
   }
 
   // 4. Sparse arrays, null/non-string row entries, and null board in tileAt/drawTiles never throw or produce NaN
@@ -3026,3 +3075,209 @@ test("Sundial Sprint replaces steering and dash with Next after either result", 
     assert.deepEqual(commands(outcome), { Next: ["next"], Help: ["help"], Reset: ["reset"] });
   }
 });
+
+test("oracle: M2 F5 resolveTouchStickRepeat defaults directional sticks to non-zero repeat while honoring explicit 0 and stickRelease", async () => {
+  const { resolveTouchStickRepeat, DEFAULT_TOUCH_STICK_REPEAT_MS } = await import("../player/touch/view.mjs");
+  assert.equal(resolveTouchStickRepeat({ stick: "4way" }), DEFAULT_TOUCH_STICK_REPEAT_MS);
+  assert.ok(DEFAULT_TOUCH_STICK_REPEAT_MS > 0);
+  assert.equal(resolveTouchStickRepeat({ stick: "4way", repeat: 180 }), 180);
+  assert.equal(resolveTouchStickRepeat({ stick: "4way", repeat: 0 }), 0);
+  assert.equal(resolveTouchStickRepeat({ stick: "8way", stickRelease: true }), 0);
+  assert.equal(resolveTouchStickRepeat({ stick: "8way", stickRelease: true, repeat: 150 }), 0);
+});
+
+test("oracle: M2 F8 touch/view exposes Cmd toggle and submits custom commands when screen has no field", async () => {
+  const { createTouch } = await import("../player/touch/view.mjs");
+  const { touchScreen } = await import("../player/touch/view.mjs");
+  assert.ok(touchScreen("sundial-sprint", { ticks: 0, heat: 0, score: 0, app_result: { outcome: "in_progress" } }, "Dial\nQueued: -"));
+  const sent = [];
+  const makeEl = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeName: tag.toUpperCase(),
+      localName: tag.toLowerCase(),
+      className: "",
+      textContent: "",
+      value: "",
+      attributes: [],
+      childNodes: [],
+      children: [],
+      parentNode: null,
+      isConnected: true,
+      dataset: {},
+      style: { setProperty() {} },
+      replaceWith(next) {
+        if (!el.parentNode) return;
+        const idx = el.parentNode.childNodes.indexOf(el);
+        if (idx >= 0) {
+          next.parentNode = el.parentNode;
+          el.parentNode.childNodes[idx] = next;
+          el.parentNode.children[idx] = next;
+        }
+        el.parentNode = null;
+      },
+      remove() {
+        if (!el.parentNode) return;
+        el.parentNode.childNodes = el.parentNode.childNodes.filter(c => c !== el);
+        el.parentNode.children = el.parentNode.children.filter(c => c !== el);
+        el.parentNode = null;
+      },
+      classList: {
+        _set: new Set(),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        toggle(c, on) { const next = on === undefined ? !this._set.has(c) : Boolean(on); if (next) this._set.add(c); else this._set.delete(c); return next; },
+        contains(c) { return this._set.has(c) || el.className.split(/\s+/).includes(c); },
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      removeAttribute(k) { attrs.delete(k); },
+      append(...nodes) { for (const n of nodes) { if (n) { n.parentNode = el; el.childNodes.push(n); el.children.push(n); } } },
+      replaceChildren(...nodes) { el.childNodes = []; el.children = []; el.append(...nodes); },
+      addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+      removeEventListener() {},
+      contains(target) {
+        if (target === el) return true;
+        return el.childNodes.some(c => c?.contains?.(target));
+      },
+      dispatch(t, ev = {}) { for (const fn of listeners.get(t) ?? []) fn({ target: el, preventDefault() {}, ...ev }); },
+      closest(sel) {
+        if (sel === "button" && el.tagName === "BUTTON") return el;
+        return el.parentNode?.closest?.(sel) ?? null;
+      },
+      querySelector(sel) {
+        const match = (n) => {
+          if (sel === "input" && n.tagName === "INPUT") return n;
+          if (sel.startsWith(".") && n.className?.split(/\s+/).includes(sel.slice(1))) return n;
+          if (sel.includes(" ")) {
+            const [a, b] = sel.split(" ");
+            const found = match(n);
+            if (found && n.className?.split(/\s+/).includes(a.replace(/^\./, ""))) return n.querySelector(b);
+          }
+          for (const c of n.childNodes ?? []) {
+            const r = c.querySelector?.(sel);
+            if (r) return r;
+          }
+          return null;
+        };
+        if (sel === ".touch-cmd-field input") {
+          const form = el.querySelector(".touch-cmd-field");
+          return form?.querySelector("input") ?? null;
+        }
+        return match(el);
+      },
+      focus() {},
+    };
+    return el;
+  };
+  const doc = { createElement: makeEl, hidden: false, defaultView: { setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} } };
+  const surface = makeEl("div");
+  surface.ownerDocument = doc;
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const view = createTouch("sundial-sprint", { send: cmds => sent.push(...cmds), active: () => true });
+    view.paint(surface, { ticks: 0, heat: 0, score: 0, app_result: { outcome: "in_progress" } }, "Dial\nQueued: -");
+    const root = surface.childNodes[0];
+    const toggleBtn = root.querySelector(".touch-cmd-toggle");
+    assert.ok(toggleBtn, "Cmd toggle button must render when screen has no field");
+    assert.equal(toggleBtn.textContent, "Cmd");
+    assert.equal(root.querySelector(".touch-cmd-field"), null, "collapsed by default");
+
+    // Click Cmd toggle -> opens form
+    root.dispatch("click", { target: toggleBtn, detail: 1 });
+    const form = root.querySelector(".touch-cmd-field");
+    assert.ok(form, "Cmd form opens after clicking toggle");
+    const input = form.querySelector("input");
+    assert.ok(input);
+    input.value = "custom word";
+    root.dispatch("submit", { target: form });
+    assert.deepEqual(sent, ["custom word"]);
+    assert.equal(input.value, "");
+    view.stop();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+
+test("oracle: M5 new game touch screens expose real commands and field inputs", () => {
+  const mini = touchScreen("mini-crossword", {
+    puzzle_index: 1, puzzle_count: 16, filled: 4, open: 17,
+    strikes: 0, strike_limit: 12, reveals: 0, reveal_cap: 5,
+    hints: 0, hint_cap: 3, round: 1, streak: 0, score: 0, solved: false, failed: false,
+  }, "Grid\nButtons: [Hint] [Check]", {});
+  assert.ok(mini.field, "mini-crossword exposes a text input field");
+  const miniCmds = touchItems(mini).flatMap(itemCommands);
+  assert.ok(miniCmds.includes("hint") && miniCmds.includes("check") && miniCmds.includes("turn"));
+
+  const sky = touchScreen("sky-courier", {
+    port: 0, pet: 0, voyage: 1, flights: 0, credits: 20, goal: 100, capacity: 4,
+    cargo: [0, 0, 0], delivered: [0, 0, 0], required: [2, 2, 2], prices: [5, 10, 20],
+    hints: 0, won: false, grade: "-", app_result: { outcome: "in_progress" },
+  }, "Sky Courier\nButtons: [buy food]", {});
+  const skyCmds = touchItems(sky).flatMap(itemCommands);
+  assert.ok(skyCmds.includes("buy food") && skyCmds.includes("fly ember") && skyCmds.includes("pet 1"));
+
+  const q4 = touchScreen("quarry-four", {
+    p1: 0, p2: 0, p3: 0, p4: 0, turns: 0, moves_left: 49, outcome: "in_progress",
+    seat: 1, cpu: false, humans: 1, difficulty: 1, threat: false,
+  }, "Quarry Four", {});
+  const q4Cmds = touchItems(q4).flatMap(itemCommands);
+  assert.ok(q4Cmds.includes("a") && q4Cmds.includes("x") && q4Cmds.includes("d") && q4Cmds.includes("h"));
+
+  const drift = touchScreen("drift-salvage", {
+    fuel: 24, ticks: 0, cargo: 0, sector: 1, hints: 0, grade: "-",
+    app_result: { outcome: "in_progress" },
+  }, "Drift Salvage", {});
+  assert.ok(drift.groups.some(g => g.kind === "pad" && g.stick === "4way" && g.stickRelease === true));
+  const driftCmds = touchItems(drift).flatMap(itemCommands);
+  assert.ok(driftCmds.includes("coast") && driftCmds.includes("tick") && driftCmds.includes("hint"));
+
+  const eq = touchScreen("eight-queens", {
+    queens: 2, conflicts: 0, found: 0, moves: 2, hints: 0, score: 980, round: 1, banked: 0,
+    app_result: { outcome: "in_progress" },
+  }, "Eight Queens", {});
+  const eqCmds = touchItems(eq).flatMap(itemCommands);
+  assert.ok(eqCmds.includes("h") && eqCmds.includes("undo") && eqCmds.includes("restart"));
+
+  const tb = touchScreen("twelve-bridges", {
+    turns: 0, draws: 0, bridges: 12, score_a: 0, score_b: 0, streak: 0, grade: "-", cpu: false,
+    app_result: { outcome: "in_progress" },
+  }, "Twelve Bridges", {});
+  const tbCmds = touchItems(tb).flatMap(itemCommands);
+  assert.ok(tbCmds.includes("a") && tbCmds.includes("x") && tbCmds.includes("d") && tbCmds.includes("cpu"));
+
+  const wsRec = {
+    board: "A".repeat(100), words: ["ROCKET"], found: [], selected: [], won: false,
+    score: 0, mistakes: 0, hints: 0,
+  };
+  const ws = touchScreen("word-search", wsRec, "Word Search", { start: 0 });
+  assert.ok(ws.field, "word-search exposes select text input");
+  assert.equal(ws.cells.items.length, 100);
+  assert.equal(ws.cells.items[5].do, "select 0 5");
+
+  const chomper = touchScreen("chomper-maze", {
+    stage: 1, stage_count: 5, stage_name: "Pebble Hall", score: 10, best_score: 100,
+    lives: 3, power: 0, pellets_left: 16, turns: 1, phase: "in_progress", grade: "D",
+  }, "Chomper Maze", {});
+  assert.ok(chomper.groups.some(g => g.kind === "pad" && g.stick === "4way" && g.repeat === 160));
+  assert.ok(touchItems(chomper).flatMap(itemCommands).includes("trace"));
+
+  const td = touchScreen("tunnel-digger", {
+    tick: 1, level: 1, score: 0, lives: 3, phase: "in_progress", hints: 0, undos: 0,
+  }, "Tunnel Digger", {});
+  assert.ok(td.groups.some(g => g.kind === "pad" && g.stick === "4way" && g.repeat === 160));
+  assert.ok(touchItems(td).flatMap(itemCommands).includes("pump"));
+
+  const rc = touchScreen("river-crossing", {
+    phase: "in_progress", level: 1, difficulty: 1, score: 0,
+    fields: [{ name: "homes", value: 0 }, { name: "lives", value: 3 }, { name: "beats", value: 0 }],
+  }, "River Crossing", {});
+  assert.ok(rc.groups.some(g => g.kind === "pad" && g.stick === "4way" && g.repeat === 180));
+  assert.ok(touchItems(rc).flatMap(itemCommands).includes("wait"));
+});
+
+

@@ -11,7 +11,7 @@ buildNpmPackage {
   pname = "lab-ops-hub";
   version = "0.1.0";
   src = ./.;
-  npmDepsHash = "sha256-DupOnqFVJiSoBudJvD1kZYs7pt6eX/fKmGXvjzz3mOs=";
+  npmDepsHash = "sha256-ETL522xQdV2edFwcZpeoRgLwn/iW7GcMLsigyvlr2Po=";
   dontNpmBuild = true;
   installPhase = ''
     runHook preInstall

@@ -17,21 +17,7 @@ name: fleet-smoke
 # "0 failed", so a silently skipped suite cannot report green.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/fleet/**"
-      # fleet-search builds atlas-search crates by path, so an atlas
-      # manifest change can break the fleet lock and build (#10363).
-      - "pkgs/atlas-search/Cargo.toml"
-      - "pkgs/atlas-search/crates/**"
-      - ".github/workflows/fleet-smoke.yml"
-      - ".github/scripts/check-fleet-smoke.sh"
-      - ".github/scripts/check-fleet-smoke.test.sh"
-      - ".github/scripts/check-fleet-lock.sh"
-      - ".github/scripts/check-fleet-lock.test.sh"
-      - "!pkgs/fleet/book/**"
-      - "!pkgs/fleet/**/*.md"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -48,8 +34,8 @@ jobs:
   fleet-smoke:
     name: "basic: fleet per-variant smoke suite"
     runs-on: ubuntu-latest
-    # A cold Nix cache compiles onnxruntime from source (#12247), which
-    # alone runs past an hour on a hosted runner; warm runs take ~40m.
+    # Prebuilt onnxruntime v1.31.1 + deduplicated variant checkPhase + local
+    # binary cache keep runs well below the 150m safety ceiling.
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,51 +52,105 @@ jobs:
           bash .github/scripts/check-fleet-lock.test.sh
           bash .github/scripts/check-fleet-lock.sh
 
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      # Scope cleanup to disposable GitHub runners. Keep the Nix store,
+      # the checkout and container layers intact.
+      - name: Make room for the four release builds
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
+          # Set fallback and full runner parallelism on the installer. Hosted Nix
+          # ignores untrusted flake settings, and the GitHub cache proxy hit
+          # HTTP 418 (#36101).
+          extra-conf: |
+            fallback = true
+            max-jobs = auto
+            cores = 0
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: restore
+        with:
+          path: ${{ runner.temp }}/fleet-nix-cache
+          key: fleet-smoke-nix-cache-v2-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml', 'pkgs/atlas-search/onnxruntime/default.nix') }}
+          restore-keys: |
+            fleet-smoke-nix-cache-v2-${{ runner.os }}-
 
       - name: Build the four fleet variant outputs
         id: build
         run: |
-          # Bounded retry (#14859): a GitHub Actions cache rate limit
-          # disables the magic-nix-cache substituter mid-build, and
-          # that attempt falls back to source builds. A fresh attempt
-          # re-queries the substituter once the short rate-limit
-          # window passes and reuses whatever the failed attempt
-          # already fetched or built into the local store. Three
-          # attempts bound the cost of a genuinely broken build.
-          outs=()
-          for attempt in 1 2 3; do
-            mapfile -t outs < <(nix build --no-link --print-out-paths \
-              .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
-            if [ "${#outs[@]}" -eq 4 ]; then
-              break
-            fi
-            echo "::warning::build attempt ${attempt}: got ${#outs[@]} of 4 variant outputs"
-            outs=()
-            if [ "${attempt}" -lt 3 ]; then
-              sleep 60
-            fi
-          done
-          if [ "${#outs[@]}" -ne 4 ]; then
-            echo "::error::expected 4 variant outputs, got ${#outs[@]}"
-            exit 1
+          # Keep the bounded retry (#14859) and reuse the local store and
+          # restored file:// binary cache. Process substitution hides a
+          # nonzero nix exit from mapfile, so capture stdout directly.
+          cache="${RUNNER_TEMP}/fleet-nix-cache"
+          nix_args=()
+          if [[ -f "${cache}/nix-cache-info" ]]; then
+            nix_args+=(--extra-substituters "file://${cache}?trusted=1")
           fi
+          for attempt in 1 2 3; do
+            if paths=$(nix build "${nix_args[@]}" --max-jobs auto --cores 0 --print-build-logs --no-link --print-out-paths \
+              .#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)
+            then
+              mapfile -t outs <<< "$paths"
+              if [[ ${#outs[@]} -eq 4 && -n ${outs[0]} && -n ${outs[1]} && -n ${outs[2]} && -n ${outs[3]} ]]; then
+                break
+              fi
+              echo "::warning::build attempt ${attempt}: expected four nonempty paths, got ${#outs[@]} lines"
+            else
+              echo "::warning::build attempt ${attempt}: nix exited $?"
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::failed to build all four fleet variants"
+              exit 1
+            fi
+            sleep 60
+          done
           {
             echo "fleet=${outs[0]}"
             echo "fleet_serve=${outs[1]}"
             echo "fleet_connect=${outs[2]}"
             echo "fleet_connect_static=${outs[3]}"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Populate local Nix binary cache
+        id: populate-cache
+        if: steps.restore.outputs.cache-hit != 'true'
+        # This cache accelerates future builds; it must not suppress the
+        # smoke check for the four outputs that already built successfully.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cache="${RUNNER_TEMP}/fleet-nix-cache"
+          mkdir -p "$cache"
+          paths=(
+            "${{ steps.build.outputs.fleet }}"
+            "${{ steps.build.outputs.fleet_serve }}"
+            "${{ steps.build.outputs.fleet_connect }}"
+            "${{ steps.build.outputs.fleet_connect_static }}"
+          )
+          while IFS= read -r p; do
+            paths+=("$p")
+          done < <(find /nix/store -maxdepth 1 -type d \( \
+            -name '*-onnxruntime-*' \
+            -o -name '*-fleet*deps-*' \
+            -o -name '*-vendor-cargo-deps*' \
+            -o -name '*-cargo-vendor-dir*' \
+            -o -name '*-vendor-registry*' \
+          \) 2>/dev/null || true)
+          nix copy --to "file://${cache}?compression=zstd" "${paths[@]}"
+          test -f "${cache}/nix-cache-info"
+          du -sh "$cache"
+
+      - name: Save local Nix binary cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.restore.outputs.cache-hit != 'true' && steps.populate-cache.outcome == 'success'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/fleet-nix-cache
+          key: fleet-smoke-nix-cache-v2-${{ runner.os }}-${{ hashFiles('flake.lock', 'pkgs/fleet/Cargo.lock', 'pkgs/atlas-search/Cargo.toml', 'pkgs/atlas-search/onnxruntime/default.nix') }}
 
       - name: Run the per-variant smoke suite
         run: |

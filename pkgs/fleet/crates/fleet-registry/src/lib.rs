@@ -112,6 +112,10 @@ pub enum Capability {
     /// deterministic affected-unit planning (`deploy-units/v1`, `fu-hash/1`).
     /// Full only.
     Deploy,
+    /// `fleet enroll …` — unified 4-mode enrollment for hosts and MCP clients
+    /// (RFC 8628 device QR, OAuth 2.1 browser PKCE, manual client credentials,
+    /// or temporary shortlink). Full only.
+    Enroll,
 }
 
 impl Capability {
@@ -147,6 +151,7 @@ impl Capability {
             Capability::McpServe => "mcp-serve",
             Capability::Remote => "remote",
             Capability::Deploy => "deploy",
+            Capability::Enroll => "enroll",
         }
     }
 
@@ -181,6 +186,7 @@ impl Capability {
         Capability::McpServe,
         Capability::Remote,
         Capability::Deploy,
+        Capability::Enroll,
     ];
 }
 
@@ -533,11 +539,13 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "opencode",
-        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate and media are typed OpenCode API commands (slice S4).",
+        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate, media and server are typed OpenCode API commands (slice S4); server info returns limited version and capability metadata.",
         capabilities: &[Capability::Tools],
         primary: Capability::Tools,
         aliases: &[],
-        subcommands: &["endpoint", "raw", "session", "model", "generate", "media"],
+        subcommands: &[
+            "endpoint", "raw", "session", "model", "generate", "media", "server",
+        ],
     },
     Domain {
         name: "openchamber",
@@ -676,11 +684,19 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "host",
-        summary: "Resolve a host name through the machine registry and select a transport offer × invocation form with fleet-pool (#14716); `fleet host laptop` resolves the amd record.",
+        summary: "Manage Fleet hosts (connect/sync/repair daemons, list/show/selftest/telemetry via fleet-hosted) or resolve a host name through the machine registry and fleet-pool (#14716); `fleet host laptop` resolves the amd record.",
         capabilities: &[Capability::Laptop],
         primary: Capability::Laptop,
         aliases: &[],
-        subcommands: &[],
+        subcommands: &[
+            "connect",
+            "sync",
+            "repair",
+            "list",
+            "show",
+            "selftest",
+            "telemetry",
+        ],
     },
     Domain {
         name: "actions",
@@ -689,6 +705,14 @@ pub const DOMAINS: &[Domain] = &[
         primary: Capability::Actions,
         aliases: &[],
         subcommands: &["exec", "agent", "put"],
+    },
+    Domain {
+        name: "enroll",
+        summary: "Enroll a host or MCP client (RFC 8628 device QR, OAuth 2.1 browser PKCE, manual client credentials, or shortlink).",
+        capabilities: &[Capability::Enroll],
+        primary: Capability::Enroll,
+        aliases: &[],
+        subcommands: &[],
     },
 ];
 
@@ -818,5 +842,33 @@ mod tests {
                 assert_eq!(route.domain, d.name, "alias {alias} routes elsewhere");
             }
         }
+    }
+
+    // Oracle: smoke.sh FULL_CAPS prefix ordering + P1-2/P1-3 registry contract.
+    #[test]
+    fn oracle_enroll_capability_is_appended_and_host_subcommands_registered() {
+        assert_eq!(Capability::ALL.last(), Some(&Capability::Enroll));
+        assert_eq!(Capability::Enroll.id(), "enroll");
+        assert!(!serve_capabilities().contains(&Capability::Enroll));
+        assert!(!connect_capabilities().contains(&Capability::Enroll));
+        assert!(full_capabilities().contains(&Capability::Enroll));
+
+        let enroll = domain("enroll").expect("enroll domain registered");
+        assert_eq!(enroll.primary, Capability::Enroll);
+        assert_eq!(enroll.capabilities, &[Capability::Enroll]);
+
+        let host = domain("host").expect("host domain registered");
+        assert_eq!(
+            host.subcommands,
+            &[
+                "connect",
+                "sync",
+                "repair",
+                "list",
+                "show",
+                "selftest",
+                "telemetry",
+            ]
+        );
     }
 }

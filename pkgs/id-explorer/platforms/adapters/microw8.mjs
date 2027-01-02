@@ -26,6 +26,8 @@ import {
   defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const MW8_WIDTH = 320;
@@ -61,7 +63,7 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "cartridge-runtime",
     guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
     scope:
-      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, optional snd(i32)->f32 44.1 kHz PCM synthesis). Runs MicroW8 cartridges only; not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
@@ -596,10 +598,18 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
   const forceInterpreter = Boolean(
     runtimeOptions && typeof runtimeOptions === "object" && runtimeOptions.forceInterpreter === true,
   );
+  const declaredFuel = descriptor.limits.maxFuelPerFrame;
+  const fuelCap = Math.min(
+    MICROW8_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame,
+    Number.isSafeInteger(declaredFuel) && declaredFuel > 0
+      ? declaredFuel
+      : MICROW8_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame,
+  );
+  const requestedFuel = runtimeOptions && typeof runtimeOptions === "object" ? runtimeOptions.fuel : undefined;
   const interpreterFuel =
-    runtimeOptions && typeof runtimeOptions === "object" && typeof runtimeOptions.fuel === "number"
-      ? runtimeOptions.fuel
-      : undefined;
+    Number.isSafeInteger(requestedFuel) && requestedFuel > 0
+      ? Math.min(requestedFuel, fuelCap)
+      : fuelCap;
   const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
 
   let active = null;
@@ -910,6 +920,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     }
 
     let instance;
+    let interpreterResetFuel = null;
     try {
       if (useInterpreter) {
         const res = instantiateWasmInterpreted(parsedMod, { env }, {
@@ -917,9 +928,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
           maxMemories: 1,
           maxTables: DEFAULT_MAX_TABLES,
           maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+          resetFuelPerCall: false,
           ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
         });
         instance = res.instance;
+        interpreterResetFuel = res.resetFuel;
       } else {
         try {
           instance = new WebAssembly.Instance(mod, { env });
@@ -938,13 +951,19 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
             maxMemories: 1,
             maxTables: DEFAULT_MAX_TABLES,
             maxTableElements: DEFAULT_MAX_TABLE_ELEMENTS,
+            resetFuelPerCall: false,
             ...(interpreterFuel !== undefined ? { fuel: interpreterFuel } : {}),
           });
           instance = res.instance;
+          interpreterResetFuel = res.resetFuel;
           useInterpreter = true;
         }
       }
-    } catch {
+    } catch (err) {
+      if (err?.code === "fuel_exhausted") {
+        lastErrorCode = "fuel_exhausted";
+        return { ok: false, code: "fuel_exhausted", reason: "MicroW8 start section exhausted fuel budget" };
+      }
       lastErrorCode = "wasm_instantiate_error";
       return { ok: false, code: "wasm_instantiate_error", reason: "WebAssembly.Instance creation failed" };
     }
@@ -965,10 +984,12 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
     if (typeof instance.exports.start === "function") {
       try {
+        interpreterResetFuel?.(interpreterFuel);
         instance.exports.start();
-      } catch {
-        lastErrorCode = "wasm_trap";
-        return { ok: false, code: "wasm_trap", reason: "MicroW8 start() trapped" };
+      } catch (err) {
+        const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+        lastErrorCode = code;
+        return { ok: false, code, reason: `MicroW8 start() stopped: ${code}` };
       }
     }
 
@@ -984,6 +1005,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       memory: guestMemory,
       memBytes,
       memView,
+      resetFuel: interpreterResetFuel,
+      interpreterFuel,
       prevFb: new Uint8Array(MW8_FB_BYTES),
       buttons: 0,
       mouseX: 0,
@@ -1035,6 +1058,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
     const tg0 = performance.now();
     try {
+      active.resetFuel?.(active.interpreterFuel);
       if (typeof active.instance.exports.upd === "function") {
         active.instance.exports.upd();
       }
@@ -1053,10 +1077,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       } else {
         active.audioPcm = null;
       }
-    } catch {
+    } catch (err) {
       paused = true;
-      lastErrorCode = "wasm_trap";
-      return { ok: false, ran: false, code: "wasm_trap", frameCount: active.frameCount, frameDirty: false };
+      const code = err?.code === "fuel_exhausted" ? "fuel_exhausted" : "wasm_trap";
+      lastErrorCode = code;
+      return { ok: false, ran: false, code, frameCount: active.frameCount, frameDirty: false };
     }
     const tg1 = performance.now();
 
@@ -1092,6 +1117,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate: (bytes) =>
       validateMicrow8Binary(bytes, {
         maxRomBytes: descriptor.limits.maxRomBytes,

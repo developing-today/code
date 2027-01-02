@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectEnvironment, sanitizePrivacy, PHYSICAL_PENDING_TARGETS, UsageError } from "../run_vm_bench.mjs";
+import { cpuWallRatio, summarizeHostSensors } from "../resources.mjs";
 import {
   BUDGET_PROFILES,
   DEFAULT_SEED_WASM4,
@@ -142,6 +143,7 @@ export async function main(argv) {
   const comparison = { guestHash, inputStreamHash: inputHash, expectedFinalDigest: expected, frames: o.frames, reps: o.reps, fuelPerFrame: o.fuel, engines: {} };
   for (const e of ENGINES) {
     const iterations = [];
+    const cpuSamples = [];
     let version = "unknown";
     let note = "";
     for (let r = 0; r < o.reps; r += 1) {
@@ -159,9 +161,20 @@ export async function main(argv) {
       }
       version = parsed.runtimeVersion;
       note = parsed.note;
+      if (
+        typeof parsed.processCpuMs === "number" &&
+        Number.isFinite(parsed.processCpuMs) &&
+        parsed.processCpuMs >= 0 &&
+        typeof parsed.wallMs === "number" &&
+        Number.isFinite(parsed.wallMs) &&
+        parsed.wallMs > 0
+      ) {
+        cpuSamples.push({ processCpuUs: parsed.processCpuMs * 1000, elapsedUs: parsed.wallMs * 1000 });
+      }
       iterations.push(toIteration(parsed, o.frames));
     }
     const summary = summarizeIterations(iterations, profile, o.fuel, { requiresTypedFramebuffer: true });
+    summary.timings.cpuWallRatio = cpuSamples.length === o.reps ? cpuWallRatio(cpuSamples) : null;
     if (!summary.allDigestsMatch) throw new Error(`${e.engine} non-deterministic across reps`);
     const raw = {
       schema: "id.vm-bench-result/v1",
@@ -185,6 +198,7 @@ export async function main(argv) {
       repetitions: o.reps,
       p95SamplesMs: summary.p95SamplesMs,
       privacy: { sanitized: true, strippedFieldCount: 0 },
+      hostSensors: summarizeHostSensors(),
       status: summary.budget.passed ? "ok" : "budget-exceeded",
     };
     const { clean, strippedFieldCount } = sanitizePrivacy(raw);

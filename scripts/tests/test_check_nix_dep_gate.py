@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """Contract tests for check-nix-dep-gate.sh (#14195).
 
-The gate enforces the companion-change rule: a diff touching a
-derivation's dependency inputs (lockfiles, manifests) must also touch
-the file pinning the Nix hash, or the gate fails naming the derivation.
+Named oracle:
+  - Nix fixed-output derivation pin contract (#14195): Go `vendorHash`,
+    npm `npmDepsHash`, non-crane Cargo `cargoHash`, and `flake.lock` inputs
+    MUST fail closed (exit 1) when changed without a non-comment hash-bearing
+    update in their companion Nix file (or lockfile refresh).
+  - Crane `cargoLock = ./Cargo.lock` + `outputHashesAttrs` contract
+    (`pkgs/id/default.nix`): `crates.io` registry crates carry their own
+    checksums in `Cargo.lock` and require no `default.nix` change, whereas any
+    `git+` source change in `Cargo.lock`, any `git=`/`rev=`/`branch=`/`tag=`
+    change in `pkgs/id/**/Cargo.toml`, or adding/deleting `Cargo.lock` MUST
+    still require a hash-bearing refresh in `pkgs/id/default.nix`.
 
 Tests build throwaway git repos (branch `base`, change on `head`) so
 they never depend on the real tree's git state.
@@ -59,6 +67,50 @@ def commit_all(repo, message):
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", message], check=True)
 
 
+OLD_GIT_REV = "1111111111111111111111111111111111111111"
+NEW_GIT_REV = "2222222222222222222222222222222222222222"
+OLD_SRI_HASH = "sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+NEW_SRI_HASH = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+BASE_CARGO_TOML = (
+    '[package]\nname = "id"\nversion = "0.1.0"\n\n'
+    "[dependencies]\n"
+    'rpassword = "7"\n'
+    'p2panda-core = { git = "https://github.com/dezren39/p2panda", '
+    f'rev = "{OLD_GIT_REV}" }}\n'
+)
+
+BASE_MEMBER_CARGO_TOML = (
+    '[package]\nname = "id-cli"\nversion = "0.1.0"\n\n'
+    "[dependencies]\n"
+    'rpassword = "7"\n'
+    'p2panda-core = { git = "https://github.com/dezren39/p2panda", '
+    f'rev = "{OLD_GIT_REV}" }}\n'
+)
+
+BASE_CARGO_LOCK = (
+    "version = 3\n\n"
+    "[[package]]\n"
+    'name = "rpassword"\n'
+    'version = "7.4.0"\n'
+    'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+    'checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"\n\n'
+    "[[package]]\n"
+    'name = "p2panda-core"\n'
+    'version = "0.1.0"\n'
+    f'source = "git+https://github.com/dezren39/p2panda?rev={OLD_GIT_REV}#{OLD_GIT_REV}"\n'
+)
+
+BASE_CRANE_DEFAULT_NIX = (
+    "{\n"
+    "  cargoLock = ./Cargo.lock;\n"
+    "  outputHashesAttrs = {\n"
+    f'    "git+https://github.com/dezren39/p2panda?rev={OLD_GIT_REV}#{OLD_GIT_REV}" =\n'
+    f'      "{OLD_SRI_HASH}";\n'
+    "  };\n"
+    "}\n"
+)
+
 BASE_FILES = {
     "pkgs/mcpx/go.mod": "module mcpx\n",
     "pkgs/mcpx/go.sum": "sums\n",
@@ -66,9 +118,10 @@ BASE_FILES = {
     "pkgs/grok-cli/package.json": '{"name":"grok"}\n',
     "pkgs/grok-cli/package-lock.json": '{"lockfileVersion":3}\n',
     "pkgs/grok-cli/default.nix": '{ npmDepsHash = "sha256-old"; }\n',
-    "pkgs/id/Cargo.toml": "[package]\n",
-    "pkgs/id/Cargo.lock": "lock\n",
-    "pkgs/id/default.nix": '{ hash = "sha256-old"; }\n',
+    "pkgs/id/Cargo.toml": BASE_CARGO_TOML,
+    "pkgs/id/crates/id-cli/Cargo.toml": BASE_MEMBER_CARGO_TOML,
+    "pkgs/id/Cargo.lock": BASE_CARGO_LOCK,
+    "pkgs/id/default.nix": BASE_CRANE_DEFAULT_NIX,
     "pkgs/id/flake.nix": "{ inputs = {}; }\n",
     "pkgs/id/flake.lock": "{ nodes = {}; }\n",
     "pkgs/cold-store-reaper/worker/package.json": '{"name":"w"}\n',
@@ -133,10 +186,146 @@ class TestCheckNixDepGate(unittest.TestCase):
             tmp.cleanup()
 
     def test_stale_cargo_bump_fails(self):
+        """Oracle: bumping a git+ source in pkgs/id/Cargo.lock without refreshing
+        outputHashesAttrs in pkgs/id/default.nix must fail closed (exit 1)."""
         tmp, repo = make_repo(BASE_FILES)
         try:
-            (repo / "pkgs/id/Cargo.lock").write_text("lock bumped\n")
-            commit_all(repo, "bump cargo dep")
+            (repo / "pkgs/id/Cargo.lock").write_text(
+                BASE_CARGO_LOCK.replace(OLD_GIT_REV, NEW_GIT_REV)
+            )
+            commit_all(repo, "bump cargo git dep without nix refresh")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("pkgs/id", result.stderr)
+            self.assertIn("14195", result.stderr)
+        finally:
+            tmp.cleanup()
+
+    def test_crane_registry_only_cargo_bump_passes(self):
+        """Oracle: crane `cargoLock = ./Cargo.lock` reads crates.io checksums
+        directly from Cargo.lock; a registry-only bump in Cargo.toml + member
+        Cargo.toml + Cargo.lock (zero git+/git= changes) requires no
+        pkgs/id/default.nix refresh and passes (exit 0)."""
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            (repo / "pkgs/id/Cargo.toml").write_text(
+                BASE_CARGO_TOML.replace('rpassword = "7"', 'rpassword = "8"')
+            )
+            (repo / "pkgs/id/crates/id-cli/Cargo.toml").write_text(
+                BASE_MEMBER_CARGO_TOML.replace('rpassword = "7"', 'rpassword = "8"')
+            )
+            (repo / "pkgs/id/Cargo.lock").write_text(
+                BASE_CARGO_LOCK.replace(
+                    'version = "7.4.0"', 'version = "8.0.0"'
+                ).replace(
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                )
+            )
+            commit_all(repo, "bump crates.io registry deps only")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Dep gate OK:", result.stdout)
+            self.assertIn("registry-only", result.stdout)
+        finally:
+            tmp.cleanup()
+
+    def test_crane_git_source_bump_without_nix_refresh_fails(self):
+        """Oracle: a git+ source rev bump in pkgs/id/Cargo.lock (even with a
+        comment-only touch to pkgs/id/default.nix) must fail closed (exit 1)."""
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            (repo / "pkgs/id/Cargo.lock").write_text(
+                BASE_CARGO_LOCK.replace(OLD_GIT_REV, NEW_GIT_REV)
+            )
+            (repo / "pkgs/id/default.nix").write_text(
+                f"# comment mentioning {NEW_SRI_HASH}\n" + BASE_CRANE_DEFAULT_NIX
+            )
+            commit_all(repo, "bump git+ rev with comment-only default.nix")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("pkgs/id", result.stderr)
+            self.assertIn("14195", result.stderr)
+        finally:
+            tmp.cleanup()
+
+    def test_crane_git_source_bump_with_output_hashes_refresh_passes(self):
+        """Oracle: updating a git+ source rev in pkgs/id/Cargo.lock alongside
+        its refreshed SRI outputHashesAttrs pin in pkgs/id/default.nix passes (exit 0)."""
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            (repo / "pkgs/id/Cargo.lock").write_text(
+                BASE_CARGO_LOCK.replace(OLD_GIT_REV, NEW_GIT_REV)
+            )
+            (repo / "pkgs/id/default.nix").write_text(
+                BASE_CRANE_DEFAULT_NIX.replace(OLD_GIT_REV, NEW_GIT_REV).replace(
+                    OLD_SRI_HASH, NEW_SRI_HASH
+                )
+            )
+            commit_all(repo, "bump git+ rev and refresh crane outputHashesAttrs")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("pkgs/id/default.nix", result.stdout)
+        finally:
+            tmp.cleanup()
+
+    def test_crane_cargo_toml_git_spec_change_without_nix_refresh_fails(self):
+        """Oracle: changing a `git =`/`rev =` dependency spec in pkgs/id/Cargo.toml
+        or a workspace member pkgs/id/crates/*/Cargo.toml without refreshing
+        pkgs/id/default.nix must fail closed (exit 1)."""
+        # Case 1: root pkgs/id/Cargo.toml git rev change
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            (repo / "pkgs/id/Cargo.toml").write_text(
+                BASE_CARGO_TOML.replace(OLD_GIT_REV, NEW_GIT_REV)
+            )
+            commit_all(repo, "bump git rev in root Cargo.toml")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("pkgs/id", result.stderr)
+        finally:
+            tmp.cleanup()
+
+        # Case 2: workspace member pkgs/id/crates/id-cli/Cargo.toml git rev change
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            (repo / "pkgs/id/crates/id-cli/Cargo.toml").write_text(
+                BASE_MEMBER_CARGO_TOML.replace(OLD_GIT_REV, NEW_GIT_REV)
+            )
+            commit_all(repo, "bump git rev in member Cargo.toml")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("pkgs/id", result.stderr)
+        finally:
+            tmp.cleanup()
+
+    def test_crane_cargolock_deleted_fails_closed(self):
+        """Oracle: deleting pkgs/id/Cargo.lock without refreshing pkgs/id/default.nix
+        must fail closed (exit 1)."""
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            (repo / "pkgs/id/Cargo.lock").unlink()
+            commit_all(repo, "delete Cargo.lock")
+            result = run_gate(["--repo", str(repo), "--base", "base"])
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("pkgs/id", result.stderr)
+        finally:
+            tmp.cleanup()
+
+    def test_non_crane_cargohash_derivation_fails_closed_on_registry_bump(self):
+        """Oracle: if pkgs/id/default.nix uses buildRustPackage `cargoHash`
+        (non-crane), even a crates.io registry-only Cargo.lock bump invalidates
+        cargoHash and must fail closed (exit 1) without a default.nix refresh."""
+        non_crane_files = dict(
+            BASE_FILES,
+            **{"pkgs/id/default.nix": f'{{ cargoHash = "{OLD_SRI_HASH}"; }}\n'},
+        )
+        tmp, repo = make_repo(non_crane_files)
+        try:
+            (repo / "pkgs/id/Cargo.lock").write_text(
+                BASE_CARGO_LOCK.replace('version = "7.4.0"', 'version = "8.0.0"')
+            )
+            commit_all(repo, "registry bump on non-crane cargoHash derivation")
             result = run_gate(["--repo", str(repo), "--base", "base"])
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("pkgs/id", result.stderr)

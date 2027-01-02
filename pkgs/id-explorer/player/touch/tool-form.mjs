@@ -3,6 +3,7 @@
 // safe schema-driven resolution for every remaining default_surface="semantic" app.
 import { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs } from "./semantic-fallback.mjs";
 import { jobCommands, safeText } from "./tools.mjs";
+import { attachAutoHints } from "../auto-hints.mjs";
 
 export { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs };
 
@@ -212,6 +213,27 @@ export function aquariumFormCommand(snapshot) {
     "|stock " + tank + " " + count + ")$").test(command) ? command : "";
 }
 
+// Read only the current calculator command from the restored guest.
+// Panel status and idle campaign metadata are not form fields.
+const formReaders = new Map([
+  ["aquarium-stocking", aquariumFormCommand],
+  ["shoe-size-convert", body => {
+    // A nonzero seed retains an idle challenge tape even in calculator mode.
+    const command = body.replace(/ #ch (?:\d+ ){6}0 (?:\d+ ){4}\d+ ~[^\n]*$/, "");
+    return /^(?:shoe (?:women|men) \d+(?:\.[05])?|clothing (?:S|M|L|XL|XXL))$/.test(command) ? command : "";
+  }],
+  ["roof-pitch-calc", body => {
+    const command = body.replace(/ meta [0-3] \d+ \d+$/, "");
+    return /^(?:pitch \d+ \d+|rafter \d+ \d+ \d+|area \d+(?:\.\d{1,2})? \d+(?:\.\d)? \d+)$/.test(command) ? command : "";
+  }],
+]);
+
+export function submittedFormCommand(id, snapshot) {
+  const read = formReaders.get(id);
+  if (!read || typeof snapshot !== "string" || snapshot.length > 131072) return "";
+  return read(id === "aquarium-stocking" ? snapshot : snapshot.replace(/\n#status [01] [^\n]*$/, ""));
+}
+
 function restoredJob(jobs, command) {
   if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
   for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
@@ -343,31 +365,31 @@ export function createToolForm(id, send, options = {}) {
   let current = initialIndex;
   let submitSeq = 0;
   let fieldNodes = [];
-  const aquarium = id === "aquarium-stocking";
-  let aquariumCommand = aquarium && restored ? options.initialCommand : "";
-  let aquariumResult = aquarium ? restored : null;
-  const resultStatus = aquarium ? document.createElement("p") : null;
+  const tracksResult = formReaders.has(id);
+  let submittedCommand = tracksResult && restored ? options.initialCommand : "";
+  let submittedJob = tracksResult ? restored : null;
+  const resultStatus = tracksResult ? document.createElement("p") : null;
   if (resultStatus) {
     resultStatus.className = "tool-result-status";
     resultStatus.setAttribute("role", "status");
     resultStatus.hidden = true;
   }
-  function updateAquariumStatus() {
+  function updateResultStatus() {
     if (!resultStatus) return;
-    resultStatus.hidden = !aquariumResult ||
-      (current === aquariumResult.index && jobCommands(jobs[current], filled[current]).join("\n") === aquariumCommand);
+    resultStatus.hidden = !submittedJob ||
+      (current === submittedJob.index && jobCommands(jobs[current], filled[current]).join("\n") === submittedCommand);
     resultStatus.textContent = resultStatus.hidden ? "" :
-      "Showing the last submitted result (" + jobs[aquariumResult.index].name + "). Submit these inputs to update it.";
+      "Showing the last submitted result (" + jobs[submittedJob.index].name + "). Submit these inputs to update it.";
   }
-  if (aquarium) root.syncAquarium = snapshot => {
-    const command = aquariumFormCommand(snapshot);
-    if (command === aquariumCommand) return;
-    aquariumCommand = command;
-    aquariumResult = restoredJob(jobs, command);
-    if (aquariumResult) {
-      filled[aquariumResult.index] = [...aquariumResult.values];
-      show(aquariumResult.index);
-    } else updateAquariumStatus();
+  if (tracksResult) root.syncSubmittedForm = snapshot => {
+    const command = submittedFormCommand(id, snapshot);
+    if (command === submittedCommand) return;
+    submittedCommand = command;
+    submittedJob = restoredJob(jobs, command);
+    if (submittedJob) {
+      filled[submittedJob.index] = [...submittedJob.values];
+      show(submittedJob.index);
+    } else updateResultStatus();
   };
 
   // Only the first job of these viewers mirrors a guest parameter.
@@ -416,13 +438,25 @@ export function createToolForm(id, send, options = {}) {
       if (field.large) label.className = "wide";
       const syncValue = () => {
         filled[index][i] = node.value;
-        updateAquariumStatus();
+        updateResultStatus();
         if (!errorBox.hidden) setError("");
       };
       node.addEventListener("input", syncValue);
       node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
+      if (
+        options?.autoHints !== false &&
+        (node.tagName === "TEXTAREA" ||
+          (node.tagName === "INPUT" && node.type === "text" && node.inputMode !== "decimal"))
+      ) {
+        attachAutoHints(node, {
+          fetchHints: typeof options?.fetchHints === "function" ? options.fetchHints : () => [],
+          useGraphClient: Boolean(options?.useGraphClient),
+          graphClientOptions: options?.graphClientOptions,
+          onSelect: () => syncValue(),
+        });
+      }
       const rule = fieldRule(resolved.id, job, i);
       if (rule) {
         const hint = document.createElement("small");
@@ -447,9 +481,9 @@ export function createToolForm(id, send, options = {}) {
     reset.textContent = "Reset";
     reset.addEventListener("click", () => {
       submitSeq++;
-      if (aquariumResult) {
-        filled[aquariumResult.index] = [...aquariumResult.values];
-        show(aquariumResult.index);
+      if (submittedJob) {
+        filled[submittedJob.index] = [...submittedJob.values];
+        show(submittedJob.index);
         return;
       }
       filled[current] = job.fields.map(field => field.start);
@@ -461,7 +495,7 @@ export function createToolForm(id, send, options = {}) {
     });
 
     form.replaceChildren(...fieldsMarkup, go, reset);
-    updateAquariumStatus();
+    updateResultStatus();
   }
 
   jobs.forEach(({ name }, i) => {

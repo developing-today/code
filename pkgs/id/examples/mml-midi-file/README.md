@@ -1,7 +1,7 @@
 # Native MML-to-MIDI exporter
 
 The standalone example converts the supported MML subset to a monophonic
-Standard MIDI File. Build the native x64musl exporter using ID's Roc
+Standard MIDI File. Build the native x64musl/arm64musl exporter using ID's Roc
 tooling in Fleet, then run the Python wrapper alongside the binary:
 
 ```sh
@@ -64,7 +64,7 @@ override the default `mml-midi` executable beside `export.py`.
 
 ## Host ABI & Platform Contract
 
-- Targets the native `x64musl` 3-callback stdio platform in
+- Targets the native `x64musl` and `arm64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)

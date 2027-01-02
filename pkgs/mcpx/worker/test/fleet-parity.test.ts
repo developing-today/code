@@ -45,7 +45,7 @@ function parsePmReadApiRouteNames(): string[] {
   return [...block.matchAll(/"(pm\.[^"]+)":\s*\{/g)].map((m) => m[1]);
 }
 
-function parsePmAdminCatalogNames(): Set<string> {
+function parsePmAdminCatalog(): Map<string, string[]> {
   const src = readFileSync(
     fileURLToPath(new URL("../../../../pm-stack/pm-service/src/mcpx-client-configuration.ts", import.meta.url).href),
     "utf8",
@@ -54,7 +54,13 @@ function parsePmAdminCatalogNames(): Set<string> {
   if (start < 0) throw new Error("MCPX_ADMIN_CATALOG not found in mcpx-client-configuration.ts");
   const end = src.indexOf("\n]);", start);
   const block = src.slice(start, end);
-  return new Set([...block.matchAll(/\[\s*"([^"]+)"\s*,\s*\{/g)].map((m) => m[1]));
+  const out = new Map<string, string[]>();
+  const entryRe = /\[\s*"([^"]+)"\s*,\s*\{\s*scopes:\s*\[([^\]]*)\]/g;
+  for (const m of block.matchAll(entryRe)) {
+    const scopes = [...m[2].matchAll(/"([^"]+)"/g)].map((s) => s[1]);
+    out.set(m[1], scopes);
+  }
+  return out;
 }
 
 function parseExtendedTools(): Array<{ name: string; scope: string }> {
@@ -72,6 +78,16 @@ function parseExtendedTools(): Array<{ name: string; scope: string }> {
     tools.push({ name: m[1], scope: m[2] });
   }
   return tools;
+}
+
+function parseTypedCommanderOps(): string[] {
+  const src = readFileSync(
+    fileURLToPath(new URL("../../../fleet/hosted-worker/src/fleet-parity.ts", import.meta.url).href),
+    "utf8",
+  );
+  const match = /export type TypedCommanderOp\s*=\s*([^;]+);/.exec(src);
+  if (!match) throw new Error("TypedCommanderOp export not found in fleet-hosted fleet-parity.ts");
+  return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => `host.commander.${m[1]}`);
 }
 
 describe("mcpx/worker cross-repo API <-> MCP parity", () => {
@@ -108,13 +124,27 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     expect(pmEntry!.scopes).toContain("pm:read");
   });
 
-  it("FLEET_TOOL_REQUIRED_SCOPES and FLEET_TOOLS_REQUIRING_REPO match fleet-hosted FLEET_TOOLS + EXTENDED_HOST_POOL_AGENT_TOOLS 1:1 [oracle: mcp-tools.ts + extended-mcp-tools.ts]", () => {
+  it("FLEET_TOOL_REQUIRED_SCOPES and FLEET_TOOLS_REQUIRING_REPO match all 196 fleet-hosted tools 1:1 [oracle: mcp-tools.ts + extended-mcp-tools.ts + fleet-parity.ts]", () => {
     const hostedTools = parseHostedFleetTools();
     const extTools = parseExtendedTools();
+    const typedCommanderTools = parseTypedCommanderOps();
     expect(hostedTools.length).toBe(125);
-    expect(extTools.length).toBeGreaterThanOrEqual(40);
-    const hostedNames = new Set([...hostedTools.map((t) => t.name), ...extTools.map((t) => t.name)]);
+    expect(extTools.length).toBe(71);
+    expect(typedCommanderTools.length).toBe(6);
+
+    const hostedScopeByName = new Map<string, string>();
+    for (const tool of hostedTools) hostedScopeByName.set(tool.name, tool.scope);
+    for (const tool of extTools) hostedScopeByName.set(tool.name, tool.scope);
+    expect(hostedScopeByName.size).toBe(196);
+
+    for (const cmdTool of typedCommanderTools) {
+      expect(hostedScopeByName.get(cmdTool), `${cmdTool} in fleet-hosted`).toBe("hosts:exec");
+      expect(FLEET_TOOL_REQUIRED_SCOPES[cmdTool], `${cmdTool} in mcpx`).toBe("hosts:exec");
+    }
+
+    const hostedNames = new Set(hostedScopeByName.keys());
     const mcpxNames = new Set(Object.keys(FLEET_TOOL_REQUIRED_SCOPES));
+    expect(mcpxNames.size).toBe(196);
 
     const missingInMcpx = [...hostedNames].filter((n) => !mcpxNames.has(n));
     const orphanInMcpx = [...mcpxNames].filter((n) => !hostedNames.has(n));
@@ -153,31 +183,50 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     expect(forbidden).toEqual([]);
   });
 
-  it("PM_TOOL_REQUIRED_SCOPES matches pm-service PM_READ_API_ROUTES and MCPX_ADMIN_CATALOG covers all fleet.*, host.*, pool.*, agent.*, and pm.* tools [oracle: pm-mcp-rpc.ts + mcpx-client-configuration.ts]", () => {
+  it("PM_TOOL_REQUIRED_SCOPES matches pm-service PM_READ_API_ROUTES and MCPX_ADMIN_CATALOG locks all 196 fleet/host/pool/agent tools and scopes 1:1 [oracle: mcp-tools.ts + extended-mcp-tools.ts + fleet-parity.ts + pm-mcp-rpc.ts + mcpx-client-configuration.ts]", () => {
     const hostedTools = parseHostedFleetTools();
     const extTools = parseExtendedTools();
+    const typedCommanderTools = parseTypedCommanderOps();
     const rpcNames = parsePmReadApiRouteNames().sort();
     const mcpxPmNames = Object.keys(PM_TOOL_REQUIRED_SCOPES).sort();
     expect(mcpxPmNames).toEqual(rpcNames);
 
-    const catalogNames = parsePmAdminCatalogNames();
-    const missingInCatalog: string[] = [];
-    for (const tool of hostedTools) {
-      if (!catalogNames.has(tool.name)) missingInCatalog.push(tool.name);
-    }
-    for (const tool of extTools) {
-      if (!catalogNames.has(tool.name)) missingInCatalog.push(tool.name);
-    }
-    for (const name of rpcNames) {
-      if (!catalogNames.has(name)) missingInCatalog.push(name);
-    }
+    const hostedScopeByName = new Map<string, string>();
+    for (const tool of hostedTools) hostedScopeByName.set(tool.name, tool.scope);
+    for (const tool of extTools) hostedScopeByName.set(tool.name, tool.scope);
+    expect(hostedScopeByName.size).toBe(196);
+
+    const catalog = parsePmAdminCatalog();
+    const fleetPrefixes = ["fleet.", "host.", "pool.", "agent."];
+    const catalogFleetNames = [...catalog.keys()].filter((name) => fleetPrefixes.some((p) => name.startsWith(p)));
+    expect(catalogFleetNames.length).toBe(196);
+
+    const missingInCatalog = [...hostedScopeByName.keys()].filter((name) => !catalog.has(name)).sort();
+    const extraInCatalog = catalogFleetNames.filter((name) => !hostedScopeByName.has(name)).sort();
     expect(missingInCatalog).toEqual([]);
+    expect(extraInCatalog).toEqual([]);
+
+    const catalogScopeMismatches: Array<{ tool: string; hosted: string; pmCatalog: string[] | undefined }> = [];
+    for (const [name, expectedScope] of hostedScopeByName.entries()) {
+      const pmScopes = catalog.get(name);
+      if (!pmScopes || pmScopes.length !== 1 || pmScopes[0] !== expectedScope) {
+        catalogScopeMismatches.push({ tool: name, hosted: expectedScope, pmCatalog: pmScopes });
+      }
+    }
+    expect(catalogScopeMismatches).toEqual([]);
+
+    for (const cmdTool of typedCommanderTools) {
+      expect(catalog.get(cmdTool), `${cmdTool} in pm-service MCPX_ADMIN_CATALOG`).toEqual(["hosts:exec"]);
+    }
+
+    const missingPmInCatalog = rpcNames.filter((name) => !catalog.has(name));
+    expect(missingPmInCatalog).toEqual([]);
   });
 
-  it("every consent-catalog tool has a short description, and fleet descriptions mirror fleet-hosted [oracle: mcp-tools.ts + extended-mcp-tools.ts]", () => {
+  it("every consent-catalog tool has a short description, and all 196 fleet descriptions mirror fleet-hosted [oracle: mcp-tools.ts + extended-mcp-tools.ts]", () => {
     // A tick box with no description is not informed consent; a
-    // description too long to scan is not short. 261 tools, all shown.
-    expect(CONSENT_CATALOG.length).toBe(261);
+    // description too long to scan is not short. 296 tools (196 fleet/host/pool/agent + 100 adapter/bridge incl. 11 ai.*), all shown.
+    expect(CONSENT_CATALOG.length).toBe(296);
     for (const tool of CONSENT_CATALOG) {
       expect(tool.description.trim().length, tool.name).toBeGreaterThan(10);
       expect(tool.description.length, tool.name).toBeLessThanOrEqual(300);
@@ -197,6 +246,8 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
       ...parseDescriptions("../../../fleet/hosted-worker/src/mcp-tools.ts"),
       ...parseDescriptions("../../../fleet/hosted-worker/src/extended-mcp-tools.ts"),
     ]);
+    expect(hosted.size).toBe(196);
+    expect(Object.keys(FLEET_TOOL_DESCRIPTIONS).length).toBe(196);
     expect(Object.keys(FLEET_TOOL_DESCRIPTIONS).sort()).toEqual([...hosted.keys()].sort());
     const drift = [...hosted.entries()]
       .filter(([name, desc]) => FLEET_TOOL_DESCRIPTIONS[name] !== desc)
@@ -204,7 +255,7 @@ describe("mcpx/worker cross-repo API <-> MCP parity", () => {
     expect(drift).toEqual([]);
   });
 
-  it("initialize sends server instructions teaching discovery and grant refusals", () => {
+  it("initialize sends server instructions teaching discovery and grant refusals [oracle: MCP_SERVER_INSTRUCTIONS in fleet-mcp.ts]", () => {
     const outcome = handleFleetInitialize({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
     const result = (outcome.message as { result: { instructions?: string } }).result;
     expect(result.instructions).toBe(MCP_SERVER_INSTRUCTIONS);

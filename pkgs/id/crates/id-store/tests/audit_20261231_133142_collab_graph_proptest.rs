@@ -25,12 +25,7 @@ fn graph_id(seed_byte: u8) -> String {
 }
 
 fn mode_strategy() -> impl Strategy<Value = &'static str> {
-    prop_oneof![
-        Just("rich"),
-        Just("markdown"),
-        Just("plain"),
-        Just("raw"),
-    ]
+    prop_oneof![Just("rich"), Just("markdown"), Just("plain"), Just("raw"),]
 }
 
 fn classification_strategy() -> impl Strategy<Value = &'static str> {

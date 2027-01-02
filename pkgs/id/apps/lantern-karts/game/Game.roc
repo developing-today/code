@@ -1,6 +1,8 @@
 import midway.HistorySave
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Lantern Karts — dual-kart top-down festival arcade racer.
 #
@@ -52,6 +54,7 @@ Model : {
     hint_debt : U64,
     attempts : U64,
     forfeited : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -118,6 +121,7 @@ init = |_seed| {
     hint_debt: 0,
     attempts: 0,
     forfeited: Bool.False,
+    refused_caps: [],
 }
 
 # Hint debt (capped 9) survives every fresh race; attempts penalise
@@ -156,6 +160,7 @@ fresh_race = |m, next_circuit, next_rival, penalise| {
         hint_debt: m.hint_debt,
         attempts: next_attempts,
         forfeited: Bool.False,
+        refused_caps: m.refused_caps,
     }
 }
 
@@ -356,6 +361,7 @@ MoveOut : {
 move_on : U64, Kart, Kart, U8 -> MoveOut
 move_on = |circuit, car, other, code| {
     turn = (code - 65) % 3
+    off_track = (turn == 1 and car.lane == 0) or (turn == 2 and car.lane == 2)
     lane =
         if turn == 1 and car.lane > 0 {
             car.lane - 1
@@ -379,9 +385,11 @@ move_on = |circuit, car, other, code| {
         }
     } else {
         # Slipstream draft: 1 row behind on Circuit 1 (classic), 1-2 rows behind on Circuits 2-3.
+        # Pole-Position shoulder physics: running wide off-track scrubs speed and induces
+        # high-speed oversteer/skid (unless shielded), while clean drafting pulls fuel & speed.
         gap_back = if other.row > car.row { other.row - car.row } else { 99 }
         draft_reach = if circuit == 1 { 1 } else { 2 }
-        draft = gap_back >= 1 and gap_back <= draft_reach and car.lane == other.lane
+        draft = !off_track and gap_back >= 1 and gap_back <= draft_reach and car.lane == other.lane
         boost = code >= 71 and car.fuel > 0
         spent = if boost { car.fuel - 1 } else { car.fuel }
         fuel = if draft { charge(spent) } else { spent }
@@ -395,16 +403,35 @@ move_on = |circuit, car, other, code| {
             hit_apex: Bool.False,
         }
         r1 = step_res(circuit, r0, fast(code) or boost)
-        r2 = if fast(code) { step_res(circuit, r1, Bool.True) } else { r1 }
+        # Off-track gravel scrubs the second fast-gear step; clean driving keeps full speed.
+        r2 = if fast(code) and !off_track { step_res(circuit, r1, Bool.True) } else { r1 }
         r3 = if boost { step_res(circuit, step_res(circuit, r2, Bool.True), Bool.True) } else { r2 }
-        r4 = if r3.hit_pad and !r3.kart.skid and r3.kart.row < race_len { step_res(circuit, r3, Bool.True) } else { r3 }
+        # On Circuits 2-3, clean slipstream drafting adds a subtle +1 row pull when clear ahead.
+        r3_draft =
+            if circuit >= 2 and draft and !r3.kart.skid and r3.kart.row < race_len and tile_on(circuit, r3.kart.row + 1, r3.kart.lane) != "#" {
+                step_res(circuit, r3, Bool.False)
+            } else {
+                r3
+            }
+        r4 = if !off_track and r3_draft.hit_pad and !r3_draft.kart.skid and r3_draft.kart.row < race_len { step_res(circuit, r3_draft, Bool.True) } else { r3_draft }
+        # High-speed off-track excursion triggers oversteer/skid (absorbed if shielded).
+        oversteer = off_track and (fast(code) or boost) and !r4.kart.skid and r4.kart.row < race_len
+        oversteer_blocked = oversteer and r4.kart.shield > 0
+        final_kart =
+            if oversteer and !oversteer_blocked {
+                { ..r4.kart, skid: Bool.True }
+            } else if oversteer_blocked {
+                { ..r4.kart, shield: r4.kart.shield - 1 }
+            } else {
+                r4.kart
+            }
         {
-            kart: r4.kart,
+            kart: final_kart,
             drafted: draft,
             got_fuel: r4.got_fuel,
             got_shield: r4.got_shield,
-            blocked_skid: r4.blocked_skid,
-            hit_skid: r4.hit_skid,
+            blocked_skid: r4.blocked_skid or oversteer_blocked,
+            hit_skid: r4.hit_skid or (oversteer and !oversteer_blocked),
             hit_pad: r4.hit_pad,
             hit_apex: r4.hit_apex,
             used_boost: boost,
@@ -654,7 +681,26 @@ error_notice : Model, Str -> Model
 error_notice = |m, msg| { ..m, notice: "ERROR: ${msg}", cues: add_cue([], "invalid") }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, ev| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, ev| {
     raw = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
     key = RocText.lowercase(raw)
     cleared = { ..m, cues: [] }
@@ -973,7 +1019,10 @@ layout = |m, _w, _h| view(m)
 # --- capability wants (frozen when paused, help open, idle, or finished) -----
 
 wants : Model -> Str
-wants = |m| {
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| {
     active = !over(m) and !idle(m) and !m.paused and !m.show_help
     ms : U64
     ms =
@@ -1136,7 +1185,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.circuit <= 1 { "easy" } else if m.circuit == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     result = winner(m)
     a = m.a.row.to_str()
     b = m.b.row.to_str()
@@ -1327,6 +1379,7 @@ restore_json = |text|
                     hint_debt: clamp_u64(safe_num_field(doc, "hint_debt", 0), 0, 9),
                     attempts: clamp_u64(safe_num_field(doc, "attempts", 0), 0, 9),
                     forfeited: RocJson.get_bool_or(doc, "forfeited", Bool.False) and a.input != 64 and !finished,
+                    refused_caps: [],
                 }
             }
     }
@@ -1790,4 +1843,38 @@ expect {
     and old_json.hint_debt == 0 and old_json.attempts == 0 and !old_json.forfeited
     and snapshot_body(init(0)) == "K21@@"
     and forged.hint_debt == 9 and forged.attempts == 9 and !forged.forfeited
+}
+
+# Oracle (R4.10, R4.16, R4.18): OptionalCap runtime refusal suppresses time.tick in wants,
+# dynamic Cohort reflects selected circuit, and Pole-Position off-track/oversteer/drafting physics work.
+expect {
+    live = update(init(0), 1, "w")
+    refused = update(live, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:300\",\"ok\":false,\"error\":\"cap_denied\"}")
+    c1 = { ..init(0), circuit: 1 }
+    c2 = { ..init(0), circuit: 2 }
+    c3 = { ..init(0), circuit: 3 }
+    # Off-track penalty + oversteer/skid: steering left from lane 0 in fast gear (code 69 = fast + left)
+    # scrubs speed from 2 rows to 1 row and induces skid.
+    edge_car = { ..start, row: 1, lane: 0 }
+    off = move_on(1, edge_car, { ..start, row: 10, lane: 2 }, 69)
+    on_track = move_on(1, { ..start, row: 1, lane: 1 }, { ..start, row: 10, lane: 2 }, 68)
+    # Clean drafting on Circuit 2 charges fuel and gives slipstream speed pull.
+    drafter = { ..start, row: 1, lane: 2, fuel: 0 }
+    leader = { ..start, row: 3, lane: 2 }
+    drafted_move = move_on(2, drafter, leader, 68)
+    solo_move = move_on(2, drafter, { ..start, row: 20, lane: 0 }, 68)
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and Str.contains(records(c1), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(c2), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(c3), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(c3), "\"score_multiplier_pct\":150")
+        and off.kart.row == 2
+        and on_track.kart.row == 3
+        and off.kart.skid
+        and off.hit_skid
+        and drafted_move.drafted
+        and drafted_move.kart.fuel > solo_move.kart.fuel
+        and drafted_move.kart.row > solo_move.kart.row
 }

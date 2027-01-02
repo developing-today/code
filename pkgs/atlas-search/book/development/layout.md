@@ -103,12 +103,20 @@ tier. See [Data stores and schemas](../reference/data-stores.md).
 
 ### `tools/` — auxiliary tools
 
-Three tools: `atlas_census.py` (aggregate SQLite counts on the Atlas
+Tools include `atlas_census.py` (aggregate SQLite counts on the Atlas
 laptop), `embed_storage_bench.py` (a deterministic, content-free hydration
-benchmark smoke test) and `note_promotion_sweep.py`, the pointer-stub sweep
-for note promotions — with their tests in `tools/tests/`
+benchmark smoke test), `note_promotion_sweep.py`, the pointer-stub sweep
+for note promotions, and `atlas_tag_enrich.py` — the after-the-fact
+tagging enrichment pass (#37138): deterministic keyword-taxonomy tags
+written additively to each tier content store's `enrichment_tags` table
+(method-stamped, idempotent, $0, no hosted model, so secret-tier records
+are tagged in place; empty `session_labels` topics/projects are filled,
+existing labels never overwritten; `--only-untagged` is the steady-state
+cadence mode — bounded by `--limit`, heads fetched per session through
+`idx_messages_session_id`, sensitive tiers refused on the internal store) — with their tests in `tools/tests/`
 (`test_atlas_census.py`, `test_embed_storage_bench.py`,
-`test_note_promotion_sweep.py`, plus `test_disclosure.py`). Note what the
+`test_note_promotion_sweep.py`, `test_atlas_tag_enrich.py`, plus
+`test_disclosure.py`). Note what the
 sweep is not: it is a notes-placement tool that lives in this package, not
 a corpus-ingest tool.
 

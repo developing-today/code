@@ -183,6 +183,44 @@ export function showDraftQuotaNotice(doc: Document, evictedCount: number, latest
       : " Your latest draft could not be saved on this device.");
 }
 
+/**
+ * A local draft is not a server save. Keep the latest completed attempt's
+ * notice separate from the autosave status and invalidate stale async
+ * completions when an editor closes, switches, or the server confirms a save.
+ * After whole-origin erasure we cannot infer whether a draft ever existed.
+ */
+export class DraftPersistenceNotice {
+  private generation = 0;
+  constructor(private readonly doc: Document) {}
+
+  begin(): number {
+    return ++this.generation;
+  }
+
+  clear(attempt?: number): void {
+    if (attempt !== undefined && attempt !== this.generation) return;
+    ++this.generation;
+    this.doc.querySelector("[data-id-draft-persistence-notice]")?.remove();
+  }
+
+  settle(attempt: number, saved: boolean): void {
+    if (attempt !== this.generation || !this.doc.body) return;
+    let notice = this.doc.querySelector<HTMLElement>("[data-id-draft-persistence-notice]");
+    if (!notice) {
+      notice = this.doc.createElement("p");
+      notice.dataset.idDraftPersistenceNotice = "";
+      notice.setAttribute("role", "status");
+      notice.setAttribute("aria-live", "polite");
+      this.doc.body.prepend(notice);
+    }
+    notice.className = saved ? "alert alert-info" : "alert alert-warning";
+    const message = saved
+      ? "A local draft was saved in this browser, not synced to the server. Clearing site data can remove it."
+      : "The latest draft could not be saved locally or synced. Keep this editor open and retry saving or export your changes.";
+    if (notice.textContent !== message) notice.textContent = message;
+  }
+}
+
 export class DraftStore {
   private readonly port: RecordStorePort;
   private readonly options: DraftStoreOptions;

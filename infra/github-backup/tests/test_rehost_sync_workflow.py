@@ -144,10 +144,12 @@ class RehostSyncWorkflowTests(unittest.TestCase):
         self.assertIn("--publish-summary", self.text)
         self.assertIn("--expected-generation-id", self.text)
 
-    def test_incremental_default_false_and_pr_pagination_follows_link_next(self):
-        # Oracle: incremental defaults to false until M3 conjunctive delta selection
-        # deploys live, and PR metadata pagination restricts Link rel=next strictly
-        # to the target repo /pulls endpoint while matching rel case-insensitively.
+    def test_incremental_default_true_with_false_rollback_and_pr_pagination(self):
+        # Oracle: M3 conjunctive delta selection is live on git.security.cab, so
+        # incremental defaults to true while keeping `--incremental` conditional on
+        # INCREMENTAL=true for explicit `incremental: false` full-pack rollback;
+        # PR metadata pagination restricts Link rel=next strictly to the target
+        # repo /pulls endpoint while matching rel case-insensitively.
         import io
         import json
         import textwrap
@@ -158,7 +160,9 @@ class RehostSyncWorkflowTests(unittest.TestCase):
             r"(?ms)^      incremental:\n(.*?)(?=^      include_pull_refs:)", self.text
         )
         self.assertIsNotNone(inc_block)
-        self.assertRegex(inc_block.group(1), r"(?m)^        default: false$")
+        self.assertRegex(inc_block.group(1), r"(?m)^        type: boolean$")
+        self.assertRegex(inc_block.group(1), r"(?m)^        default: true$")
+        self.assertIn('if [ "$INCREMENTAL" = "true" ]; then', self.text)
         self.assertIn("state=open", self.text)
         self.assertIn("state=closed", self.text)
 

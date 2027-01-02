@@ -672,6 +672,22 @@ test('Walk oracle • each grounded step advances opposite boots and stops at a 
   assert.equal(feet.stride(),previous)
 })
 
+test('Walk oracle • reduced motion keeps leg swing and stuck sit clears on travel (#37162)',()=>{
+  const player={id:'me',x:500,y:2000,face:1,emote:'sit',seat:{x:500,y:2000}}
+  const feet=movement(player)
+  const {avatar}=art({player,online:()=>true,stage:()=>({still:true})})
+  const phase=[]
+  for(let i=0;i<60;i++){
+    feet.step(1/60,{x:1,y:0},[])
+    const boots=[]
+    const {c}=recorder({fillRect(x,y,w,h){if(w===10&&h===5)boots.push(y)}})
+    avatar(c,{...player,stride:feet.stride()})
+    if(player.moving)phase.push(boots[0]-boots[1])
+  }
+  assert.equal(player.emote,'')
+  assert.ok(Math.min(...phase)<0&&Math.max(...phase)>0)
+})
+
 function portraitGlobals(t,ImageClass){
   const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
   t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})

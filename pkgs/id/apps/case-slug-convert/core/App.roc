@@ -547,6 +547,11 @@ game_lose_text = |level, score, variant, tier| {
     "Game over! Answer: ${answer}. Score: ${score.to_str()}. Grade: F. Rounds cleared: ${cleared.to_str()}/6. Enter next for a new phrase set eased to tier ${eased.to_str()}, or play to retry."
 }
 
+game_quit_text : U64, U64 -> Str
+game_quit_text = |score, debt| {
+    "Quit Case Challenge. Score: ${score.to_str()}. Hint debt ${debt.to_str()} carries to the next game. Converter is back - convert <text> or play."
+}
+
 game_message_for : U64, U64, U64, U64, U64, U64 -> Str
 game_message_for = |status, level, score, variant, tier, debt| {
     if status == 1 {
@@ -556,7 +561,7 @@ game_message_for = |status, level, score, variant, tier, debt| {
     } else if status == 3 {
         game_lose_text(level, score, variant, tier)
     } else if level >= 1 {
-        "Quit Case Challenge. Score: ${score.to_str()}. Hint debt ${debt.to_str()} carries to the next game. Converter is back - convert <text> or play."
+        game_quit_text(score, debt)
     } else {
         help
     }
@@ -652,7 +657,7 @@ game_quit = |model| {
     } else {
         base = with_prev(model)
         debt = carried_debt(model)
-        { ..base, game_status: 0, game_debt: debt, ok: Bool.True, message: "Quit Case Challenge. Score: ${model.game_score.to_str()}. Hint debt ${debt.to_str()} carries to the next game. Converter is back - convert <text> or play." }
+        { ..base, game_status: 0, game_debt: debt, ok: Bool.True, message: game_quit_text(model.game_score, debt) }
     }
 }
 
@@ -1083,10 +1088,7 @@ handle_preset = |model, words| {
         if model.input == "" {
             { ..model, ok: Bool.False, message: "Convert some text before saving a preset." }
         } else {
-            match Workspace.save_preset(model.workspace, name, "convert ${model.input}", calc_summary(model.input)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." }
-                Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." }
-            }
+            WorkspaceLine.save_named(model, name, "convert ${model.input}", calc_summary(model.input))
         }
     } else if sub == "load" {
         if name == "" {
@@ -1095,14 +1097,7 @@ handle_preset = |model, words| {
             load_named_preset(model, name)
         }
     } else if sub == "del" {
-        if name == "" {
-            { ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset \"${name}\" not found." }
-                Ok(next_ws) => { ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." }
-            }
-        }
+        WorkspaceLine.delete_named(model, name)
     } else {
         load_named_preset(model, join_tail(words, 1))
     }
@@ -1115,13 +1110,7 @@ load_named_preset = |model, key| {
             applied = apply_convert(model, p.text)
             { ..applied, message: "Preset ${p.idx.to_str()} (${p.name}): ${slug(p.text)}" }
         }
-        Err(_) => match Workspace.load_preset(model.workspace, key) {
-            Err(PresetNotFound) => { ..model, ok: Bool.False, message: "Preset \"${key}\" not found. Try preset 1..4 or presets." }
-            Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                Ok(loaded) => { ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${key}\"." }
-                Err(BadState) => { ..model, ok: Bool.False, message: "Preset \"${key}\" contains invalid input." }
-            }
-        }
+        Err(_) => WorkspaceLine.load_named(model, key, apply_domain_only, "Preset \"${key}\" not found. Try preset 1..4 or presets.")
     }
 }
 
@@ -1337,8 +1326,8 @@ game_score_cap = |level, status, tier| {
 ## per-tier lift (max hints at that tier's prices and the capped
 ## two-mistake penalty), so a tier-0 win
 ## scores at least 1530. Carried hint debt can eat up to 200 more.
-game_score_floor : U64, U64, U64 -> U64
-game_score_floor = |level, status, tier| {
+game_score_floor : U64, U64, U64, Bool -> U64
+game_score_floor = |level, status, tier, has_debt| {
     cleared = if status == 2 { 6 } else if level > 0 { level - 1 } else { 0 }
     base = if status == 2 {
         1530
@@ -1357,7 +1346,11 @@ game_score_floor = |level, status, tier| {
     }
     per_round_lift = if tier == 0 { 0 } else if tier == 1 { 5 } else { 15 * tier + 30 }
     lifted = base + per_round_lift * cleared
-    if lifted > max_hint_debt { lifted - max_hint_debt } else { 0 }
+    if has_debt {
+        if lifted > max_hint_debt { lifted - max_hint_debt } else { 0 }
+    } else {
+        lifted
+    }
 }
 
 ## A restored game state must be one live play can reach: bounded
@@ -1368,12 +1361,12 @@ game_score_floor = |level, status, tier| {
 ## the score is neither above the clean-run cap nor below the
 ## cheapest-clear floor). Tampered rows fail the whole snapshot
 ## instead of crashing (huge streak/score) or refunding tries.
-valid_game_state : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64 -> Bool
-valid_game_state = |level, score, lives, tries, hints, streak, status, variant, mistakes, tier, debt| {
+valid_game_state : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, U64, Bool -> Bool
+valid_game_state = |level, score, lives, tries, hints, streak, status, variant, mistakes, tier, debt, has_debt| {
     bounded = level <= 6 and status <= 3 and variant <= 11 and mistakes <= 9 and
         lives <= 3 and tries <= 3 and hints <= hint_cap(tier) and streak <= 6 and
         tier <= max_game_tier and debt <= max_hint_debt and
-        score <= game_score_cap(level, status, tier) and score >= game_score_floor(level, status, tier)
+        score <= game_score_cap(level, status, tier) and score >= game_score_floor(level, status, tier, has_debt)
     relations = (mistakes == 0 or streak == 0) and
         (if status == 3 {
             mistakes >= 3 and mistakes % 3 == 0 and tries == 0
@@ -1593,8 +1586,8 @@ decode_ws_snapshot = |text| {
                             match extras {
                                 Ok(ex) => {
                                     if has_prev_num <= 1 and
-                                        valid_game_state(g_level, g_score, g_lives, g_tries, g_hints, g_streak, g_status, ex.variant, ex.mistakes, ex.tier, ex.debt) and
-                                        valid_game_state(p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, ex.prev_variant, ex.prev_mistakes, ex.prev_tier, ex.prev_debt) and
+                                        valid_game_state(g_level, g_score, g_lives, g_tries, g_hints, g_streak, g_status, ex.variant, ex.mistakes, ex.tier, ex.debt, List.len(cols) == 24) and
+                                        valid_game_state(p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, ex.prev_variant, ex.prev_mistakes, ex.prev_tier, ex.prev_debt, List.len(cols) == 24) and
                                         (List.len(cols) == 16 or valid_prev_transition(g_level, g_score, g_lives, g_tries, g_hints, g_streak, g_status, ex.variant, ex.mistakes, ex.tier, ex.debt, p_level, p_score, p_lives, p_tries, p_hints, p_streak, p_status, ex.prev_variant, ex.prev_mistakes, ex.prev_tier, ex.prev_debt, has_prev_num == 1)) {
                                         {
                                             ..acc,

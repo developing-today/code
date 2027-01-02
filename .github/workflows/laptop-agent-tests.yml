@@ -26,10 +26,8 @@ name: laptop-agent tests
 # (a 0-test discovery is a failure, not a pass).
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [pkgs/laptop-agent/**, .github/workflows/laptop-agent-tests.yml]
 permissions:
   contents: read
 

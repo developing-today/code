@@ -1,6 +1,8 @@
 package today.developing.pmconsole;
 
+import android.content.pm.PackageInfo;
 import android.content.pm.ShortcutManager;
+import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
 
@@ -9,6 +11,25 @@ import com.google.androidbrowserhelper.trusted.LauncherActivity;
 /** Launches the TWA even when Android cannot fit the helper's optional site-settings shortcut. */
 public class PmLauncherActivity extends LauncherActivity {
     private static final String TAG = "PmLauncherActivity";
+
+    /** The page is told which build opened it, so More → This app can
+     * show the installed version beside the newest available one and
+     * say whether an update is waiting. Without this the web screen
+     * cannot know what is installed, and the only version it could
+     * show was the download's. */
+    @Override
+    protected Uri getLaunchingUrl() {
+        Uri url = super.getLaunchingUrl();
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return url.buildUpon()
+                    .appendQueryParameter("appVersion", info.versionName)
+                    .appendQueryParameter("appCode", String.valueOf(info.getLongVersionCode()))
+                    .build();
+        } catch (Exception e) {
+            return url;
+        }
+    }
 
     @Override
     protected void launchTwa() {

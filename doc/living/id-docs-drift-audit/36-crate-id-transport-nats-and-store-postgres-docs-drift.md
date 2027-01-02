@@ -1,11 +1,11 @@
 # ID Docs Drift Audit -- Slice 36: Crates `id-transport-nats` and `id-store-postgres` Docs and Book Contract
 
-- **Snapshot commit**: `a62bdcd93940d6fc47406903054b31ffcd9bdb23` (prior snapshot `463c13f4dd14cf1da0d3dfff808e99e3dbeb5a6e`)
-- **Generated (UTC)**: `2027-01-01T19:38:00Z` (prior `2027-01-01T08:41:00Z`)
+- **Snapshot commit**: `6e270406dee5f2f5ae78588df1dc1462d2368582` (prior snapshot `45afe2d8373932c768ea2c273abe32e49376eb7e`)
+- **Generated (UTC)**: `2027-01-02T08:35:00Z` (prior `2027-01-02T04:32:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`a62bdcd939`, 2027-01-01 UTC):** Re-audited statically against `a62bdcd93940d6fc47406903054b31ffcd9bdb23` (`compiled_by_producer: false`). **`NP-02` is now resolved**: `pkgs/id/book/library/data-crates.md:17` accurately states `20 workspace production consumers` and includes `id-store-postgres` (matching `crates.md:13` and `Cargo.toml`). `NP-01` and `NP-03` continue to hold. `NP-04` (`crates.md:87` still stating `Dependents: none; it is a default member.` while omitting root `id` `[dev-dependencies]` at `pkgs/id/Cargo.toml:300`) persists (`id-transport-nats/src/lib.rs` `563` lines, `id-store-postgres/src/lib.rs` `64` lines). Live tallies updated to **10 holds | 1 drifted | 0 unverifiable**.
+> **Status update (`6e270406de`, `2027-01-02T08:35:00Z`):** Re-audited statically against `6e270406dee5f2f5ae78588df1dc1462d2368582` (`compiled_by_producer: false`). **`NP-02` remains resolved**: `pkgs/id/book/library/data-crates.md:17` accurately states `20 workspace production consumers` including `id-store-postgres` (matching `crates.md:13` and `pkgs/id/Cargo.toml`). `NP-01`, `NP-03`, and `NP-05`–`NP-11` all continue to hold (`id-transport-nats/src/lib.rs` `563` lines, `id-store-postgres/src/lib.rs` `64` lines). `NP-04` (`pkgs/id/book/library/crates.md:87` still stating `Dependents: none; it is a default member.` while omitting root `id` `[dev-dependencies]` at `pkgs/id/Cargo.toml:300`) persists. Live tallies remain **10 holds | 1 drifted | 0 unverifiable**.
 
 ## Coverage Statement
 
@@ -53,4 +53,4 @@
 
 - [`WANTS_PROTOCOL.md`](../../../pkgs/id/crates/id-caps/WANTS_PROTOCOL.md)
 - [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md)
-- [`patch-series-exchange.md`](../patch-series-exchange.md) — Producer batch `20261231-180903z` (`82fc60566434`) statically audited [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) Surface 7 (17/17 Cloudflare Worker cron trigger entries matched across 39 `wrangler.*` configs and `pkgs/id-explorer/mail-private/cloudflare.config.ts`; `compiled_by_producer: false`).
+- [`patch-series-exchange.md`](../patch-series-exchange.md) — Re-verified at `6e270406dee5` (`2027-01-02T08:35:00Z`, `compiled_by_producer: false`): [`fleet-schedule-registry.md`](../../fleet-schedule-registry.md) lists `98` Surface 4 GitHub Actions schedules (matching `98/98` `on.schedule` workflows across `193` workflow files) and `17` Surface 7 Cloudflare Worker cron trigger entries (across `34` live `wrangler.*` configs); scheduled `id` workflows are [`id-docs.yml`](../../../.github/workflows/id-docs.yml) (`workflow_call`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`), [`id-check.yml`](../../../.github/workflows/id-check.yml) (cron `41 8 * * *`, `workflow_dispatch`), and [`drift-census.yml`](../../../.github/workflows/drift-census.yml) (cron `17 8 * * *`, `workflow_dispatch`).

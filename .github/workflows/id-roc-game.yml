@@ -224,6 +224,11 @@ jobs:
     if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -283,6 +288,15 @@ jobs:
             echo "- artifact name: \`space-invaders-${{ github.sha }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Attest and generate SBOM for space-invaders WASM artifact
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: pkgs/id/apps/space-invaders/program/space-invaders.wasm
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/space-invaders-sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: space-invaders-sbom-${{ github.sha }}
+
       - name: Publish the game bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -296,6 +310,11 @@ jobs:
     if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -333,6 +352,17 @@ jobs:
             echo "- \`pkgs/id/apps/galley-rush/stdio/galley-rush-stdio\` built for x64musl"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Attest and generate SBOM for Galley Rush WASM artifacts
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            pkgs/id/apps/galley-rush/program/galley-rush.wasm
+            pkgs/id/apps/galley-rush/web/galley-rush-web.wasm
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/galley-rush-sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: galley-rush-sbom-${{ github.sha }}
+
       - name: Publish the Galley Rush bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -346,6 +376,11 @@ jobs:
     if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -529,6 +564,17 @@ jobs:
               echo "- $game: \`$wasm\` ($(stat -c%s "$wasm") bytes, sha256 \`$(sha256sum "$wasm" | cut -d' ' -f1)\`)"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest and generate SBOM for board-game WASM artifacts
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            pkgs/id/apps/checkers/program/checkers.wasm
+            pkgs/id/apps/chess/program/chess.wasm
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/board-games-sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: board-games-sbom-${{ github.sha }}
 
       - name: Publish the board-game bundle
         id: board-games-bundle
@@ -742,6 +788,11 @@ jobs:
     if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -812,6 +863,15 @@ jobs:
               echo "- $app: \`$wasm\` ($(stat -c%s "$wasm") bytes, sha256 \`$(sha256sum "$wasm" | cut -d' ' -f1)\`)"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest and generate SBOM for standalone web WASM artifacts
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: pkgs/id/examples/roc-web-wasm/web/apps/*-web.wasm
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/roc-web-wasm-sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: roc-web-wasm-sbom-${{ github.sha }}
 
       - name: Publish the standalone web launcher + WASM bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 267, 2027-01-02T08:03:41Z, model: Gemini [generic]):
+//! Pure Rust host-side cross-module property test covering `host_drill`, `host_drill_schedule`, and `host_snapshots`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Cross-module property-based integration tests for `host_drill`,
 //! `host_drill_schedule`, and `host_snapshots` (Refs #20785).
 

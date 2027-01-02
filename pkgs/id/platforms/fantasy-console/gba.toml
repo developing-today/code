@@ -22,7 +22,7 @@ companions = []
 upstream_name = "Game Boy Advance"
 tier = "homebrew-subset"
 guest_format = "Game Boy Advance homebrew ROM (.gba)"
-scope = "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM ARM7TDMI (ARM+Thumb) firmware-free HLE core (240x160 BGR555, video modes 0/1/2/3/4/5, affine BG2/BG3 & affine/double-size OBJ, HLE boot/SWI with zero Nintendo BIOS bytes, 4-channel PSG + DirectSound A/B FIFO 44.1 kHz stereo PCM). Not an ID app platform."
 
 [components.cpu]
 kind = "arm7tdmi"
@@ -85,3 +85,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 280896
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:gba:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

@@ -12,7 +12,7 @@
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <header class="console-header">
       <div class="console-brand">
-        <a class="nav-link" href="/try/super/">Super Arcade</a>
+        <a class="nav-link" href="/try/super/">Super</a>
         <a class="nav-link" href="/try/store/">Launchpad</a>
         <h1 id="system-heading">Cartridge Machine Console</h1>
       </div>
@@ -185,6 +185,22 @@
               </button>
             </div>
           </div>
+          <div class="replay-options-row">
+            <label class="notice-pref-row">
+              <input id="toggle-auto-submit-replay" type="checkbox" checked />
+              <span
+                >Auto-submit verified replays on run finish, level clear, or
+                halt</span
+              >
+            </label>
+            <label class="notice-pref-row">
+              <input id="toggle-vm-telemetry" type="checkbox" />
+              <span
+                >Zero-impact host telemetry (auto on import/trace-gated VMs;
+                opt-in for Uxn 0xF0)</span
+              >
+            </label>
+          </div>
           <div class="replay-scrubber-row">
             <label for="replay-scrubber">Timeline</label>
             <input
@@ -275,7 +291,7 @@
               data-catalog-scope="roc"
               aria-selected="false"
             >
-              Roc Apps
+              ID Apps
             </button>
             <button
               type="button"
@@ -303,7 +319,7 @@
             <input
               id="cartridge-search"
               type="search"
-              placeholder="Search all 25 VMs, Roc apps, vendored &amp; published cartridges…"
+              placeholder="Search all 25 VMs, ID apps, vendored &amp; published cartridges…"
               autocomplete="off"
             />
             <span id="cartridge-count" class="cartridge-count"></span>
@@ -327,7 +343,30 @@
         </section>
       </section>
 
-      <aside class="inspector-column">
+      <button
+        type="button"
+        id="system-sidebar-reopen"
+        class="sidebar-reopen-btn"
+        aria-label="Open inspector sidebar"
+        aria-expanded="true"
+        hidden
+      >
+        Inspector ◂
+      </button>
+      <aside class="inspector-column" id="system-inspector-sidebar">
+        <div class="sidebar-header-row">
+          <strong class="sidebar-title">Inspector</strong>
+          <button
+            type="button"
+            id="system-sidebar-close"
+            class="sidebar-close-btn"
+            aria-label="Close inspector sidebar"
+            aria-expanded="true"
+            title="Close sidebar"
+          >
+            ×
+          </button>
+        </div>
         <div id="debugger-mount" class="panel-card"></div>
         <details id="leaderboard-panel" class="panel-card leaderboard-drawer">
           <summary class="dbg-summary">
@@ -366,6 +405,7 @@
                 <option value="main">Main Score</option>
                 <option value="speedrun">Speedrun / Time</option>
                 <option value="level:1">Level 1</option>
+                <option value="match:elo">Match / Elo</option>
                 <option value="match:kda">Match / KDA</option>
               </select>
               <label for="pb-metric" class="sr-only">Metric</label>
@@ -373,6 +413,7 @@
                 <option value="points">Points (DESC)</option>
                 <option value="timeMs">Time ms (ASC)</option>
                 <option value="level">Level (DESC)</option>
+                <option value="elo">Elo (DESC)</option>
                 <option value="kda">KDA (DESC)</option>
               </select>
             </div>
@@ -383,13 +424,36 @@
                 step="any"
                 placeholder="Score / Time (ms) / Level"
                 aria-label="Personal best value"
-                required
               />
               <input
                 id="pb-level"
                 type="text"
                 placeholder="Level (optional)"
                 aria-label="Level identifier"
+              />
+            </div>
+            <div class="pb-form-row">
+              <label for="pb-outcome" class="sr-only">Match outcome</label>
+              <select id="pb-outcome" aria-label="Match outcome">
+                <option value="">Outcome (optional)</option>
+                <option value="win">Win</option>
+                <option value="loss">Loss</option>
+                <option value="draw">Draw</option>
+              </select>
+              <input
+                id="pb-opponent-elo"
+                type="number"
+                min="100"
+                max="4000"
+                step="1"
+                placeholder="Opp Elo"
+                aria-label="Opponent Elo"
+              />
+              <input
+                id="pb-opponent-id"
+                type="text"
+                placeholder="Opponent ID"
+                aria-label="Opponent ID"
               />
             </div>
             <div class="pb-combat-row">
@@ -408,6 +472,14 @@
                 step="1"
                 placeholder="L"
                 aria-label="Losses"
+              />
+              <input
+                id="pb-draws"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Dr"
+                aria-label="Draws"
               />
               <input
                 id="pb-kills"
@@ -432,6 +504,30 @@
                 step="1"
                 placeholder="A"
                 aria-label="Assists"
+              />
+            </div>
+            <div class="pb-form-row">
+              <input
+                id="pb-laps"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Laps"
+                aria-label="Laps"
+              />
+              <input
+                id="pb-best-lap-ms"
+                type="number"
+                min="1"
+                step="any"
+                placeholder="Best lap (ms)"
+                aria-label="Best lap time in milliseconds"
+              />
+              <input
+                id="pb-splits-ms"
+                type="text"
+                placeholder="Splits ms (e.g. 12340, 11900)"
+                aria-label="Split times in milliseconds"
               />
             </div>
             <div class="pb-form-actions">

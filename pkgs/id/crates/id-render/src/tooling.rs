@@ -74,6 +74,9 @@ pub const RULE_UNMAPPED_ASSERTION: &str = "unmapped-assertion";
 /// Lint rule name: raw CSS overriding an assertion-derived
 /// property on the web target.
 pub const RULE_RAW_CSS_OVERRIDE: &str = "raw-css-override";
+/// Lint rule name: unvalidated `<raw kind="js">` or inline `<script>`
+/// outside the repo-published safe JS allowlist.
+pub const RULE_RAW_JS_IMPURITY: &str = "raw-js-impurity";
 /// Lint rule name: the source does not parse.
 pub const RULE_PARSE: &str = "parse";
 /// Lint rule name: a stage-2 validation failure outside the
@@ -582,17 +585,63 @@ fn lint_walk(el: &Element, path: &str, diagnostics: &mut Vec<Diagnostic>) {
             });
         }
     }
+    if el.name == "raw" && el.attr("kind") == Some("js") {
+        let mut body = String::new();
+        for child in &el.children {
+            match child {
+                Node::Text(t) => body.push_str(t),
+                Node::Raw(r) => body.push_str(&r.content),
+                Node::Element(_) => {}
+            }
+        }
+        let src = el.attr("src").unwrap_or("");
+        let integrity = el.attr("integrity").unwrap_or("");
+        if !crate::compose::is_allowlisted_js(src, integrity, &body) {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                rule: RULE_RAW_JS_IMPURITY,
+                message: format!(
+                    "unvalidated <raw kind=\"js\"> on {path} will not translate across non-web targets; prefer semantic capabilities or an allowlisted repo JS lib"
+                ),
+                line: el.span.line,
+                col: el.span.col,
+                target: None,
+                element_path: Some(path.to_string()),
+            });
+        }
+        return;
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for child in &el.children {
-        if let Node::Element(child_el) = child {
-            let index = {
-                let entry = counts.entry(child_el.name.as_str()).or_insert(0);
-                let index = *entry;
-                *entry += 1;
-                index
-            };
-            let child_path = crate::compose::element_path(path, &child_el.name, index);
-            lint_walk(child_el, &child_path, diagnostics);
+        match child {
+            Node::Element(child_el) => {
+                let index = {
+                    let entry = counts.entry(child_el.name.as_str()).or_insert(0);
+                    let index = *entry;
+                    *entry += 1;
+                    index
+                };
+                let child_path = crate::compose::element_path(path, &child_el.name, index);
+                lint_walk(child_el, &child_path, diagnostics);
+            }
+            Node::Raw(raw)
+                if raw.kind == "js"
+                    || (raw.kind == "html"
+                        && crate::compose::raw_html_contains_untrusted_js(&raw.content)) =>
+            {
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Warning,
+                    rule: RULE_RAW_JS_IMPURITY,
+                    message: format!(
+                        "unvalidated raw script on {path} will not translate across non-web targets; prefer semantic capabilities or an allowlisted repo JS lib"
+                    ),
+                    line: raw.span.line,
+                    col: raw.span.col,
+                    target: None,
+                    element_path: Some(path.to_string()),
+                });
+            }
+            _ => {}
         }
     }
 }

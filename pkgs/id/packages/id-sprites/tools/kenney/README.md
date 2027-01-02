@@ -110,7 +110,7 @@ node --test test-import-zip.mjs
 
 - **Offline tooling boundary:** [`packs.py`](packs.py) (Python 3.10+ stdlib CLI), [`import-zip.mjs`](import-zip.mjs) (browser ESM reader), and [`catalog.json`](catalog.json) (221 entries: 205 current, 16 `legacy: true`) are standalone asset-import utilities outside the Wasm and native stdio guest runtimes.
 - **Pure Roc package separation:** The parent [`id-sprites`](../../package.roc) package (`package [Sprites, Gallery] {}`) has zero external dependencies, zero host imports, and zero runtime capabilities.
-- **Distinct from host-bound app contracts:** Neither these tools nor `id-sprites` export [Plaza ABI v1](../../../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`), [`roc-web-wasm` ABI v1](../../../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`), or native `x64musl` 3-callback [`roc-stdio`](../../../../examples/roc-stdio/README.md) callbacks, and they declare no guest `wants` capabilities ([`WANTS_PROTOCOL.md`](../../../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Distinct from host-bound app contracts:** Neither these tools nor `id-sprites` export [Plaza ABI v1](../../../../examples/roc-world/ABI.md) (`16` `plaza_*` exports + linear `memory`), [`roc-web-wasm` ABI v1](../../../../examples/roc-web-wasm/ABI.md) (`14` `web_*` exports + linear `memory`), or native `x64musl` and `arm64musl` 3-callback [`roc-stdio`](../../../../examples/roc-stdio/README.md) callbacks, and they declare no guest `wants` capabilities ([`WANTS_PROTOCOL.md`](../../../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 ## Scheduled CI coverage
 

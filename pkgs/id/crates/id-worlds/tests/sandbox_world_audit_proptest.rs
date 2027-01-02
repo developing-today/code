@@ -12,10 +12,7 @@ use proptest::prelude::*;
 use serde_json::json;
 
 fn cap_name() -> impl Strategy<Value = String> {
-    prop_oneof![
-        Just("*".to_owned()),
-        "[a-z]{2,8}\\.[a-z]{2,8}",
-    ]
+    prop_oneof![Just("*".to_owned()), "[a-z]{2,8}\\.[a-z]{2,8}",]
 }
 
 fn world_id_strat() -> impl Strategy<Value = String> {

@@ -111,7 +111,7 @@ a defect, not a steady state.
 Recurring Atlas documentation, search test, and fleet-queue D1 backup jobs related to this recount runbook are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
 
 - **Surface 4 (GitHub Actions schedules):**
-  - `atlas-docs.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
+  - `atlas-docs.yml` (`push` to `main`, `17 7 * * *` daily UTC + `workflow_dispatch`).
   - `atlas-search-pr.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `atlas-search-worker-tests.yml` (`17 7 * * *` daily UTC + `workflow_dispatch`).
   - `fleet-queue-backup-d1.yml` (`15 2 * * *` and `45 10,16,22 * * *` UTC + `workflow_dispatch`).

@@ -486,6 +486,7 @@ impl WorldHandle {
             loc_watches: BTreeMap::new(),
             ws_clients: super::ws_client::WsClients::default(),
             schedule_delivery: None,
+            graph_services: None,
             portal_rate: BTreeMap::new(),
             auth: crate::directory_auth::DirectoryAuth::default(),
             admission_gate,
@@ -1129,6 +1130,19 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped delivery-install response")
+    }
+
+    /// Attach (or clear with `None`) host-owned graph, auto-hint, activity,
+    /// and Atlas Search backing services for `WANTS_PROTOCOL.md` §6.2 requests
+    /// (`graph.query`, `hints.suggest`, `activity.recent`, `search.atlas`).
+    pub async fn attach_graph_services(
+        &self,
+        services: Option<Arc<crate::world_native::graph_services::OwnedGraphHostServices>>,
+    ) {
+        let _ = self
+            .commands
+            .send(WorldCommand::AttachGraphServices(services))
+            .await;
     }
 
     /// Install the host-owned per-user function mapper and its configured

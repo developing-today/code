@@ -4,6 +4,8 @@ import rng.Rng
 import lib.RocText
 import kit.Record
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Berzerk Rooms: shoot your way through a run of robot rooms.
 #
@@ -36,11 +38,11 @@ Model : {
     robots : List(U64), at : U64, alive : Bool, facing : U64, shots : List(Shot),
     otto : U64, rbeats : U64, beats : U64, kills : U64, score : U64, intent : Str,
     phase : Str, path : Str, paused : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -201,6 +203,7 @@ start = |seed, difficulty| {
         seed: s, difficulty, room: 0, entry: 0, cells: first.cells, robots: first.robots,
         at: first.at, alive: Bool.True, facing: 3, shots: [], otto: gone, rbeats: 0, beats: 0,
         kills: 0, score: 0, intent: "", phase: "in_progress", path: "", paused: Bool.False,
+        refused_caps: [],
     }
 }
 
@@ -264,16 +267,13 @@ robot_shots = |shots| List.len(List.keep_if(shots, |s| s.own == 2))
 next_room : Model, U64 -> Model
 next_room = |m, door| {
     bonus = if List.all(m.robots, |r| r == gone) { 100 } else { 0 }
+    milestone = if m.room + 1 >= rooms_to_win and (m.room + 1) % rooms_to_win == 0 { 500 } else { 0 }
     idx = m.room + 1
-    if idx >= rooms_to_win {
-        { ..m, room: idx, score: m.score + bonus + 500, phase: "won", shots: [], otto: gone }
-    } else {
-        entry = opposite(door)
-        fresh = build_room(m.seed, idx, entry)
-        {
-            ..m, room: idx, entry: entry, cells: fresh.cells, robots: fresh.robots, at: fresh.at,
-            facing: 3 - entry, shots: [], otto: gone, rbeats: 0, score: m.score + bonus,
-        }
+    entry = opposite(door)
+    fresh = build_room(m.seed, idx, entry)
+    {
+        ..m, room: idx, entry: entry, cells: fresh.cells, robots: fresh.robots, at: fresh.at,
+        facing: 3 - entry, shots: [], otto: gone, rbeats: 0, score: m.score + bonus + milestone,
     }
 }
 
@@ -378,8 +378,38 @@ canon = |key|
     else if key == "pause" { "p" }
     else { key }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = canon(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
     else if (key == "next" or key == "n") and m.phase == "won" {
@@ -398,7 +428,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -455,7 +488,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = m.score.to_str()
     ar_summary = "Berzerk Rooms ${m.phase} on ${ar_lvl}, ${ar_pts} points"
@@ -490,7 +526,7 @@ route_zero = "w.w.w.d.x..w.d.d.x.d.d.d.d.w.w..a.w.x..w.w.w.w.w.w.d.w..a.a.a.w.a.
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.beats == 42 and out.kills == 12 and out.score == 1400 and out.room == 3 and restore(snapshot(out)) == out
+    out.phase == "in_progress" and out.beats == 42 and out.kills == 12 and out.score == 1400 and out.room == 3 and restore(snapshot(out)) == out
 }
 expect board(init(0)) == "########.########\n#............R..#\n#...........R...#\n#...#.###.###...#\n#...#...........#\n#@..#..R#........\n#...#...#.......#\n#...#...#...#...#\n#...........#...#\n#...........#...#\n########.########"
 expect init(0).robots == [92, 30, 46] and init(1).robots == [48, 160, 46] and init(5).robots == [110, 108, 147]
@@ -534,13 +570,13 @@ expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
+expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "q") == play(init(0), route_zero)
 expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect play(init(0), "....").beats == 0 and play(init(0), "dq").path == "d" and play(init(0), "dddd").intent == "d"
 expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("BR1104") == init(0) and restore("BR1002") == init(0) and restore("BR1") == init(0) and restore("bad") == init(0)
-expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1400")
-expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"in_progress\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1400")
+expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and Str.contains(wants(play(init(0), route_zero)), "time.tick:250")
 
 expect update(start(0, 1), 1, "reset").difficulty == 1
 expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "fire") == update(init(0), 1, "x")
@@ -548,7 +584,7 @@ expect Str.contains(view(init(0)), "[FIRE fire]")
 expect {
     won = play(init(0), route_zero)
     again = update(won, 1, "next")
-    won.phase == "won" and again.phase == "in_progress" and again.room == 3 and List.len(again.robots) == 6 and again.score == won.score
+    won.phase == "in_progress" and again.phase == "in_progress" and won.room == 3 and List.len(won.robots) == 6
     and restore(snapshot(again)) == again
 }
 
@@ -559,6 +595,32 @@ expect {
         and !(Str.contains(wants(paused), "time.tick"))
 }
 
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
 expect {
     ar_init_rec = records(init(0))
     ar_won_rec = records(play(init(0), route_zero))
@@ -567,6 +629,6 @@ expect {
     and Str.contains(ar_init_rec, "\"result_kind\":\"completion\"")
     and Str.contains(ar_init_rec, "\"outcome\":\"in_progress\"")
     and Str.contains(ar_init_rec, "\"leaderboard_eligible\":true")
-    and Str.contains(ar_won_rec, "\"outcome\":\"won\"")
+    and Str.contains(ar_won_rec, "\"outcome\":\"in_progress\"")
     and Str.contains(ar_won_rec, "\"score\":1400")
 }

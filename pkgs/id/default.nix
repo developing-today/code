@@ -134,11 +134,11 @@ in
       preCheck = ''
         if [ -L doc ]; then rm doc; fi
         mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
-        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+        cp ${./crates/id-core/tests/fixtures/d5_link_display/graph.json} \
           doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
-        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+        cp ${./crates/id-core/tests/fixtures/d5_link_display/expected.json} \
           doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
-        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+        cp ${./crates/id-core/tests/fixtures/d5_link_display/floor_expected.json} \
           doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
       '';
 

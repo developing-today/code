@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 266, 2027-01-02T07:03:55Z, model: Gemini [generic]):
+//! Pure Rust host-side property test covering `id_store::ordered_cache`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Pass 5 Batch 20 (`215947`) property-based audit tests for `id_store::ordered_cache`.
 //!
 //! Covers `OrderedCache::open`, `put`/`get` persistence across reopen, `get_binary`

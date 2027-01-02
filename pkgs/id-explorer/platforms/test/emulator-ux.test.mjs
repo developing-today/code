@@ -21,11 +21,15 @@ import {
   normalizeRocAppEntry,
   normalizeVendoredCartridgeEntry,
   paginateCatalogItems,
+  parseSplitsMsInput,
   resolveSaveLookupIdentity,
   resolveVendoredRawUrl,
+  resolveVmTelemetryEnabled,
   sanitizeLocalFilenameToSlug,
+  selectReplayRomUploadStrategy,
   stepSingleFrame,
   syncFirstLoadNoticePreference,
+  triggerFirstLoadNoticeForCurrentLoad,
   verifyPinnedEntrySha256,
 } from "../../system/system.mjs";
 import { parseConsoleRoute } from "../console-switcher.mjs";
@@ -884,5 +888,180 @@ test("R7 G2B: maybeShowFirstLoadNotice derives third-party cartridge copyright a
   assert.equal(res3.shown, true);
   assert.equal(calls[2].copyright, "Copyright developing.today LLC & contributors to the project.");
 });
+
+test("R8 M5 F11: resolveVmTelemetryEnabled defaults true on zero-impact VMs, false on uxn/others, and honors explicit opt-in/opt-out (oracle: Finding #11 safe enableTelemetry policy)", () => {
+  const zeroImpactSystems = [
+    "wasm4",
+    "microw8",
+    "pico8",
+    "tic80",
+    "liko12",
+    "pyxel",
+    "lowres-nx",
+    "makecode-arcade",
+  ];
+  for (const sysId of zeroImpactSystems) {
+    assert.equal(
+      resolveVmTelemetryEnabled({ systemId: sysId }, null, { checked: false, dataset: {} }),
+      true,
+      `zero-impact system ${sysId} must default enableTelemetry=true before user override`,
+    );
+    assert.equal(
+      resolveVmTelemetryEnabled({ systemId: sysId }, null, { checked: false, dataset: { userModified: "1" } }),
+      false,
+      `explicit user uncheck must disable telemetry on ${sysId}`,
+    );
+    assert.equal(
+      resolveVmTelemetryEnabled({ systemId: sysId }, { enableTelemetry: false }, null),
+      false,
+      `manifest enableTelemetry:false must disable telemetry on ${sysId}`,
+    );
+  }
+
+  // Uxn stays opt-in by default so port 0xF0 is never intercepted silently.
+  assert.equal(resolveVmTelemetryEnabled({ systemId: "uxn" }, null, { checked: false, dataset: {} }), false);
+  assert.equal(resolveVmTelemetryEnabled({ systemId: "uxn" }, { enableTelemetry: true }, null), true);
+  assert.equal(resolveVmTelemetryEnabled({ systemId: "uxn" }, null, { checked: true, dataset: {} }), true);
+  assert.equal(
+    resolveVmTelemetryEnabled({ systemId: "uxn" }, null, { checked: true, dataset: { userModified: "1" } }),
+    true,
+  );
+
+  // Non-zero-impact retro consoles default false unless explicitly opted in.
+  for (const sysId of ["nes", "gb", "gba", "zzt", "chip8"]) {
+    assert.equal(resolveVmTelemetryEnabled({ systemId: sysId }, null, { checked: false, dataset: {} }), false);
+    assert.equal(resolveVmTelemetryEnabled({ systemId: sysId }, { enableTelemetry: true }, null), true);
+    assert.equal(resolveVmTelemetryEnabled({ systemId: sysId }, null, { checked: true, dataset: {} }), true);
+  }
+});
+
+test("R8 M5 F8+F10: selectReplayRomUploadStrategy and parseSplitsMsInput enforce 4 MiB / 16 MiB boundaries and positive split parsing (oracle: Findings #8 & #10)", () => {
+  const FOUR_MIB = 4 * 1024 * 1024;
+  const SIXTEEN_MIB = 16 * 1024 * 1024;
+
+  assert.equal(selectReplayRomUploadStrategy({ isVendored: true, romByteLength: 1024 }), "server_resolved");
+  assert.equal(selectReplayRomUploadStrategy({ isVendored: true, romByteLength: 5_000_000 }), "server_resolved");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: 1024 }), "inline_base64");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: FOUR_MIB }), "inline_base64");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: 5_000_000 }), "binary_put");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: SIXTEEN_MIB }), "binary_put");
+  assert.equal(selectReplayRomUploadStrategy({ isPublished: true, romByteLength: SIXTEEN_MIB + 1 }), "too_large");
+  assert.equal(selectReplayRomUploadStrategy({ romByteLength: 0 }), "none");
+  assert.equal(selectReplayRomUploadStrategy({ romByteLength: 1024 }), "inline_base64");
+  assert.equal(selectReplayRomUploadStrategy({ romByteLength: FOUR_MIB }), "inline_base64");
+  assert.equal(selectReplayRomUploadStrategy({ romByteLength: FOUR_MIB + 1 }), "binary_put");
+  assert.equal(selectReplayRomUploadStrategy({ romByteLength: SIXTEEN_MIB }), "binary_put");
+  assert.equal(selectReplayRomUploadStrategy({ romByteLength: SIXTEEN_MIB + 1 }), "too_large");
+
+  assert.deepEqual(parseSplitsMsInput("13500, 14100, 13650"), [13500, 14100, 13650]);
+  assert.deepEqual(parseSplitsMsInput("12000 11500.5"), [12000, 11500.5]);
+  assert.deepEqual(parseSplitsMsInput("1000, -5, 0, abc, 2500"), [1000, 2500]);
+  assert.equal(parseSplitsMsInput(""), undefined);
+  assert.equal(parseSplitsMsInput("  , -1, NaN "), undefined);
+});
+
+test("R8 M5 F13: normalizers preserve commit-pinned licenseUrl/licenseFile and maybeShowFirstLoadNotice dismisses prior active handle (oracle: Finding #13 Part 3)", async () => {
+  const sha = "e".repeat(40);
+  const licUrl = `https://github.com/example/game/blob/${sha}/LICENSE`;
+  const srcUrl = `https://github.com/example/game/tree/${sha}/src`;
+  const venUrl = `https://github.com/developing-today-vendored/game/tree/${sha}/src`;
+
+  const normVend = normalizeVendoredCartridgeEntry(
+    {
+      cartridgeId: "nes/test-cart",
+      systemId: "nes",
+      slug: "test-cart",
+      title: "Test Cart",
+      licenseFile: "LICENSE",
+      licenseUrl: licUrl,
+      upstreamUrl: srcUrl,
+      vendorUrl: venUrl,
+    },
+    "nes",
+  );
+  assert.equal(normVend.licenseUrl, licUrl);
+  assert.equal(normVend.licenseFile, "LICENSE");
+
+  // Rejects unpinned branch URL for licenseUrl
+  const normBad = normalizeVendoredCartridgeEntry(
+    {
+      cartridgeId: "nes/bad-lic",
+      systemId: "nes",
+      licenseUrl: "https://github.com/example/game/blob/main/LICENSE",
+    },
+    "nes",
+  );
+  assert.equal(normBad.licenseUrl, null);
+
+  const pub = extractPublishedCartridgesFromStore(
+    {
+      listings: [
+        {
+          id: "cart-1",
+          kind: "cartridge",
+          systemId: "wasm4",
+          slug: "demo",
+          licenseUrl: licUrl,
+          licenseFile: "LICENSE-MIT",
+        },
+      ],
+    },
+    "wasm4",
+  );
+  assert.equal(pub.length, 1);
+  assert.equal(pub[0].licenseUrl, licUrl);
+  assert.equal(pub[0].licenseFile, "LICENSE-MIT");
+
+  const roc = normalizeRocAppEntry(
+    { id: "rally", title: "Rally" },
+    { licenseUrl: licUrl, sourceUrl: srcUrl, copyright: "Copyright Test" },
+  );
+  assert.equal(roc.licenseUrl, licUrl);
+  assert.equal(roc.sourceUrl, srcUrl);
+  assert.equal(roc.copyright, "Copyright Test");
+
+  assert.equal(typeof triggerFirstLoadNoticeForCurrentLoad, "function");
+
+  // Consecutive maybeShowFirstLoadNotice calls dismiss prior handle and pass vendorUrl/sourceUrl/licenseUrl
+  const handles = [];
+  const optsReceived = [];
+  const mockMod = {
+    isFirstLoadNoticeHidden: () => false,
+    showWebNoticeToast(opts) {
+      optsReceived.push(opts);
+      const h = {
+        dismissed: false,
+        dismiss() {
+          this.dismissed = true;
+        },
+      };
+      handles.push(h);
+      return h;
+    },
+  };
+  const r1 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "WASM-4", license: { spdx: "ISC", vendorUrl: venUrl, upstreamUrl: srcUrl, licenseUrl: licUrl } },
+    cartEntry: null,
+    loadNoticeModule: async () => mockMod,
+  });
+  assert.deepEqual(r1, { shown: true, reason: null });
+  assert.equal(handles[0].dismissed, false);
+  assert.equal(optsReceived[0].vendorUrl, venUrl);
+  assert.equal(optsReceived[0].sourceUrl, srcUrl);
+  assert.equal(optsReceived[0].licenseUrl, licUrl);
+
+  const r2 = await maybeShowFirstLoadNotice({
+    container: {},
+    sys: { displayName: "NES" },
+    cartEntry: { title: "Game 2", spdx: "MIT", sourceUrl: srcUrl, licenseUrl: licUrl },
+    loadNoticeModule: async () => mockMod,
+  });
+  assert.deepEqual(r2, { shown: true, reason: null });
+  assert.equal(handles[0].dismissed, true, "prior active toast handle must be dismissed before mounting replacement");
+  assert.equal(handles[1].dismissed, false);
+  assert.equal(optsReceived[1].sourceUrl, srcUrl);
+});
+
 
 

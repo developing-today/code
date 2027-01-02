@@ -63,6 +63,12 @@
 **Learning:** `IngestionStore.ingestSerialized` persists once per delivery batch, but formatted `updatedAt` on every accepted or duplicate delivery. On a 2,000-item replay batch, that per-item ISO timestamp work accounted for most benchmark time; moving it to the persistence boundary reduced the same replay benchmark from 48.9 ms to 8.7 ms.
 **Action:** In batched ingestion paths that persist one final checkpoint, update touched checkpoints once at the batch boundary instead of formatting a timestamp in the delivery loop.
 
+## 2027-01-02 - [Screen patches rebuilt the whole grid for a few changed cells]
+
+**Learning:** `applyScreenPatchAndRender` applied a (usually tiny) patch to the surface and then called `renderWorldSurface`, which validated and recreated every span of up to 6,000 cells — `createElement`, five inline-style writes and a DOM insert per cell, on every incoming screen frame. In happy-dom the same 3-cell patch cost ~80 ms as a full rebuild versus ~0.05 ms when the affected spans are updated in place; in a real browser the absolute numbers are smaller but the structural cost (6,000 element creations versus zero) is the same. Safe in-place updates require the cached render to be the exact `previous` surface, the grid still attached to the same root, and every touched index to be a one-column cell in both old and new surfaces; any wide glyph, continuation cell or invalid cell must fall back to the full renderer so validation and layout stay exact.
+
+**Action:** When a renderer rebuilds a large DOM for small deltas, cache the element-per-index mapping from the last full render and update only changed nodes whose layout role is unchanged. Keep the full renderer as the fallback for structural changes and unknown roots, and share the per-cell validation helpers between both paths so verdicts cannot drift.
+
 ## 2026-12-16 - [Avoid per-cell schema arrays in binary screen decoding]
 
 **Learning:** `decodeCell` and its tagged v2 counterpart run once per decoded screen cell. Building `Object.keys`, a new allowed-key array, and a sliced required-key array for every cell added measurable overhead on a realistic 6,000-cell frame: 3.091 ms median before the change versus 2.292 ms after it on the same local Bun run.

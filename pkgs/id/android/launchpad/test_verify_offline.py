@@ -77,6 +77,8 @@ class VerifyOfflineTest(unittest.TestCase):
             ("platforms/fixtures/chip8/core/chip8_core.wasm", b"truncated"),
             ("platforms/notices/THIRD_PARTY_NOTICES.md", b"stale"),
             ("platforms/notices/gb.json", None),
+            ("platforms/ram-watch/descriptors-vendored-generated.mjs", None),
+            ("platforms/ram-watch/descriptors-vendored-generated.mjs", b"stale descriptor content"),
         ]:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 apk, player = make_bundle(Path(tmp), overrides={path: payload})
@@ -85,6 +87,7 @@ class VerifyOfflineTest(unittest.TestCase):
 
     def test_machine_inventory_covers_registry_and_permitted_chip8_archive(self):
         paths = set(vo.machine_assets())
+        self.assertIn("platforms/ram-watch/descriptors-vendored-generated.mjs", paths)
         registry = (vo.EXPLORER / "platforms/system-registry.mjs").read_text(encoding="utf-8")
         # The registry owns the IDs and path mappings. Some systems share cores.
         import re

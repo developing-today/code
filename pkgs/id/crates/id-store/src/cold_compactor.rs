@@ -656,7 +656,7 @@ pub fn plan(events: &[ColdEvent], config: &CompactionConfig) -> CompactionPlan {
     // Sort references once in a single contiguous buffer instead of allocating
     // per-key BTreeMap nodes and Vecs for every event.
     let mut sorted: Vec<&ColdEvent> = events.iter().collect();
-    sorted.sort_unstable_by_key(|event| event.sort_key());
+    sorted.sort_unstable_by_key(|event| (event.sort_key(), event.hash, event.encoded_bytes));
 
     let mut clean: Vec<&ColdEvent> = Vec::with_capacity(sorted.len());
     let mut idx = 0usize;

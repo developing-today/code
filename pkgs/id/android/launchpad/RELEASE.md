@@ -4,8 +4,9 @@ Change both values in [release.properties](release.properties) in the release PR
 
 Publishing a stable GitHub release named `id-launchpad-vX.Y.Z` on a merged commit with matching properties also starts the workflow. Leave room for the generated files. The publisher never replaces numbered files. Releases for other products, prereleases, unrelated tags and already packaged releases are ignored.
 
-[Atlas search](atlas-search.md) defaults to disabled. The release build reads only
-the non-secret `LAUNCHPAD_ATLAS_SEARCH_ENABLED` switch. Keep search door
+[Atlas search](atlas-search.md) defaults to enabled. The release build reads only
+the non-secret `LAUNCHPAD_ATLAS_SEARCH_ENABLED` switch (unset defaults to
+`true`; set it to `false` to disable). Keep search door
 credentials on the server.
 
 ## Where updates land

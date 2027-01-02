@@ -137,3 +137,32 @@ compare and export, and `Calc` after saving a preset. It returns
 `Handled(model)` or `NotWorkspace`. `hooks` holds `app_id` and the app's
 `snapshot`, `summary`, `entry(model, input)` and
 `restore(model, workspace, input, message)` functions.
+
+## Original workspace consolidation cohort (#29671)
+
+The original 22-app scope is the sorted set of apps with a `handle_export`
+definition on main at `a98910fab3ec810b144b3afb5bcfe33d104f121c`, immediately
+before issue #29671 was filed (2026-12-24). This avoids counting subsequent
+consumers as part of that denominator:
+
+| Shared command layer   | Original apps                                                                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WorkspaceLine (2)      | Aquarium Stocking, Case Slug Convert                                                                                                                                   |
+| WorkspaceCommands (11) | Fence Post Calc, Floor Pack, Frame Mitre Calc, Paint Plan, Print Fit, Rain Harvest Calc, Shift Hours, Stair Stringer, Text Counter, Tile Grout Calc, Tyre Size Compare |
+| WorkspaceModes (8)     | EV Charging Planner, Laundry Symbols, Power Cost, Race Pace Splits, Rent Affordability, Solar Tilt Planner, Sourdough Hydration, UPS Runtime                           |
+| Held (1)               | Compost Ratio (#31311); remains independently owned, not migrated by this tranche                                                                                      |
+
+The scoped wrappers retain domain-specific messages and challenge controls.
+The automated witness tests the shared kit and all original migrated cores,
+requires actual shared command calls, and reports the remaining hold without
+silently counting it as a pass. Run on Fleet against the pushed ref:
+
+```sh
+nix develop ./pkgs/id --command bash pkgs/id/scripts/workspace-cohort.sh --allow-held-compost
+```
+
+The explicit hold mode reports `WORKSPACE_COHORT_21_TESTED_1_HELD` while Compost is
+unmigrated. Omit the option for a strict check that refuses an incomplete
+cohort. A complete cohort still requires review of all handler bodies and
+the original census; this script checks the named consumer tests and shared
+calls, not every internal implementation path or platform ABI.

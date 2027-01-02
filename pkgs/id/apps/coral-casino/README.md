@@ -48,7 +48,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "coral-casino"`, `name = "Coral Casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/coral-casino"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:417-418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:433-434` declares `wants = |_m| "{}"`; 45 inline `expect` checks in `game/Game.roc` at `L523-674`)
 - **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh) (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)). From the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
@@ -68,20 +68,20 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
 
 ## `app_result` Schema
 
-`records(m)` ([`game/Game.roc`](game/Game.roc) L420–L429) emits a top-level JSON object (`p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "coral-casino"`, `result_kind: "match"`, `players` (`["p1", "p2", "p3", "p4"]`), `score`, `outcome`, and `summary`. `snapshot` ([`game/Game.roc`](game/Game.roc) L438–L443) and `restore` ([`game/Game.roc`](game/Game.roc) L479–L501) use the `C4` prefix with optional `~<a..k>` note suffix (replaying `15`–`263` byte tapes with `humans` `1..4` and `difficulty` `1..3`).
+`records(m)` ([`game/Game.roc`](game/Game.roc) L436–L445) emits a top-level JSON object (`p1`, `p2`, `p3`, `p4`, `humans`, `difficulty`, `seat`, `cpu`, `score`, `app_result`) whose nested `app_result` object contains `app_id: "coral-casino"`, `result_kind: "match"`, `players` (`["p1", "p2", "p3", "p4"]`), `score`, `outcome`, and `summary`. `snapshot` ([`game/Game.roc`](game/Game.roc) L457–L458) and `restore` ([`game/Game.roc`](game/Game.roc) L498–L499) use the `C4` prefix with optional `~<a..k>` note suffix (replaying `15`–`263` byte tapes with `humans` `1..4` and `difficulty` `1..3`).
 
 ### Manifest (`app.toml`) Audit
 
-Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift):
+Verified line-by-line on `2027-01-02T15:56:28Z` (`2027-01-02T09:56:28-06:00`, `origin/main` `86f6292e02bc`, producer `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T15:56:28Z|2027-01-02T09:56:28-0600`) against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc) (674 lines, 45 inline `expect` checks at `L523–L674`, `program` `L17–L27`, `wants` `L433–L434`, `records` `L436–L445`, `app_id` `L445`), platform entrypoints, and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (0 code drift, `compiled_by_producer: false`):
 
 | Field                                   | Declared value                                                     | Verified source                                                                                                                        |
 | --------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `[app].id` / `name` / `version`         | `coral-casino` / `Coral Casino` / `0.1.0`                          | `app.toml:2-4`, `game/Game.roc:426` (`app_id: "coral-casino"`)                                                                         |
+| `[app].id` / `name` / `version`         | `coral-casino` / `Coral Casino` / `0.1.0`                          | `app.toml:2-4`, `game/Game.roc:445` (`app_id: "coral-casino"`)                                                                         |
 | `[app].primary_genre` / `genres`        | `dice` / `["dice", "push-your-luck"]`                              | `app.toml:6-7`                                                                                                                         |
 | `[program].kind` / `source`             | `roc-world` / `program/`                                           | `app.toml:10-11`, [`program/main.roc`](program/main.roc) (`Game.program`), [`program/build.sh`](program/build.sh) -> `build-midway.sh` |
 | `[interfaces.web].mode` / `route`       | `adapter` / `/coral-casino`                                        | `app.toml:14-15`, [`web/main.roc`](web/main.roc), [`web/build.sh`](web/build.sh) -> `build-midway.sh`                                  |
 | `[platforms].supported` / `wasm_bundle` | 8 platforms (`roc-world`..`roc-ssh`) / `web/coral-casino-web.wasm` | `app.toml:18-21`, [`stdio/main.roc`](stdio/main.roc) (`Inspect.stdio(Game.program)`), [`stdio/build.sh`](stdio/build.sh)               |
-| `[platforms].purity` / `permissions`    | `pure` / `[]`                                                      | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:417-418`; `43` inline `expect` checks (L504–L632)                            |
+| `[platforms].purity` / `permissions`    | `pure` / `[]`                                                      | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:433-434`; `45` inline `expect` checks (L523–L674)                            |
 
 ## Host ABI & Platform Contracts
 
@@ -103,12 +103,12 @@ Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/G
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity**: `game/Game.roc:417-418` returns `wants = |_m| "{}"`
+- **Wants & capability parity**: `game/Game.roc:433-434` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:16-26`, 43 inline `expect` checks).
+  `game/Game.roc:17-27`, 45 inline `expect` checks at `L523-674`).
 
 ## Fleet Schedule & CI Governance
 

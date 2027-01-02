@@ -84,7 +84,7 @@ Verified against `src/hosts/matched.rs` and `matched.py`:
   or [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 - Distinct from the 16-export Plaza ABI v1
   ([`../roc-world/ABI.md`](../roc-world/ABI.md)) and the 3-callback native
-  `x64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
+  `x64musl` and `arm64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
 
 ## Fleet Schedule & CI References
 

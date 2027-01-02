@@ -26,9 +26,10 @@ fn arb_membership() -> impl Strategy<Value = MembershipState> {
 }
 
 fn arb_hide() -> impl Strategy<Value = Option<HideDirective>> {
-    proptest::option::of(("[a-zA-Z0-9_-]{1,24}", "[a-zA-Z0-9 _.-]{1,48}").prop_map(
-        |(issued_by, reason)| HideDirective { issued_by, reason },
-    ))
+    proptest::option::of(
+        ("[a-zA-Z0-9_-]{1,24}", "[a-zA-Z0-9 _.-]{1,48}")
+            .prop_map(|(issued_by, reason)| HideDirective { issued_by, reason }),
+    )
 }
 
 proptest! {

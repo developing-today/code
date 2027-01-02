@@ -86,6 +86,88 @@ describe("world screen presenter", () => {
     expect(root.firstChild).toBe(grid);
   });
 
+  it("updates a narrow patch in place without rebuilding the grid", () => {
+    // Oracle: the rendered cell grid is unchanged, so the same grid node,
+    // span count and untouched spans must survive; only the patched cell's
+    // text and inline styles change.
+    const previous = makeScreen([
+      { symbol: "a", fg: 1, bg: 0, bold: false, columns: 1 },
+      { symbol: "b", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "c", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "d", fg: 0, bg: 0, bold: false, columns: 1 },
+    ]);
+    const root = document.createElement("div");
+    expect(renderWorldSurface(root, previous)).toBe(true);
+    const grid = root.firstChild as HTMLElement;
+    const spans = Array.from(grid.querySelectorAll("span"));
+    const patch = {
+      version: 1,
+      width: 4,
+      height: 1,
+      runs: [{ start: 1, cells: [{ symbol: "X", fg: 9, bg: 2, bold: true, columns: 1 }] }],
+    };
+    const next = applyScreenPatchAndRender(root, previous, patch);
+    expect(next).not.toBeNull();
+    expect(root.firstChild).toBe(grid);
+    expect(grid.querySelectorAll("span")).toHaveLength(spans.length);
+    expect(spans[0]?.textContent).toBe("a");
+    expect(spans[1]?.textContent).toBe("X");
+    expect(spans[1]?.style.color).toBe("#ff0000");
+    expect(spans[1]?.style.backgroundColor).toBe("#008000");
+    expect(spans[1]?.style.fontWeight).toBe("bold");
+    expect(spans[1]?.style.gridColumn).toBe("2 / span 1");
+    expect(spans[2]?.textContent).toBe("c");
+  });
+
+  it("falls back to a full render when a patch changes the grid structure", () => {
+    const previous = makeScreen([
+      { symbol: "a", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "b", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "c", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "d", fg: 0, bg: 0, bold: false, columns: 1 },
+    ]);
+    const root = document.createElement("div");
+    expect(renderWorldSurface(root, previous)).toBe(true);
+    const grid = root.firstChild;
+    const patch = {
+      version: 1,
+      width: 4,
+      height: 1,
+      runs: [
+        {
+          start: 0,
+          cells: [
+            { symbol: "界", fg: 0, bg: 0, bold: false, columns: 2 },
+            { symbol: "", fg: 0, bg: 0, bold: false, columns: 0 },
+          ],
+        },
+      ],
+    };
+    const next = applyScreenPatchAndRender(root, previous, patch);
+    expect(next).not.toBeNull();
+    expect(root.firstChild).not.toBe(grid);
+    expect(root.querySelectorAll("span")).toHaveLength(3);
+  });
+
+  it("leaves the rendered grid untouched when an in-place patch cell is invalid", () => {
+    const previous = makeScreen([
+      { symbol: "a", fg: 0, bg: 0, bold: false, columns: 1 },
+      { symbol: "b", fg: 0, bg: 0, bold: false, columns: 1 },
+    ]);
+    const root = document.createElement("div");
+    expect(renderWorldSurface(root, previous)).toBe(true);
+    const grid = root.firstChild;
+    const patch = {
+      version: 1,
+      width: 2,
+      height: 1,
+      runs: [{ start: 1, cells: [{ symbol: "\u001b[2J", fg: 0, bg: 0, bold: false, columns: 1 }] }],
+    };
+    expect(applyScreenPatchAndRender(root, previous, patch)).toBeNull();
+    expect(root.firstChild).toBe(grid);
+    expect(root.querySelectorAll("span")[1]?.textContent).toBe("b");
+  });
+
   it("rejects malformed, overlapping, out-of-range, and invalid-cell patches", () => {
     const previous = makeScreen([
       { symbol: "a", fg: 0, bg: 0, bold: false, columns: 1 },

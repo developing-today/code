@@ -15,26 +15,115 @@ export const REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0";
 export const REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors";
 export const REPO_DEFAULT_COPYRIGHT = "Copyright developing.today LLC & contributors to the project.";
 
+export function defaultRepoLicenseFile(license = REPO_DEFAULT_LICENSE, explicitLicenseFile = "") {
+  const explicit = typeof explicitLicenseFile === "string" ? explicitLicenseFile.trim() : "";
+  if (explicit) return explicit;
+  const lic = typeof license === "string" ? license.trim() : "";
+  if (/^Apache-2\.0$/i.test(lic) || (/\bApache-2\.0\b/i.test(lic) && !/\bMIT\b/i.test(lic))) {
+    return "LICENSE-APACHE-2.0";
+  }
+  return "LICENSE-MIT";
+}
+
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const FORBIDDEN_RAW_PATH_CHARS_RE = /[\s"'<>\\?#:]/;
+const FORBIDDEN_DECODED_PATH_CHARS_RE = /[\s"'<>\\?#:]/;
+const INVALID_PERCENT_ESCAPE_RE = /%(?![0-9a-fA-F]{2})/;
+const MAX_URL_DECODE_ROUNDS = 4;
+
+function isSafeRepoPathSegment(rawSeg) {
+  if (!rawSeg) return false;
+  let cur = rawSeg;
+  for (let round = 0; round <= MAX_URL_DECODE_ROUNDS; round += 1) {
+    if (
+      !cur ||
+      CONTROL_OR_FORMAT_CHAR_RE.test(cur) ||
+      FORBIDDEN_DECODED_PATH_CHARS_RE.test(cur) ||
+      cur === "." ||
+      cur === ".." ||
+      cur.includes("/") ||
+      cur.includes("\\")
+    ) {
+      return false;
+    }
+    if (!cur.includes("%")) {
+      return true;
+    }
+    if (INVALID_PERCENT_ESCAPE_RE.test(cur)) {
+      return false;
+    }
+    let next;
+    try {
+      next = decodeURIComponent(cur);
+    } catch {
+      return false;
+    }
+    if (next === cur) {
+      return true;
+    }
+    cur = next;
+  }
+  return false;
+}
+
+function assertSafeRepoRelativePath(rawPath, fnName, argName) {
+  if (typeof rawPath !== "string" || !rawPath) {
+    throw new TypeError(`${fnName} requires a safe relative ${argName}`);
+  }
+  if (
+    rawPath !== rawPath.trim() ||
+    CONTROL_OR_FORMAT_CHAR_RE.test(rawPath) ||
+    FORBIDDEN_RAW_PATH_CHARS_RE.test(rawPath) ||
+    rawPath.includes("//")
+  ) {
+    throw new TypeError(`${fnName} requires a safe relative ${argName}`);
+  }
+  const cleanPath = rawPath.replace(/^\/+|\/+$/g, "");
+  if (!cleanPath) {
+    throw new TypeError(`${fnName} requires a non-empty ${argName}`);
+  }
+  for (const seg of cleanPath.split("/")) {
+    if (!isSafeRepoPathSegment(seg)) {
+      throw new TypeError(`${fnName} rejects unsafe path segment in ${argName}: ${rawPath}`);
+    }
+  }
+  return cleanPath;
+}
+
 export function buildRepoSourceUrl(sourcePath, commit = REPO_SOURCE_COMMIT) {
   if (typeof commit !== "string" || !SHA40_RE.test(commit)) {
     throw new TypeError(`buildRepoSourceUrl requires a 40-char lowercase hex commit SHA, got ${String(commit)}`);
   }
-  const cleanPath = String(sourcePath || "").replace(/^\/+|\/+$/g, "");
-  if (!cleanPath) {
-    throw new TypeError("buildRepoSourceUrl requires a non-empty sourcePath");
-  }
+  const cleanPath = assertSafeRepoRelativePath(sourcePath, "buildRepoSourceUrl", "sourcePath");
   return `${REPO_BASE_URL}/tree/${commit}/${cleanPath}`;
 }
 
-function repoProvenance(sourcePath) {
+export function buildRepoLicenseUrl(licenseFile = "LICENSE-MIT", commit = REPO_SOURCE_COMMIT) {
+  if (typeof commit !== "string" || !SHA40_RE.test(commit)) {
+    throw new TypeError(`buildRepoLicenseUrl requires a 40-char lowercase hex commit SHA, got ${String(commit)}`);
+  }
+  const cleanFile = assertSafeRepoRelativePath(licenseFile, "buildRepoLicenseUrl", "licenseFile");
+  return `${REPO_BASE_URL}/blob/${commit}/${cleanFile}`;
+}
+
+function repoProvenance(sourcePath, options = {}) {
+  const license = typeof options?.license === "string" && options.license.trim()
+    ? options.license.trim()
+    : REPO_DEFAULT_LICENSE;
+  const commit = typeof options?.commit === "string" && SHA40_RE.test(options.commit)
+    ? options.commit
+    : REPO_SOURCE_COMMIT;
+  const licenseFile = defaultRepoLicenseFile(license, options?.licenseFile);
   return {
-    license: REPO_DEFAULT_LICENSE,
+    license,
+    licenseFile,
+    licenseUrl: buildRepoLicenseUrl(licenseFile, commit),
     licenseSource: "repo-default",
     author: REPO_DEFAULT_AUTHOR,
     copyright: REPO_DEFAULT_COPYRIGHT,
     sourcePath,
-    sourceCommit: REPO_SOURCE_COMMIT,
-    sourceUrl: buildRepoSourceUrl(sourcePath, REPO_SOURCE_COMMIT),
+    sourceCommit: commit,
+    sourceUrl: buildRepoSourceUrl(sourcePath, commit),
   };
 }
 
@@ -50,8 +139,16 @@ export const bundled = [
     const reach = x.id === "aurora-reach";
     const studio = x.id === "sprite-studio";
     const notebook = x.id === "notebook";
+    const sourceCommit = SHA40_RE.test(x.sourceCommit || "") ? x.sourceCommit : REPO_SOURCE_COMMIT;
+    const licenseFile = defaultRepoLicenseFile(x.license || REPO_DEFAULT_LICENSE, x.licenseFile);
+    const licenseUrl = typeof x.licenseUrl === "string" && x.licenseUrl.trim()
+      ? x.licenseUrl.trim()
+      : buildRepoLicenseUrl(licenseFile, sourceCommit);
     return {
-      ...x, namespace:"id", name:x.id, kind:"app", featured:false,
+      ...x,
+      licenseFile,
+      licenseUrl,
+      namespace:"id", name:x.id, kind:"app", featured:false,
       description:notebook ? "Mix notes and calculations. Edit cells, run them in order or by dependency, and save a Jupyter notebook file." :
         game?.description ?? x.description,
       asset, filename:asset?.split("/").pop() ?? null,

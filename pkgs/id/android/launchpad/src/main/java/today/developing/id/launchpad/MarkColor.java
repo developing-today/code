@@ -109,6 +109,21 @@ final class MarkColor {
         };
     }
 
+    /** Full-page boot splash for this colorway. */
+    int splashResource() {
+        return switch (color) {
+            case GREEN -> R.drawable.splash_green;
+            case CYAN -> R.drawable.splash_cyan;
+            case ORANGE -> R.drawable.splash_orange;
+            case PURPLE -> R.drawable.splash_purple;
+            case RED -> R.drawable.splash_red;
+            case YELLOW -> R.drawable.splash_yellow;
+            case PINK -> R.drawable.splash_pink;
+            case WHITE -> R.drawable.splash_white;
+            default -> R.drawable.splash_green;
+        };
+    }
+
     /** Adaptive-icon foreground layer for this colorway. */
     int foregroundResource() {
         return switch (color) {

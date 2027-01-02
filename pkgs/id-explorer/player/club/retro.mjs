@@ -541,7 +541,15 @@ function gate(c,lines,s,screen,vertical=false) {
       post(X(a),Y(b));
       post(X(d),Y(e));
     }
-    for (const [u,v] of s.chasers) chaser(X(u),Y(v));
+    for (const [u,v] of s.chasers) {
+      if (u < 0 || u > s.arena_w || v < 0 || v > s.arena_h) {
+        const ex = Math.max(60, Math.min(420, X(u)));
+        const ey = Math.max(36, Math.min(276, Y(v)));
+        ring(c, ex, ey, 4, "#ff9ef5", 1.5);
+      } else {
+        chaser(X(u), Y(v));
+      }
+    }
   } else {
     // Existing offline snapshots of the catalog still use text boards.
     for (let j=0;j<20;j++) for (let i=0;i<30;i++) {
@@ -729,10 +737,76 @@ const drawers={
   "chip8":terminal,
 };
 
+// Render Pacifism upright in a true rectangular phone viewport (no 90° rotation)
+// matching the guest's discrete aspect/scale ratio without cropping edges.
+function rectPacifismArena(c,state,lines,screen) {
+  const width=260, height=400, top=28, pad=6;
+  const maxW=width-pad*2, maxH=height-top-pad*2;
+  const arenaW=Number.isFinite(state.arena_w) && state.arena_w>0 ? state.arena_w : 3000;
+  const arenaH=Number.isFinite(state.arena_h) && state.arena_h>0 ? state.arena_h : 2000;
+  const fit=Math.min(maxW/arenaW, maxH/arenaH);
+  const aw=Math.max(1, arenaW*fit), ah=Math.max(1, arenaH*fit);
+  const ox=pad+(maxW-aw)/2, oy=top+(maxH-ah)/2;
+  const contrast=state.backdrop==="contrast";
+  if (contrast) box(c,0,0,width,height,"#010309");
+  else gradient(c,"#122b46","#221e42");
+  box(c,ox,oy,aw,ah,"#0a1529");
+  ring(c,ox+aw/2,oy+ah/2,Math.min(aw,ah)*0.12,"#94ffe722",1);
+  if (!contrast && state.backdrop!=="plain") {
+    for (let i=1;i<10;i++) box(c,ox+aw*i/10,oy,1,ah,"#94ffe715");
+    for (let i=1;i<16;i++) box(c,ox,oy+ah*i/16,aw,1,"#94ffe715");
+  }
+  const safe=state.initial?.walls==="safe";
+  const X=u=>ox+aw*u/arenaW, Y=v=>oy+ah*v/arenaH;
+  const clampedX=u=>Math.max(ox+3,Math.min(ox+aw-3,X(u)));
+  const clampedY=v=>Math.max(oy+3,Math.min(oy+ah-3,Y(v)));
+  if (Array.isArray(state.gates) && Array.isArray(state.chasers)) {
+    for (const [a,b,d,e] of state.gates) {
+      const mx=X((a+d)/2), my=Y((b+e)/2);
+      if (b===e) box(c,mx-14,my-2,28,4,gold);
+      else box(c,mx-2,my-14,4,28,gold);
+      for (const [px,py] of [[X(a),Y(b)],[X(d),Y(e)]]) {
+        if (safe) ring(c,px,py,5,mint,2);
+        else { disk(c,px,py,6,"#fa69885e"); disk(c,px,py,4.5,coral); }
+      }
+    }
+    for (const [u,v] of state.chasers) {
+      if (u<0 || u>arenaW || v<0 || v>arenaH) {
+        ring(c,clampedX(u),clampedY(v),4,"#ff9ef5",1.5);
+      } else {
+        const cx=X(u), cy=Y(v);
+        poly(c,"#e695ff",cx-5.5,cy,cx,cy-5.5,cx+5.5,cy,cx,cy+5.5);
+        disk(c,cx,cy,2.5,"#632680");
+        disk(c,cx,cy,1,white);
+      }
+    }
+  }
+  const px=X(state.px), py=Y(state.py);
+  const frame=pilotFrame(screen);
+  if (frame) {
+    ring(c,px,py,9,mint,1.5);
+    drawPilot(c,frame,px,py,16);
+  } else {
+    ring(c,px,py,7,mint,2);
+    poly(c,white,px-4,py,px,py-5,px+4,py,px,py+5);
+  }
+  ["PTS "+state.score,"× "+state.multiplier,"CLEAR "+state.kills].forEach((value,i)=>{
+    panel(c,2+86*i,1,84,22,"#162745");
+    label(c,value,44+86*i,12,12,colors[i],80);
+  });
+  if (state.phase==="lost") {
+    const y=height/2;
+    panel(c,31,y-19,198,38,gold);
+    panel(c,33,y-17,194,34,ink);
+    label(c,"Game over",130,y,17,gold,180);
+  }
+}
+
 // Use the full length of a phone for the playfield. Map the guest's
 // world to the screen without stretching collision radii or cropping edges.
 // The small top row stays upright, outside the arena and both thumb zones.
 function portraitArena(c,id,state,lines,screen) {
+  if (id==="pacifism") return rectPacifismArena(c,state,lines,screen);
   const rocks=id==="asteroids", height=rocks ? 500 : 400;
   c.save();
   c.beginPath();
@@ -765,10 +839,18 @@ export function drawRetro(ctx,id,view,state,_bind,vertical=false) {
   }
   if (!Object.hasOwn(drawers,id) || !state) return false;
   const screen=typeof view==="string" && view.startsWith("{") ? JSON.parse(view) : view;
-  const lines=typeof screen==="string" ? screen.split("\n") : screen?.rows;
+  let lines=typeof screen==="string" ? screen.split("\n") : screen?.rows;
   if (!Array.isArray(lines)) return false;
   const minimum=id==="chip8"?32:id==="trio-drop"?14:id==="orbit"?5:id==="cloud-cobbler"?3:21;
   if (lines.length<minimum || lines.some(line=>typeof line!=="string")) return false;
+  // Both courts include status/help text above/below the 40x20
+  // grid. Older views had one header; never paint prose as cells.
+  if (id==="paddle-ball" || id==="bricks") {
+    const rowShape=id==="bricks"?/^[ \[\]=o-]{40}$/:/^[ #:O]{40}$/;
+    const rows=lines.filter(line=>rowShape.test(line));
+    if (rows.length!==20) return false;
+    lines=["",...rows];
+  }
   ctx.save();
   try {
     if (vertical && id==="pacifism") portraitArena(ctx,id,state,lines,screen);

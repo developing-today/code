@@ -53,4 +53,4 @@ RFC 9828 registers media type `video/jpeg2000-scl` (RTP-only framing over RFC 35
 - Canonical schedule inventory: [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../patch-series-exchange.md)
 - Scheduled drift census (`drift census`): [`.github/workflows/drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC, `workflow_dispatch`)
-- Scheduled docs build (`code book docs`): [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC, `workflow_dispatch`)
+- Scheduled docs build (`code book docs`): [`.github/workflows/code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`push` to `main` on scoped paths, `17 7 * * *` UTC, `workflow_dispatch`)

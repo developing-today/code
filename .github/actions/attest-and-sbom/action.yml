@@ -294,7 +294,7 @@ runs:
     - name: Attest SBOM (path subject)
       id: attest-sbom-path
       if: steps.validate.outputs.mode == 'path'
-      uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       env:
         NODE_OPTIONS: "--max-http-header-size=32768"
       with:
@@ -305,7 +305,7 @@ runs:
     - name: Attest SBOM (digest subject)
       id: attest-sbom-digest
       if: steps.validate.outputs.mode == 'digest'
-      uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
       env:
         NODE_OPTIONS: "--max-http-header-size=32768"
       with:

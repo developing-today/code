@@ -79,6 +79,14 @@ test("Genesis descriptor, Contract #3 factory parity, and cartridge manifest are
     "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
   );
   assert.equal(
+    GENESIS_SYSTEM_DESCRIPTOR.license.vendorUrl,
+    "https://github.com/developing-today-vendored/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  );
+  assert.equal(
+    GENESIS_SYSTEM_DESCRIPTOR.license.licenseUrl,
+    "https://github.com/pixel-clover/sandopolis/blob/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf/LICENSE",
+  );
+  assert.equal(
     GENESIS_SYSTEM_DESCRIPTOR.license.noticesPath,
     "pkgs/id-explorer/platforms/notices/genesis.json",
   );

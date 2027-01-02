@@ -39,8 +39,7 @@ val seedCatalog by tasks.registering(Sync::class) {
         }
         // The web handoff contains only the player. Take its support modules from this checkout.
         from(rootProject.file("../../id-explorer")) {
-            include("community/presence.mjs",
-                "player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+            include("player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
                 "graph/ordered-cache.mjs",
                 "graph/batch.mjs", "graph/bundle-manifest.mjs", "graph/cache-summary.mjs", "graph/chunks.mjs",
                 "graph/read-pull.mjs", "graph/pack.mjs", "graph/blake3.mjs")
@@ -58,8 +57,9 @@ val seedCatalog by tasks.registering(Sync::class) {
 
 // Offline modules live only in the app-private store. The packaged catalog
 // remains the allowlist, and each module is downloaded before offline playback.
-// Preserve the existing default-off release gate. Only the first-party
-// Store proxy contacts the search door. No URL or credential enters the APK.
+// Release builds pass an explicit boolean (the workflow defaults Atlas on;
+// see atlas-search.md). Only the first-party Store proxy contacts the
+// search door. No URL or credential enters the APK.
 val atlasEnabled = when (providers.gradleProperty("launchpadAtlasSearchEnabled").orNull) {
     "true" -> true
     null -> providers.gradleProperty("launchpadAtlasDoorUrl").orNull?.isNotEmpty() == true &&

@@ -28,7 +28,9 @@ summary = |g| "turn=${g.turn} phase=${g.phase} turn_points=${g.turn_points.to_st
 seat : Game.State -> U64
 seat = |g| if g_turn(g) == "X" { 1 } else { 2 }
 
-program = Inspect.stdio_turns(Game.program, "farkle", summary, seat)
+stdio_game = { ..Game.program, snapshot: |g| (Game.program.snapshot)({ ..g, notice: "" }) }
+
+program = Inspect.stdio_turns(stdio_game, "farkle", summary, seat)
 
 init : U64 -> Model
 init = |seed| (program.init)(seed)

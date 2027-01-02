@@ -55,8 +55,9 @@ cascade that produced them, in order:
    error, never a fall-through.
 1. Follow-up affinity, if you gave `--followup` (Step 5).
 2. **Tier 1 — free GitHub-hosted Actions**: every `github-actions`
-   surface that is eligible and has free slots, sorted least-loaded
-   owner first, then least-recently-used owner, then the registry's
+   surface that is eligible and has free slots, sorted by measured
+   owner load plus the small registry owner bias (developing-today: one
+   virtual slot), then lower bias, then least-recently-used owner, then the registry's
    `selection_priority`, then per-surface recency, then surface id.
 3. **Tier 2 — Blacksmith**: removed 2026-12-28 (Blacksmith backed out;
    the tier is commented out and never selects — the decision's

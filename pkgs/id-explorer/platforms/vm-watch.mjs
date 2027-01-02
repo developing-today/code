@@ -40,9 +40,17 @@ const ALLOWED_COMBAT_KEYS = new Set(["wins", "losses", "draws", "kills", "deaths
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const DESCRIPTOR_ID_RE = /^[a-z0-9][a-z0-9:._/-]{0,127}$/i;
 const BOARD_ID_RE = /^[a-z0-9][a-z0-9:._-]{0,127}$/i;
+const CANONICAL_BOARD_ID_RE = /^system:[a-z0-9-]+:cart:[a-z0-9-]+$/;
 const SYSTEM_ID_RE = /^(\*|[a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
 const VALID_DOMAINS = new Set(["ram", "storage", "register", "variable", "text"]);
+export const WATCH_MATCH_TIERS = Object.freeze([
+  "exact-sha",
+  "cartridge-id",
+  "system-convention",
+  "session-only",
+]);
+const VALID_MATCH_TIERS = new Set(WATCH_MATCH_TIERS);
 const VALID_SCALAR_TYPES = new Set([
   "u8",
   "i8",
@@ -2312,6 +2320,13 @@ export function validateWatchDescriptor(descriptor, options = {}) {
   if (descriptor.autoMatchSystem !== undefined && typeof descriptor.autoMatchSystem !== "boolean") {
     errors.push("autoMatchSystem must be a boolean");
   }
+  if (descriptor.matchTier !== undefined) {
+    if (typeof descriptor.matchTier !== "string" || !VALID_MATCH_TIERS.has(descriptor.matchTier)) {
+      errors.push(
+        `matchTier must be one of: ${WATCH_MATCH_TIERS.join(", ")}`,
+      );
+    }
+  }
   if (descriptor.descriptorSha256 !== undefined) {
     if (typeof descriptor.descriptorSha256 !== "string" || !SHA256_RE.test(descriptor.descriptorSha256)) {
       errors.push("descriptorSha256 must be 64 lowercase hex characters");
@@ -2758,6 +2773,25 @@ export function createWatchRegistry({
 
 const DEFAULT_REGISTRY = createWatchRegistry();
 const RESOLVED_DESCRIPTORS = new WeakSet();
+const MATCH_TIER_CACHE = new WeakMap();
+
+function annotateMatchTier(resolved, matchTier) {
+  let byTier = MATCH_TIER_CACHE.get(resolved);
+  if (!byTier) {
+    byTier = Object.create(null);
+    MATCH_TIER_CACHE.set(resolved, byTier);
+  }
+  if (byTier[matchTier]) {
+    return byTier[matchTier];
+  }
+  const annotated = Object.freeze({
+    ...resolved,
+    matchTier,
+  });
+  RESOLVED_DESCRIPTORS.add(annotated);
+  byTier[matchTier] = annotated;
+  return annotated;
+}
 
 /**
  * Resolve a descriptor object or ID through its `extends` inheritance chain,
@@ -2905,6 +2939,14 @@ export function resolveWatchDescriptor(descriptorOrId, registry = DEFAULT_REGIST
       meta.autoMatchSystem = layerAutoMatchSystem;
     }
 
+    const layerMatchTier = layer.matchTier;
+    if (layerMatchTier !== undefined) {
+      if (typeof layerMatchTier !== "string" || !VALID_MATCH_TIERS.has(layerMatchTier)) {
+        throw new Error(`Watch descriptor matchTier must be one of: ${WATCH_MATCH_TIERS.join(", ")}`);
+      }
+      meta.matchTier = layerMatchTier;
+    }
+
     const layerTargetHz = layer.targetHz;
     if (layerTargetHz !== undefined) meta.targetHz = layerTargetHz;
 
@@ -3007,6 +3049,7 @@ export function resolveWatchDescriptor(descriptorOrId, registry = DEFAULT_REGIST
   const descriptorSha256 = computeDescriptorSha256(resolvedCore);
   const frozen = deepFreezeValue({
     ...resolvedCore,
+    ...(meta.matchTier ? { matchTier: meta.matchTier } : {}),
     descriptorSha256,
   });
   RESOLVED_DESCRIPTORS.add(frozen);
@@ -3015,17 +3058,24 @@ export function resolveWatchDescriptor(descriptorOrId, registry = DEFAULT_REGIST
 
 /**
  * Find the best matching watch descriptor for `(systemId, cartridgeSha256, cartridgeId)`.
- * Precedence:
- *   1. Exact `(systemId, cartridgeSha256)` cryptographic pin
- *   2. Exact `(systemId, cartridgeId)`
- *   3. System-wide `autoMatchSystem` universal pattern (`zzt`, `makecode-arcade`)
+ * Precedence (strict):
+ *   1. Exact `(systemId, cartridgeSha256)` cryptographic pin -> `matchTier: "exact-sha"`
+ *   2. Exact `(systemId, cartridgeId)` (fail-closed on caller SHA mismatch) -> `matchTier: "cartridge-id"`
+ *   3. System-wide `autoMatchSystem` engine-convention pattern -> `matchTier: "system-convention"` (or `"session-only"`)
  *   4. `null`
  */
-export function findWatchDescriptor(
-  { systemId, cartridgeSha256, cartridgeId } = {},
-  registry = DEFAULT_REGISTRY,
-) {
+export function findWatchDescriptor(params = {}, registry = DEFAULT_REGISTRY) {
+  if (!params || typeof params !== "object") return null;
+  const { systemId, cartridgeSha256, cartridgeId } = params;
   if (typeof systemId !== "string" || systemId.length === 0) return null;
+
+  if (
+    cartridgeSha256 !== undefined &&
+    cartridgeSha256 !== null &&
+    typeof cartridgeSha256 !== "string"
+  ) {
+    return null;
+  }
 
   const hasCallerSha = typeof cartridgeSha256 === "string" && cartridgeSha256.trim().length > 0;
   const normalizedSha =
@@ -3035,7 +3085,11 @@ export function findWatchDescriptor(
 
   if (normalizedSha) {
     const bySha = registry.bySystemSha.get(`${systemId}:${normalizedSha}`);
-    if (bySha) return resolveWatchDescriptor(bySha, registry);
+    if (bySha) {
+      const resolved = resolveWatchDescriptor(bySha, registry);
+      const tier = resolved.matchTier === "session-only" ? "session-only" : "exact-sha";
+      return annotateMatchTier(resolved, tier);
+    }
   }
 
   if (typeof cartridgeId === "string" && cartridgeId.length > 0) {
@@ -3049,13 +3103,16 @@ export function findWatchDescriptor(
       ) {
         return null;
       }
-      return resolved;
+      const tier = resolved.matchTier === "session-only" ? "session-only" : "cartridge-id";
+      return annotateMatchTier(resolved, tier);
     }
   }
 
   const autoPattern = registry.autoMatchBySystem.get(systemId);
   if (autoPattern) {
-    return resolveWatchDescriptor(autoPattern, registry);
+    const resolved = resolveWatchDescriptor(autoPattern, registry);
+    const tier = resolved.matchTier === "session-only" ? "session-only" : "system-convention";
+    return annotateMatchTier(resolved, tier);
   }
 
   return null;
@@ -3118,6 +3175,48 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
     resolved.targetHz ??
     (typeof adapter?.describe === "function" ? adapter.describe()?.display?.refreshHz : null);
   const targetHz = typeof descHz === "number" && Number.isFinite(descHz) && descHz > 0 ? descHz : 60;
+
+  let canonicalBoardId = null;
+  if (typeof adapter?.getCanonicalBoardId === "function") {
+    const rawCart =
+      typeof options.cartSlug === "string" && options.cartSlug.trim()
+        ? options.cartSlug.trim()
+        : typeof resolved.cartridgeId === "string" && resolved.cartridgeId.trim()
+          ? resolved.cartridgeId.trim()
+          : null;
+    if (rawCart) {
+      const slashIdx = rawCart.lastIndexOf("/");
+      const slug = slashIdx >= 0 ? rawCart.slice(slashIdx + 1) : rawCart;
+      if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+        try {
+          const resolvedBoard = adapter.getCanonicalBoardId(slug);
+          if (
+            typeof resolvedBoard === "string" &&
+            resolvedBoard.length > 0 &&
+            resolvedBoard.length <= 64 &&
+            CANONICAL_BOARD_ID_RE.test(resolvedBoard) &&
+            BOARD_ID_RE.test(resolvedBoard)
+          ) {
+            canonicalBoardId = resolvedBoard;
+          }
+        } catch {
+          canonicalBoardId = null;
+        }
+      }
+    }
+  }
+
+  let replayMetadata = null;
+  if (typeof adapter?.getReplayMetadata === "function") {
+    try {
+      const meta = adapter.getReplayMetadata();
+      if (isPlainObject(meta)) {
+        replayMetadata = deepFreezeValue(clonePlain(meta));
+      }
+    } catch {
+      replayMetadata = null;
+    }
+  }
 
   const lifecycle = resolved.lifecycle || {};
   const invariants = resolved.invariants || [];
@@ -3469,6 +3568,7 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
       : null;
     return deepFreezeValue({
       descriptorId: resolved.descriptorId,
+      ...(canonicalBoardId ? { canonicalBoardId } : {}),
       valid,
       terminal,
       started,
@@ -3495,6 +3595,8 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
       descriptorId: resolved.descriptorId,
       descriptorSha256: resolved.descriptorSha256,
       systemId: resolved.systemId,
+      ...(canonicalBoardId ? { canonicalBoardId } : {}),
+      ...(replayMetadata ? { replayMetadata } : {}),
       valid,
       invariantViolations: invariantViolations.slice(),
       terminal,
@@ -3841,6 +3943,8 @@ export function createWatchEvaluator(descriptorOrId, adapter, options = {}) {
 
   return Object.freeze({
     descriptor: resolved,
+    canonicalBoardId,
+    replayMetadata,
     sample,
     finalize,
     getLiveHud,

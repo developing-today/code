@@ -278,10 +278,29 @@ describe("H-1, H-2, H-3 hidden blockade fixes and key-vault sentinel rejection",
       expect(noScope.error).toBe("insufficient_scope");
     }
 
+    // host.commander.exec is registered and requires hosts:exec + capability.
+    const okCommanderExec = authorizeFleetToolCall(
+      makeToken({ scope: "hosts:exec", capabilities: ["host.commander.exec"] }),
+      "host.commander.exec",
+      { host: "h1", command: "uname -a" },
+    );
+    expect(okCommanderExec).toEqual({ ok: true, requiredScope: "hosts:exec", repo: undefined });
+
+    const commanderNoScope = authorizeFleetToolCall(
+      makeToken({ scope: "hosts:read", capabilities: ["host.*"] }),
+      "host.commander.exec",
+      { host: "h1", command: "uname -a" },
+    );
+    expect(commanderNoScope.ok).toBe(false);
+    if (!commanderNoScope.ok) {
+      expect(commanderNoScope.status).toBe(403);
+      expect(commanderNoScope.error).toBe("insufficient_scope");
+    }
+
     // Unregistered tools (not yet in FLEET_TOOL_REQUIRED_SCOPES) still fail closed 403.
     const unregistered = authorizeFleetToolCall(
       makeToken({ scope: "hosts:exec fleet:test", capabilities: ["host.*", "fleet.*"] }),
-      "host.commander.exec",
+      "fleet.actions.exec.open",
       {},
     );
     expect(unregistered.ok).toBe(false);

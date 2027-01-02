@@ -17,6 +17,7 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     ["POST", "/api/mcpx/clients"],
     ["PATCH", "/api/mcpx/clients/client-1"],
     ["PUT", "/api/mcpx/clients/client-1/identity"],
+    ["PUT", "/api/mcpx/clients/client-1/host-config"],
     ["DELETE", "/api/mcpx/clients/client-1"],
     ["GET", "/api/mcpx/clients/client-1/audit"],
     ["GET", "/api/mcpx/oidc/grants"],
@@ -32,14 +33,28 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     ["GET", "/settings/hosts"],
     ["HEAD", "/settings/hosts"],
     ["GET", "/settings/pools"],
+    ["HEAD", "/settings/pools"],
     ["GET", "/settings/enroll"],
+    ["HEAD", "/settings/enroll"],
     ["GET", "/e/my-host"],
+    ["HEAD", "/e/my-host"],
     ["GET", "/api/hosts"],
+    ["GET", "/api/hosts/amd-6"],
     ["PATCH", "/api/hosts/amd-6"],
+    ["DELETE", "/api/hosts/amd-6"],
+    ["GET", "/api/hosts/amd-6/telemetry"],
     ["POST", "/api/hosts/amd-6/selftest"],
+    ["POST", "/api/hosts/amd-6/configure"],
+    ["GET", "/api/hosts/sessions"],
+    ["GET", "/api/hosts/sessions/sess-1/history"],
+    ["POST", "/api/hosts/sessions/sess-1/close"],
     ["GET", "/api/pools"],
     ["POST", "/api/pools"],
+    ["PATCH", "/api/pools/builders"],
     ["DELETE", "/api/pools/builders"],
+    ["POST", "/api/pools/builders/members"],
+    ["DELETE", "/api/pools/builders/members/amd-6"],
+    ["GET", "/api/pools/builders/select-preview"],
     ["GET", "/api/enroll-links"],
     ["POST", "/api/enroll-links"],
     ["DELETE", "/api/enroll-links/my-host"],
@@ -300,4 +315,73 @@ test("pmServiceProxyRoute skips empty leading CF_Authorization cookie", async ()
   expect(calls.length).toBe(1);
   expect(calls[0].headers.get("cf-access-jwt-assertion")).toBe("valid-later-jwt");
   expect(calls[0].headers.get("cookie")).toBe("__Host-pm_session=s1");
+});
+
+// Oracle: M5A-2 bodyless DELETE endpoints (/api/pools/:id/members/:host_id,
+// /api/pools/:id, /api/enroll-links/:slug) forward empty body without injecting
+// a content-type header, while preserving CSRF/Access headers and query strings.
+test("oracle: M5A-2 PM UI bodyless DELETE and telemetry/preview query routes proxy cleanly", async () => {
+  const deletePaths = ["/api/pools/builders/members/amd-6", "/api/pools/builders", "/api/enroll-links/lab-box"];
+  for (const path of deletePaths) {
+    const calls: Request[] = [];
+    const req = new Request(origin + path, {
+      method: "DELETE",
+      headers: {
+        origin,
+        "x-pm-mcpx-admin": "1",
+        "sec-fetch-site": "same-origin",
+        "cf-access-jwt-assertion": "signed-access-jwt",
+      },
+    });
+    const res = await pmServiceProxyRoute(req, host, {
+      fetch: async (r) => {
+        calls.push(r);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    expect(res?.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("DELETE");
+    expect(calls[0].headers.has("content-type")).toBe(false);
+    expect(calls[0].headers.get("origin")).toBe(origin);
+    expect(calls[0].headers.get("x-pm-mcpx-admin")).toBe("1");
+    expect(calls[0].headers.get("sec-fetch-site")).toBe("same-origin");
+    expect(calls[0].headers.get("cf-access-jwt-assertion")).toBe("signed-access-jwt");
+    expect(await calls[0].text()).toBe("");
+  }
+
+  // Query parameters on telemetry, session history, select-preview, and device lookup pass through verbatim.
+  for (const pathWithQuery of [
+    "/api/hosts/amd-6/telemetry?limit=5",
+    "/api/hosts/sessions/sess-1/history?limit=50",
+    "/api/pools/builders/select-preview?capability=opencode",
+    "/api/mcpx/enroll/device?user_code=ABCD-EFGH",
+  ]) {
+    let forwardedUrl = "";
+    const res = await pmServiceProxyRoute(new Request(origin + pathWithQuery), host, {
+      fetch: async (r) => {
+        forwardedUrl = r.url;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    expect(res?.status).toBe(200);
+    expect(forwardedUrl).toBe(origin + pathWithQuery);
+  }
+
+  // Disallowed methods on hosts/pools/enroll pages and device approval endpoint fail closed with 405.
+  const failing = {
+    fetch: async (): Promise<Response> => {
+      throw new Error("should not reach service");
+    },
+  };
+  for (const [method, path] of [
+    ["POST", "/settings/hosts"],
+    ["POST", "/settings/pools"],
+    ["POST", "/settings/enroll"],
+    ["DELETE", "/api/mcpx/enroll/device"],
+    ["PUT", "/api/mcpx/enroll/device"],
+  ]) {
+    const res = await pmServiceProxyRoute(new Request(origin + path, { method }), host, failing);
+    expect(res?.status).toBe(405);
+  }
 });

@@ -152,24 +152,28 @@ PYEOF
   cp "$SCRIPT_DIR/.github/test-suite-registry.json" "$FIX/.github/"
 done
 
-# Exact grant (#23803): permissions beyond contents (id-token,
-# attestations) and scalar write-all fail naming the grant leg; the
-# shipped contents-only block passes (proven above). Restore the
-# keeper first: leg 5 removed it.
+# Exact grant (#23803): permissions beyond the allowed publish set
+# (e.g. packages: write), top-level write escalation, and scalar
+# write-all fail naming the grant leg; the shipped split-job workflow
+# passes (proven above). Restore the keeper first: leg 5 removed it.
 cp "$SCRIPT_DIR/scripts/muse/fleet-binary-keeper.sh" "$FIX/scripts/muse/"
 cp "$FIX/.github/workflows/fleet-static-release.yml" "$TMP/wf2.bak"
-sed -i 's/^  contents: write$/  contents: write\n  id-token: write\n  attestations: write/' \
+sed -i 's/^      contents: write$/      contents: write\n      packages: write/' \
   "$FIX/.github/workflows/fleet-static-release.yml"
 expect_leg_failure "extra write permissions" "broader than contents: write"
+cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
+sed -i 's/^  contents: read$/  contents: write/' \
+  "$FIX/.github/workflows/fleet-static-release.yml"
+expect_leg_failure "top-level write escalation" "broader than contents: write"
 cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
 sed -i 's/^permissions:$/permissions: write-all/' \
   "$FIX/.github/workflows/fleet-static-release.yml"
 expect_leg_failure "scalar write-all grant" "broader than contents: write"
 cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
 if bash "$CHECK" "$FIX" >/dev/null 2>&1; then
-  echo "ok: restored contents-only grant passes"
+  echo "ok: restored least-privilege grant passes"
 else
-  note_fail "restored contents-only grant should pass"
+  note_fail "restored least-privilege grant should pass"
 fi
 
 # Symlink anchor (#23967): invoking a symlinked copy with no ROOT must

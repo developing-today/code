@@ -29,7 +29,7 @@ companions = []
 upstream_name = "CHIP-8"
 tier = "cartridge-runtime"
 guest_format = "CHIP-8 bytecode ROM (.ch8, .c8)"
-scope = "Pure Roc CHIP-8 bytecode interpreter (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap); in ID Explorer also backs Super-CHIP (128x64 1bpp) and XO-CHIP (128x64 4-color, 64 KiB RAM) profiles. Runs CHIP-8 bytecode only; not an ID/Roc app platform."
+scope = "Pure Roc CHIP-8 bytecode interpreter (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap); in ID Explorer also backs Super-CHIP (128x64 1bpp) and XO-CHIP (128x64 4-color, 64 KiB RAM) profiles. Runs CHIP-8 bytecode only; not an ID app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -101,3 +101,7 @@ optional = []
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "bounded-step-per-cycle"
+
+[leaderboard]
+canonical_board_id = "system:chip8:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

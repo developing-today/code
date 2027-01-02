@@ -110,3 +110,7 @@ claiming a guarantee it cannot keep.
   own claim-check to fail closed. Reason: refusing the take-over would leave a
   stuck task stuck, which is the condition take-over exists to fix. Settled by:
   the #9178 §3 implementation issue when it defines the signal inventory.
+
+## Related Governance
+
+- Fleet scheduler surfaces governing automated claim and watchdog loops are inventoried in [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md).

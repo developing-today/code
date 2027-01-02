@@ -21,7 +21,7 @@ companions = []
 upstream_name = "Sony PlayStation (PSX)"
 tier = "homebrew-subset"
 guest_format = "PlayStation PS-X EXE homebrew executable (.exe, .psx)"
-scope = "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + 24-voice SPU ADPCM + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID/Roc app platform."
+scope = "Clean-room Zig WASM MIPS R3000A + GTE COP2 + 7-ch DMA + CD-ROM HLE + GPU GP0/GP1 (textured/Gouraud) + 24-voice SPU ADPCM + OpenBIOS HLE core (320x240 BGR555 VRAM, 2 MiB main RAM, 512 KiB SPU RAM, Joypad MMIO, zero Sony BIOS bytes). Not an ID app platform."
 
 [components.cpu]
 kind = "mips-r3000a"
@@ -74,3 +74,7 @@ class = "ecs-frame-locked"
 frame_rate_hz = 60
 cycles_per_frame = 564480
 iteration = "bounded-cycle-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:psx:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

@@ -1,13 +1,8 @@
 name: fleet-queue-backup tests
 
 on:
-  push:
-    branches: [main]
-    paths:
-      [
-        infra/fleet-queue-backup/**,
-        .github/workflows/fleet-queue-backup-tests.yml,
-      ]
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 

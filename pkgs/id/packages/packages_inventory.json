@@ -4,178 +4,121 @@
     {
       "package": "id-app-kit",
       "manifest": "packages/id-app-kit/package.roc",
-      "modules": [
-        "Campaign",
-        "Commands",
-        "Panel",
-        "Settings",
-        "RunEnvelope"
-      ],
+      "modules": ["Campaign", "Commands", "Panel", "Settings", "RunEnvelope"],
       "bundled": true,
       "import_policy": "unclassified",
+      "import_tier": "platform",
+      "consumer_manifests": ["packages/id-app-kit/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-app-primitives",
+      "manifest": "packages/id-app-primitives/package.roc",
+      "modules": ["Primitives", "OptionalCap", "Cohort"],
+      "bundled": false,
+      "import_policy": "unclassified",
       "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-app-kit/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-app-primitives/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-archivists-conspiracy",
       "manifest": "packages/id-archivists-conspiracy/package.roc",
-      "modules": [
-        "Case",
-        "Notebook",
-        "Seal",
-        "SealNotebook",
-        "Bell",
-        "BellNotebook"
-      ],
+      "modules": ["Case", "Notebook", "Seal", "SealNotebook", "Bell", "BellNotebook"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-archivists-conspiracy/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-archivists-conspiracy/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-auction-view",
       "manifest": "packages/id-auction-view/package.roc",
-      "modules": [
-        "BidTable"
-      ],
+      "modules": ["BidTable"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-auction-view/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-auction-view/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-audio-mml",
       "manifest": "packages/id-audio-mml/package.roc",
-      "modules": [
-        "Track",
-        "Tempo",
-        "Source",
-        "Midi",
-        "TempoMap",
-        "Arrangement"
-      ],
+      "modules": ["Track", "Tempo", "Source", "Midi", "TempoMap", "Arrangement"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-audio-mml/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-audio-mml/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-axiom-rules",
       "manifest": "packages/id-axiom-rules/package.roc",
-      "modules": [
-        "WordRules",
-        "Arena",
-        "Motion",
-        "WordBoard"
-      ],
+      "modules": ["WordRules", "Arena", "Motion", "WordBoard"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-axiom-rules/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-axiom-rules/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-bastion-turn",
       "manifest": "packages/id-bastion-turn/package.roc",
-      "modules": [
-        "Bastion"
-      ],
+      "modules": ["Bastion"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-bastion-turn/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-bastion-turn/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-brass-lantern",
       "manifest": "packages/id-brass-lantern/package.roc",
-      "modules": [
-        "Episode",
-        "Checkpoint",
-        "Harbor",
-        "Floodgate",
-        "FloodgateCheckpoint"
-      ],
+      "modules": ["Episode", "Checkpoint", "Harbor", "Floodgate", "FloodgateCheckpoint"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-brass-lantern/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-brass-lantern/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-brick-breaker",
       "manifest": "packages/id-brick-breaker/package.roc",
-      "modules": [
-        "Breaker",
-        "BreakerText"
-      ],
+      "modules": ["Breaker", "BreakerText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-brick-breaker/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-brick-breaker/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-cage-sudoku",
       "manifest": "packages/id-cage-sudoku/package.roc",
-      "modules": [
-        "Grid"
-      ],
+      "modules": ["Grid"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-cage-sudoku/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-cage-sudoku/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-calculator",
       "manifest": "packages/id-calculator/package.roc",
-      "modules": [
-        "Arithmetic",
-        "Input",
-        "Presentation",
-        "Fields",
-        "TextEntry"
-      ],
+      "modules": ["Arithmetic", "Input", "Presentation", "Fields", "TextEntry"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-calculator/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-calculator/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -200,7 +143,11 @@
         "ImportPreview",
         "ImportAccept",
         "DateSet",
-        "CivilDay"
+        "CivilDay",
+        "PinnedZone",
+        "OccurrenceOverride",
+        "FixedSeries",
+        "WallSeries"
       ],
       "bundled": false,
       "import_policy": "zero-dependency",
@@ -215,273 +162,187 @@
     {
       "package": "id-cards",
       "manifest": "packages/id-cards/package.roc",
-      "modules": [
-        "Cards"
-      ],
+      "modules": ["Cards"],
       "bundled": false,
       "import_policy": "unclassified",
       "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-cards/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-cards/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-catchment",
       "manifest": "packages/id-catchment/package.roc",
-      "modules": [
-        "Catchment"
-      ],
+      "modules": ["Catchment"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-catchment/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-catchment/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-chomper-maze",
       "manifest": "packages/id-chomper-maze/package.roc",
-      "modules": [
-        "Maze"
-      ],
+      "modules": ["Maze"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-chomper-maze/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-chomper-maze/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-circuits",
       "manifest": "packages/id-circuits/package.roc",
-      "modules": [
-        "Divider",
-        "Series",
-        "Runtime",
-        "Parallel"
-      ],
+      "modules": ["Divider", "Series", "Runtime", "Parallel"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-circuits/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-circuits/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-codec",
       "manifest": "packages/id-codec/package.roc",
-      "modules": [
-        "Rle",
-        "Varint",
-        "FrameDelta",
-        "ByteHeader",
-        "Checksum"
-      ],
+      "modules": ["Rle", "Varint", "FrameDelta", "ByteHeader", "Checksum"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-codec/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-codec/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-color",
       "manifest": "packages/id-color/package.roc",
-      "modules": [
-        "Contrast",
-        "PaletteScale"
-      ],
+      "modules": ["Contrast", "PaletteScale"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-color/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-color/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-currency-quote",
       "manifest": "packages/id-currency-quote/package.roc",
-      "modules": [
-        "Quote"
-      ],
+      "modules": ["Quote"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-currency-quote/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-currency-quote/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-daily-lexicon",
       "manifest": "packages/id-daily-lexicon/package.roc",
-      "modules": [
-        "Daily"
-      ],
+      "modules": ["Daily"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-daily-lexicon/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-daily-lexicon/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-dice-scorecard",
       "manifest": "packages/id-dice-scorecard/package.roc",
-      "modules": [
-        "Scorecard",
-        "Turns",
-        "TurnsText"
-      ],
+      "modules": ["Scorecard", "Turns", "TurnsText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-dice-scorecard/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-dice-scorecard/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-directional-input",
       "manifest": "packages/id-directional-input/package.roc",
-      "modules": [
-        "DirectionInput",
-        "Contacts"
-      ],
+      "modules": ["DirectionInput", "Contacts"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-directional-input/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-directional-input/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-dragon-inn",
       "manifest": "packages/id-dragon-inn/package.roc",
-      "modules": [
-        "Inn"
-      ],
+      "modules": ["Inn"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-dragon-inn/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-dragon-inn/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-economy",
       "manifest": "packages/id-economy/package.roc",
-      "modules": [
-        "Currency",
-        "Trade",
-        "Auction"
-      ],
+      "modules": ["Currency", "Trade", "Auction"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-economy/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-economy/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-ember-contracts",
       "manifest": "packages/id-ember-contracts/package.roc",
-      "modules": [
-        "Orders"
-      ],
+      "modules": ["Orders"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-ember-contracts/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-ember-contracts/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-ember-engine",
       "manifest": "packages/id-ember-engine/package.roc",
-      "modules": [
-        "Engine"
-      ],
+      "modules": ["Engine"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-ember-engine/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-ember-engine/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-encoding",
       "manifest": "packages/id-encoding/package.roc",
-      "modules": [
-        "Base16",
-        "Base32",
-        "Base58",
-        "Base64",
-        "Radix"
-      ],
+      "modules": ["Base16", "Base32", "Base58", "Base64", "Radix"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-encoding/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-encoding/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-feed-reader",
       "manifest": "packages/id-feed-reader/package.roc",
-      "modules": [
-        "App"
-      ],
+      "modules": ["App"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-feed-reader/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-feed-reader/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-finance",
       "manifest": "packages/id-finance/package.roc",
-      "modules": [
-        "UnitPrice"
-      ],
+      "modules": ["UnitPrice"],
       "bundled": false,
       "import_policy": "unclassified",
       "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-finance/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-finance/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -521,79 +382,51 @@
       "bundled": true,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-foundation/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-foundation/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-go9",
       "manifest": "packages/id-go9/package.roc",
-      "modules": [
-        "Go9",
-        "GoText",
-        "Transcript"
-      ],
+      "modules": ["Go9", "GoText", "Transcript"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-go9/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-go9/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-graph",
       "manifest": "packages/id-graph/package.roc",
-      "modules": [
-        "Graph",
-        "RunGraph",
-        "Backup"
-      ],
+      "modules": ["Graph", "RunGraph", "Backup"],
       "bundled": false,
       "import_policy": "unclassified",
-      "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-graph/tests/package.roc"
-      ],
+      "import_tier": "platform",
+      "consumer_manifests": ["packages/id-graph/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-hash",
       "manifest": "packages/id-hash/package.roc",
-      "modules": [
-        "Blake3",
-        "Bytes",
-        "Crc32",
-        "Md5",
-        "Sha1",
-        "Sha256"
-      ],
+      "modules": ["Blake3", "Bytes", "Crc32", "Md5", "Sha1", "Sha256"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-hash/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-hash/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-hidden-view",
       "manifest": "packages/id-hidden-view/package.roc",
-      "modules": [
-        "HiddenView"
-      ],
+      "modules": ["HiddenView"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-hidden-view/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-hidden-view/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -628,272 +461,201 @@
       "bundled": true,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-interaction/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-interaction/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-issue-board-api",
+      "manifest": "packages/id-issue-board-api/package.roc",
+      "modules": ["IssueBoardApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-issue-board-api/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-journal",
       "manifest": "packages/id-journal/package.roc",
-      "modules": [
-        "Journal"
-      ],
+      "modules": ["Journal"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-journal/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-journal/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-json",
       "manifest": "packages/id-json/package.roc",
-      "modules": [
-        "JsonText"
-      ],
+      "modules": ["JsonText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-json/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-json/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-layout",
       "manifest": "packages/id-layout/package.roc",
-      "modules": [
-        "Layout",
-        "FlexTrack"
-      ],
+      "modules": ["Layout", "FlexTrack"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-layout/tests/package.roc",
-        "packages/id-ui/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-layout/tests/package.roc", "packages/id-ui/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-lexicon-ledger",
       "manifest": "packages/id-lexicon-ledger/package.roc",
-      "modules": [
-        "Ledger"
-      ],
+      "modules": ["Ledger"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-lexicon-ledger/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-lexicon-ledger/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-live",
       "manifest": "packages/id-live/package.roc",
-      "modules": [
-        "Controls",
-        "Frame",
-        "Sequence",
-        "Interpolate",
-        "Seed",
-        "TickLoop",
-        "FrameBudget"
-      ],
+      "modules": ["Controls", "Frame", "Sequence", "Interpolate", "Seed", "TickLoop", "FrameBudget"],
       "bundled": true,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-live/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-live/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-mastermind",
       "manifest": "packages/id-mastermind/package.roc",
-      "modules": [
-        "Mastermind"
-      ],
+      "modules": ["Mastermind"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-mastermind/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-mastermind/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-midway-kit",
       "manifest": "packages/id-midway-kit/package.roc",
-      "modules": [
-        "Tape",
-        "Record",
-        "Inspect",
-        "CommandLog",
-        "HistorySave"
-      ],
+      "modules": ["Tape", "Record", "Inspect", "CommandLog", "HistorySave"],
       "bundled": false,
       "import_policy": "unclassified",
-      "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-midway-kit/tests/package.roc"
-      ],
+      "import_tier": "platform",
+      "consumer_manifests": ["packages/id-midway-kit/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-odds",
       "manifest": "packages/id-odds/package.roc",
-      "modules": [
-        "DiceSum",
-        "WeightedTable"
-      ],
+      "modules": ["DiceSum", "WeightedTable"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-odds/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-odds/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-orb-merge",
       "manifest": "packages/id-orb-merge/package.roc",
-      "modules": [
-        "Contact",
-        "Drop",
-        "Game"
-      ],
+      "modules": ["Contact", "Drop", "Game"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-orb-merge/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-orb-merge/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-pathfinding",
       "manifest": "packages/id-pathfinding/package.roc",
-      "modules": [
-        "GridPath",
-        "Heuristic"
-      ],
+      "modules": ["GridPath", "Heuristic"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-pathfinding/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-pathfinding/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-pdf",
       "manifest": "packages/id-pdf/package.roc",
-      "modules": [
-        "Pdf"
-      ],
+      "modules": ["Pdf"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-pdf/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-pdf/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-pig",
       "manifest": "packages/id-pig/package.roc",
-      "modules": [
-        "Pig",
-        "PigText"
-      ],
+      "modules": ["Pig", "PigText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-pig/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-pig/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-pong",
       "manifest": "packages/id-pong/package.roc",
-      "modules": [
-        "Pong",
-        "PongText"
-      ],
+      "modules": ["Pong", "PongText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-pong/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-pong/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-portions",
       "manifest": "packages/id-portions/package.roc",
-      "modules": [
-        "Portions"
-      ],
+      "modules": ["Portions"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "scripts/roc-fixtures/portions/package.roc"
-      ],
+      "consumer_manifests": ["scripts/roc-fixtures/portions/package.roc"],
       "has_consumer_example": false,
       "test_gap": false
     },
     {
       "package": "id-prism-match",
       "manifest": "packages/id-prism-match/package.roc",
-      "modules": [
-        "Runs",
-        "Turn",
-        "Cascade",
-        "Refill",
-        "Round",
-        "Hint",
-        "Shuffle",
-        "Checkpoint"
-      ],
+      "modules": ["Runs", "Turn", "Cascade", "Refill", "Round", "Hint", "Shuffle", "Checkpoint"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-prism-match/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-prism-match/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-productivity-api",
+      "manifest": "packages/id-productivity-api/package.roc",
+      "modules": ["ProductivityApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-productivity-api/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-programmer-calculator",
       "manifest": "packages/id-programmer-calculator/package.roc",
-      "modules": [
-        "Word32",
-        "Radix",
-        "WordExpr"
-      ],
+      "modules": ["Word32", "Radix", "WordExpr"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
@@ -905,116 +667,90 @@
       "test_gap": false
     },
     {
+      "package": "id-qotd-api",
+      "manifest": "packages/id-qotd-api/package.roc",
+      "modules": ["QotdApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-qotd-api/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
       "package": "id-qr",
       "manifest": "packages/id-qr/package.roc",
-      "modules": [
-        "Qr"
-      ],
+      "modules": ["Qr"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-qr/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-qr/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-ratio-recipe",
       "manifest": "packages/id-ratio-recipe/package.roc",
-      "modules": [
-        "Batch",
-        "Stock"
-      ],
+      "modules": ["Batch", "Stock"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-ratio-recipe/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-ratio-recipe/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-replay-overlay",
       "manifest": "packages/id-replay-overlay/package.roc",
-      "modules": [
-        "Overlay"
-      ],
+      "modules": ["Overlay"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-replay-overlay/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-replay-overlay/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-reversi",
       "manifest": "packages/id-reversi/package.roc",
-      "modules": [
-        "Reversi",
-        "ReversiText"
-      ],
+      "modules": ["Reversi", "ReversiText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-reversi/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-reversi/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-rng",
       "manifest": "packages/id-rng/package.roc",
-      "modules": [
-        "Rng"
-      ],
+      "modules": ["Rng"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-cards/tests/package.roc",
-        "packages/id-rng/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-cards/tests/package.roc", "packages/id-rng/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-roguelike",
       "manifest": "packages/id-roguelike/package.roc",
-      "modules": [
-        "RunHistory",
-        "Progression"
-      ],
+      "modules": ["RunHistory", "Progression"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-roguelike/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-roguelike/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-rpg-core",
       "manifest": "packages/id-rpg-core/package.roc",
-      "modules": [
-        "Health",
-        "Inventory",
-        "Npc",
-        "Quest",
-        "Combat"
-      ],
+      "modules": ["Health", "Inventory", "Npc", "Quest", "Combat"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-rpg-core/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-rpg-core/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -1051,63 +787,40 @@
       "bundled": true,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-runtime/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-runtime/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-scene",
       "manifest": "packages/id-scene/package.roc",
-      "modules": [
-        "Viewport",
-        "Camera",
-        "Grid",
-        "StepClock",
-        "Animation",
-        "SpringEase"
-      ],
+      "modules": ["Viewport", "Camera", "Grid", "StepClock", "Animation", "SpringEase"],
       "bundled": true,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-scene/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-scene/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-schedule",
       "manifest": "packages/id-schedule/package.roc",
-      "modules": [
-        "Focus",
-        "WeekWindow",
-        "RateBucket",
-        "TimeWindow"
-      ],
+      "modules": ["Focus", "WeekWindow", "RateBucket", "TimeWindow"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-schedule/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-schedule/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-semver",
       "manifest": "packages/id-semver/package.roc",
-      "modules": [
-        "Semver",
-        "VersionRange"
-      ],
+      "modules": ["Semver", "VersionRange"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-semver/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-semver/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -1128,151 +841,106 @@
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-sim-sdk/tests/package.roc",
-        "scripts/roc-fixtures/cells-blinker/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-sim-sdk/tests/package.roc", "scripts/roc-fixtures/cells-blinker/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-skill-cooldown",
       "manifest": "packages/id-skill-cooldown/package.roc",
-      "modules": [
-        "Cooldown",
-        "Roster"
-      ],
+      "modules": ["Cooldown", "Roster"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-skill-cooldown/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-skill-cooldown/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-snake",
       "manifest": "packages/id-snake/package.roc",
-      "modules": [
-        "Snake",
-        "SnakeText",
-        "Transcript"
-      ],
+      "modules": ["Snake", "SnakeText", "Transcript"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-snake/tests/package.roc",
-        "packages/id-starter-witness/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-snake/tests/package.roc", "packages/id-starter-witness/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-social",
       "manifest": "packages/id-social/package.roc",
-      "modules": [
-        "Identity",
-        "Chat",
-        "Group"
-      ],
+      "modules": ["Identity", "Chat", "Group"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-social/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-social/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-social-api",
+      "manifest": "packages/id-social-api/package.roc",
+      "modules": ["SocialApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-social-api/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-solitaire",
       "manifest": "packages/id-solitaire/package.roc",
-      "modules": [
-        "Deal",
-        "Stock",
-        "Game",
-        "View",
-        "Checkpoint",
-        "Command",
-        "Session",
-        "Archive",
-        "Text",
-        "Hints"
-      ],
+      "modules": ["Deal", "Stock", "Game", "View", "Checkpoint", "Command", "Session", "Archive", "Text", "Hints"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-solitaire/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-solitaire/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-spatial",
       "manifest": "packages/id-spatial/package.roc",
-      "modules": [
-        "GridLine",
-        "Visibility",
-        "FieldOfView",
-        "Fog",
-        "ChunkCoord",
-        "RectBounds"
-      ],
+      "modules": ["GridLine", "Visibility", "FieldOfView", "Fog", "ChunkCoord", "RectBounds"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-spatial/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-spatial/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-sprites",
       "manifest": "packages/id-sprites/package.roc",
-      "modules": [
-        "Sprites",
-        "Gallery"
-      ],
+      "modules": ["Sprites", "Gallery"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-sprites/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-sprites/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-star-sector",
       "manifest": "packages/id-star-sector/package.roc",
-      "modules": [
-        "Sector"
-      ],
+      "modules": ["Sector"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-star-sector/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-star-sector/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-starter-witness",
       "manifest": "packages/id-starter-witness/package.roc",
-      "modules": [
-        "Witness"
-      ],
+      "modules": ["Witness"],
       "bundled": false,
       "import_policy": "unclassified",
       "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-starter-witness/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-starter-witness/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -1311,80 +979,62 @@
       "bundled": true,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-sync/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-sync/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-tetromino",
       "manifest": "packages/id-tetromino/package.roc",
-      "modules": [
-        "PieceCells",
-        "Well",
-        "Bag",
-        "Game",
-        "Replay",
-        "Score"
-      ],
+      "modules": ["PieceCells", "Well", "Bag", "Game", "Replay", "Score"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-tetromino/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-tetromino/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-text-tools",
       "manifest": "packages/id-text-tools/package.roc",
-      "modules": [
-        "AsciiWords",
-        "EditSpan",
-        "LineWrap"
-      ],
+      "modules": ["AsciiWords", "EditSpan", "LineWrap"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-text-tools/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-text-tools/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-tower-shift",
       "manifest": "packages/id-tower-shift/package.roc",
-      "modules": [
-        "Tower"
-      ],
+      "modules": ["Tower"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-tower-shift/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-tower-shift/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-transclude",
+      "manifest": "packages/id-transclude/package.roc",
+      "modules": ["Transclude"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-transclude/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-ui",
       "manifest": "packages/id-ui/package.roc",
-      "modules": [
-        "EmbedSlot",
-        "FocusRing",
-        "Viewport",
-        "SplitPane",
-        "FocusTrap"
-      ],
+      "modules": ["EmbedSlot", "FocusRing", "Viewport", "SplitPane", "FocusTrap"],
       "bundled": false,
       "import_policy": "unclassified",
       "import_tier": "external",
-      "consumer_manifests": [
-        "packages/id-ui/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-ui/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -1400,13 +1050,21 @@
         "TradeReview",
         "Equipment",
         "CharacterCard",
-        "AuctionTicker"
+        "AuctionTicker",
+        "AutoHints",
+        "GraphExplorer"
       ],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
       "consumer_manifests": [
-        "packages/id-ui-widgets/tests/package.roc"
+        "packages/id-issue-board-api/tests/package.roc",
+        "packages/id-productivity-api/tests/package.roc",
+        "packages/id-qotd-api/tests/package.roc",
+        "packages/id-social-api/tests/package.roc",
+        "packages/id-ui-widgets/tests/package.roc",
+        "packages/id-vault-api/tests/package.roc",
+        "packages/id-workspace-pages-api/tests/package.roc"
       ],
       "has_consumer_example": true,
       "test_gap": false
@@ -1414,36 +1072,44 @@
     {
       "package": "id-unit-converter",
       "manifest": "packages/id-unit-converter/package.roc",
-      "modules": [
-        "Conversion",
-        "ConversionText"
-      ],
+      "modules": ["Conversion", "ConversionText"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-starter-witness/package.roc",
-        "packages/id-unit-converter/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-starter-witness/package.roc", "packages/id-unit-converter/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
     {
       "package": "id-utility-kit",
       "manifest": "packages/id-utility-kit/package.roc",
-      "modules": [
-        "Workspace",
-        "WorkspaceCommands",
-        "WorkspaceLine",
-        "WorkspaceModes",
-        "WorkspaceView"
-      ],
+      "modules": ["Workspace", "WorkspaceCommands", "WorkspaceLine", "WorkspaceModes", "WorkspaceView"],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": [
-        "packages/id-utility-kit/tests/package.roc"
-      ],
+      "consumer_manifests": ["packages/id-utility-kit/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-vault-api",
+      "manifest": "packages/id-vault-api/package.roc",
+      "modules": ["VaultApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-vault-api/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-workspace-pages-api",
+      "manifest": "packages/id-workspace-pages-api/package.roc",
+      "modules": ["WorkspacePagesApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-workspace-pages-api/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     }

@@ -133,13 +133,21 @@ export async function advanceSnapshot(
   return true;
 }
 
-/** dirty:<repo> watermark into the fleet-queue watermark store. */
+/** dirty:<repo> watermark into the fleet-queue watermark store.
+ * Throttled to one write per repo per 60s: webhook bursts otherwise
+ * rewrite the same key per delivery (4,709 writes/2h measured
+ * 2027-01-02) while the signal only needs minute granularity — the
+ * consumer re-syncs the repo, it does not act on the exact reason/at. */
 export async function stampDirtyWatermark(env: SinkEnv, repo: string, reason: string, nowIso: string): Promise<void> {
   const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
   await q.execute(
     `INSERT INTO agent_watermarks (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE agent_watermarks.updated_at IS NULL
+        OR strftime('%Y-%m-%dT%H:%M:%fZ', agent_watermarks.updated_at) IS NULL
+        OR strftime('%Y-%m-%dT%H:%M:%fZ', agent_watermarks.updated_at)
+             <= strftime('%Y-%m-%dT%H:%M:%fZ', excluded.updated_at, '-60 seconds')`,
     [tArg(`dirty:${repo}`), tArg(JSON.stringify({ reason, at: nowIso })), tArg(nowIso)],
   );
 }

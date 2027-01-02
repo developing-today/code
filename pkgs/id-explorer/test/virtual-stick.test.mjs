@@ -4,6 +4,13 @@ import {
   PAD_STYLE_KEY,
   getPadStyle,
   setPadStyle,
+  STICK_REPEAT_KEY,
+  DEFAULT_STICK_REPEAT,
+  getStickRepeatConfig,
+  setStickRepeatConfig,
+  normalizeStickRepeatConfig,
+  computeRepeatMs,
+  createStickConfigControls,
   quantizeStick,
   createVirtualStick,
 } from "../player/virtual-stick.mjs";
@@ -150,10 +157,12 @@ test("oracle: PAD_STYLE_KEY, getPadStyle, and setPadStyle persist stick/dpad and
     setItem: (k, v) => backing.set(k, String(v)),
   };
   assert.equal(getPadStyle(storage), "stick");
+  assert.equal(getPadStyle(storage, "dpad"), "dpad");
   assert.equal(setPadStyle("dpad", storage), "dpad");
   assert.equal(getPadStyle(storage), "dpad");
   assert.equal(backing.get(PAD_STYLE_KEY), "dpad");
   assert.equal(setPadStyle("invalid", storage), "stick");
+  assert.equal(getPadStyle(storage, "dpad"), "stick");
   assert.equal(getPadStyle(storage), "stick");
 
   const broken = {
@@ -1461,6 +1470,217 @@ test("oracle: reusing the same pointerup event object across sequential gestures
   assert.equal("held" in stick.element.dataset, false);
   stick.destroy();
 });
+
+test("oracle: STICK_REPEAT_KEY config loads defaults, clamps out-of-range values, persists, and survives throwing/corrupt storage", () => {
+  const store = new Map();
+  const storage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  assert.equal(STICK_REPEAT_KEY, "id.player.stick-repeat.v1");
+  assert.deepEqual(getStickRepeatConfig(storage), { ...DEFAULT_STICK_REPEAT });
+
+  const clamped = setStickRepeatConfig(
+    { baseMs: 5, initialDelayMs: 9999, edgeBoost: false, edgeThreshold: 0.1, edgeMultiplier: 12 },
+    storage,
+  );
+  assert.deepEqual(clamped, {
+    baseMs: 30,
+    initialDelayMs: 1000,
+    edgeBoost: false,
+    edgeThreshold: 0.4,
+    edgeMultiplier: 4,
+  });
+  assert.deepEqual(getStickRepeatConfig(storage), clamped);
+
+  // Corrupt JSON falls back safely to defaults
+  store.set(STICK_REPEAT_KEY, "{not json");
+  assert.deepEqual(getStickRepeatConfig(storage), { ...DEFAULT_STICK_REPEAT });
+
+  // Throwing storage never throws
+  const broken = {
+    getItem() { throw new Error("read denied"); },
+    setItem() { throw new Error("write denied"); },
+  };
+  assert.deepEqual(getStickRepeatConfig(broken), { ...DEFAULT_STICK_REPEAT });
+  assert.deepEqual(setStickRepeatConfig({ baseMs: 100 }, broken), { ...DEFAULT_STICK_REPEAT, baseMs: 100 });
+});
+
+test("oracle: computeRepeatMs scales down at/above edgeThreshold and respects edgeBoost=false and 25ms floor", () => {
+  const cfg = { baseMs: 120, initialDelayMs: 240, edgeBoost: true, edgeThreshold: 0.78, edgeMultiplier: 2.0 };
+  assert.equal(computeRepeatMs({ magnitude: 0.4 }, cfg), 120, "below threshold keeps baseMs");
+  assert.equal(computeRepeatMs({ magnitude: 0.78 }, cfg), 60, "at threshold applies edgeMultiplier");
+  assert.equal(computeRepeatMs({ magnitude: 1.0 }, cfg), 60, "above threshold applies edgeMultiplier");
+  assert.equal(computeRepeatMs({ magnitude: 1.0 }, { ...cfg, edgeBoost: false }), 120, "edgeBoost=false disables boost");
+  assert.equal(computeRepeatMs({ magnitude: 1.0 }, { ...cfg, baseMs: 40, edgeMultiplier: 4 }), 25, "enforces 25ms floor");
+});
+
+test("oracle: createVirtualStick passes current.magnitude to repeatMs, updates data-edge/data-speed with hysteresis, and accelerates when pulled to edge", () => {
+  const { win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const seenMagnitudes = [];
+  const steps = [];
+  const cfg = { baseMs: 120, initialDelayMs: 100, edgeBoost: true, edgeThreshold: 0.75, edgeMultiplier: 2.0 };
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    initialDelayMs: cfg.initialDelayMs,
+    repeatConfig: cfg,
+    repeatMs: state => {
+      seenMagnitudes.push(state?.magnitude);
+      return computeRepeatMs(state, cfg);
+    },
+    onStep: sector => steps.push(sector),
+  });
+
+  const rect = stick.element.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const r = rect.width / 2;
+
+  // Pull ~55% of radius from center -> raw 0.55, rescaled ~0.42 (< 0.75 threshold)
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: cx + r * 0.55, clientY: cy });
+  assert.equal(stick.element.dataset.edge, "false");
+  assert.equal(stick.element.dataset.speed, "Walk");
+  assert.equal(steps.length, 1);
+  assert.ok(seenMagnitudes.length >= 1 && seenMagnitudes[0] > 0 && seenMagnitudes[0] < 0.75);
+
+  // Pull to full edge -> magnitude 1.0
+  win.dispatch("pointermove", { pointerId: 1, clientX: cx + r, clientY: cy });
+  assert.equal(stick.element.dataset.edge, "true");
+  assert.equal(stick.element.dataset.speed, "Sprint");
+  assert.ok(seenMagnitudes.at(-1) >= 0.99);
+
+  // Advance past initialDelay (100ms) -> 2nd step; then 60ms (boosted rate) -> 3rd step
+  win.advance(100);
+  assert.equal(steps.length, 2);
+  win.advance(60);
+  assert.equal(steps.length, 3, "edge boost repeats at 60ms instead of 120ms");
+
+  // Slight pullback within hysteresis band (rescaled ~0.68 >= 0.75 - 0.12 = 0.63) stays Fast
+  win.dispatch("pointermove", { pointerId: 1, clientX: cx + r * 0.75, clientY: cy });
+  assert.equal(stick.element.dataset.edge, "true");
+  assert.equal(stick.element.dataset.speed, "Fast");
+
+  // Release clears edge & speed
+  win.dispatch("pointerup", { pointerId: 1, clientX: cx + r * 0.75, clientY: cy });
+  assert.equal(stick.element.dataset.edge, "false");
+  assert.equal("speed" in stick.element.dataset, false);
+  stick.destroy();
+});
+
+test("oracle: createStickConfigControls toggles popover and persists changes", () => {
+  const { doc } = makeFakeDom();
+  const store = new Map();
+  const storage = {
+    getItem: k => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  const changes = [];
+  const ctrl = createStickConfigControls(doc, { storage, onChange: next => changes.push(next) });
+  assert.equal(ctrl.panel.hidden, true);
+  ctrl.toggle.dispatch("click", {});
+  assert.equal(ctrl.panel.hidden, false);
+
+  const findByField = field => {
+    for (const row of ctrl.panel.childNodes) {
+      for (const ch of row.childNodes ?? []) {
+        if (ch.dataset?.stickField === field) return ch;
+      }
+    }
+    return null;
+  };
+  const baseInput = findByField("baseMs");
+  const delayInput = findByField("initialDelayMs");
+  const boostInput = findByField("edgeBoost");
+  const resetBtn = ctrl.panel.childNodes.find(ch => ch.className === "stick-config-reset");
+  assert.ok(baseInput && delayInput && boostInput && resetBtn);
+
+  // Adjust Repeat rate slider via input event
+  baseInput.value = "200";
+  baseInput.dispatch("input", {});
+  assert.equal(getStickRepeatConfig(storage).baseMs, 200);
+  assert.equal(changes.at(-1).baseMs, 200);
+
+  // Adjust Initial delay slider via input event
+  delayInput.value = "360";
+  delayInput.dispatch("input", {});
+  assert.equal(getStickRepeatConfig(storage).initialDelayMs, 360);
+  assert.equal(changes.at(-1).initialDelayMs, 360);
+
+  // Toggle Edge boost checkbox via change event
+  boostInput.checked = false;
+  boostInput.dispatch("change", {});
+  assert.equal(getStickRepeatConfig(storage).edgeBoost, false);
+  assert.equal(changes.at(-1).edgeBoost, false);
+
+  // Reset button restores defaults via click event
+  resetBtn.dispatch("click", {});
+  assert.deepEqual(getStickRepeatConfig(storage), DEFAULT_STICK_REPEAT);
+  assert.deepEqual(changes.at(-1), DEFAULT_STICK_REPEAT);
+  assert.equal(changes.length, 4);
+
+  ctrl.toggle.dispatch("click", {});
+  assert.equal(ctrl.panel.hidden, true);
+  assert.equal(ctrl.wrap.className, "stick-config-wrap");
+});
+
+test("oracle: normalizeStickRepeatConfig falls back to defaults for null and empty string", () => {
+  const cfg = normalizeStickRepeatConfig({
+    baseMs: null,
+    initialDelayMs: "",
+    edgeThreshold: null,
+    edgeMultiplier: "",
+  });
+  assert.deepEqual(cfg, DEFAULT_STICK_REPEAT);
+});
+
+test("oracle: hysteresis band keeps computeRepeatMs synced with data-edge=true and data-speed=Fast", () => {
+  const { win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const seenRates = [];
+  const cfg = {
+    baseMs: 120,
+    initialDelayMs: 240,
+    edgeBoost: true,
+    edgeThreshold: 0.78,
+    edgeMultiplier: 2,
+  };
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    deadzone: 0.22,
+    repeatConfig: cfg,
+    initialDelayMs: () => cfg.initialDelayMs,
+    repeatMs: state => {
+      const ms = computeRepeatMs(state, cfg);
+      seenRates.push({ mag: state.magnitude, edge: state.edge, ms });
+      return ms;
+    },
+    onStep: () => {},
+  });
+  const rect = stick.element.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const r = rect.width / 2;
+
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: cx + r * 0.92, clientY: cy });
+  assert.equal(stick.element.dataset.edge, "true");
+  assert.equal(seenRates.at(-1).edge, true);
+  assert.equal(seenRates.at(-1).ms, 60);
+
+  // Pull back inside hysteresis band [0.66, 0.78): raw=0.78, rescaled=(0.78-0.22)/0.78≈0.718
+  win.dispatch("pointermove", { pointerId: 1, clientX: cx + r * 0.78, clientY: cy });
+  assert.equal(stick.element.dataset.edge, "true");
+  assert.equal(stick.element.dataset.speed, "Fast");
+  win.advance(240);
+  assert.equal(seenRates.at(-1).edge, true);
+  assert.equal(seenRates.at(-1).ms, 60, "hysteresis band must stay at Fast repeat rate (60ms)");
+
+  win.dispatch("pointerup", { pointerId: 1, clientX: cx + r * 0.78, clientY: cy });
+  stick.destroy();
+});
+
 
 
 

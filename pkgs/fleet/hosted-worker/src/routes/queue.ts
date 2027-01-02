@@ -1,34 +1,21 @@
-// Queue door (#12589; design §6): the broker protocol of the one
-// fleet queue over hosted transports — a second, peer front door
-// onto the existing fleet-queue backend, not a second queue. One
-// POST route per broker verb; the response body IS the broker
-// envelope ({ok:true, ...} / {ok:false, exit, error}) at HTTP 200
-// for every verb outcome, exactly as the native broker answers —
-// the envelope is the protocol, and callers branch on it, not on
-// the transport status. Plumbing refusals keep this worker's idiom
-// instead: a malformed body is a named 400, an unconfigured store
-// a 503, before any verb runs.
-//
-// The deliberate divergence (design §6): this door requires
-// authentication and refuses anonymous claims — the router's
-// pipeline has already authenticated the caller before any handler
-// here runs — while the native door keeps its local trust model.
-// Claim provenance is stamped server-side: the caller's
-// credential-resolved binding_id rides in every event detail the
-// engine writes, and an agent caller's lane/session assertions are
-// capped by its credential (design §4.1), like the session door.
-//
-// The fallback-claim protocol (the queue backend is down; an
-// issue's comments carry the claim) is served under
-// /v1/queue/fallback/* over the GitHub comment surface, with the
-// native CLI's result JSON: success at 200, state refusals at 409,
-// usage refusals at 400, transport failures at 502.
+// Queue door (#12589; design §6; P1-5 composite parity): the broker protocol
+// of the one fleet queue over hosted transports — a second, peer front door
+// onto the existing fleet-queue backend, not a second queue. One POST route
+// per broker verb, plus fallback-claim routes and bounded inspection composites
+// (/v1/queue/{history,models,surfaces,placement-load,verify-disposition}).
 
 import type { AuthDeps, CallerContext } from "../auth.ts";
 import { readJsonBody } from "../body.ts";
 import { FailClosed } from "../errors.ts";
-import { NO_DEP_PROBE, type QueueStore } from "../queue-store.ts";
-import { executeQueueVerb, QUEUE_VERBS, type QueueEnv } from "../queue.ts";
+import {
+  buildQueueEnv,
+  raiseActionsExecExtensionAlert,
+  runQueueHistory,
+  runQueueModels,
+  runQueuePlacementLoad,
+  runQueueSurfaces,
+  runQueueVerifyDisposition,
+} from "../queue-composites.ts";
 import {
   fallbackClaim,
   fallbackHeartbeat,
@@ -37,10 +24,10 @@ import {
   type FallbackCtx,
   type FallbackResult,
 } from "../queue-fallback.ts";
+import type { QueueStore } from "../queue-store.ts";
 import type { JsonObject } from "../queue-validate.ts";
+import { executeQueueVerb, QUEUE_VERBS } from "../queue.ts";
 import type { RouteDef } from "../router.ts";
-import { AE_DEFAULT_JWKS_URI, buildExtensionAlertBody } from "../actions-exec.ts";
-import { fetchJwksDefault } from "../jwt.ts";
 
 function storeFrom(deps: AuthDeps): QueueStore {
   if (!deps.queueStore) {
@@ -75,6 +62,14 @@ async function jsonBody(req: Request): Promise<JsonObject> {
   return parsed as JsonObject;
 }
 
+async function optionalJsonBody(req: Request): Promise<Record<string, unknown>> {
+  const contentLength = req.headers.get("content-length");
+  if (contentLength === "0") return {};
+  const text = await req.clone().text();
+  if (text.trim() === "") return {};
+  return jsonBody(req);
+}
+
 /** Agent credentials cap what the caller may assert (design §4.1):
  * a queue request naming a lane or session other than the
  * credential's is refused, never silently rewritten. */
@@ -94,58 +89,16 @@ function assertAgentCeiling(me: CallerContext, body: JsonObject): void {
   }
 }
 
-/** The extension alert raise (#18230): on a successful
- * extend-request the native broker POSTs the alert body to the PM
- * alerts intake, fire-and-forget — a failed raise never fails the
- * verb. This door has no waitUntil seam in its handler shape, so
- * the raise is awaited inside a swallow-everything guard: the
- * envelope the seat gets is the verb's own, whatever the intake
- * does. Unconfigured intake = no raise (the deployment follow-up
- * is recorded on #18230). */
-async function raiseExtensionAlert(deps: AuthDeps, resp: JsonObject): Promise<void> {
-  if (!deps.actionsExecAlerts) return;
-  const body = buildExtensionAlertBody(resp);
-  if (!body) return;
-  try {
-    await fetch(deps.actionsExecAlerts.url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${deps.actionsExecAlerts.token}`,
-      },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    // Fire-and-forget: the raise is telemetry for the human loop;
-    // the verb already answered.
-  }
-}
-
 function verbHandler(verb: string): RouteDef["handler"] {
   return async (req, ctx, deps) => {
     const me = caller(ctx);
     const store = storeFrom(deps);
     const body = await jsonBody(req);
     assertAgentCeiling(me, body);
-    const env: QueueEnv = {
-      nowEpoch: () => Math.floor((deps.now?.() ?? Date.now()) / 1000),
-      depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
-      bindingId: me.bindingId,
-    };
-    if (deps.actionsExecStore) {
-      env.actionsExec = {
-        store: deps.actionsExecStore,
-        env: {
-          nowEpoch: env.nowEpoch,
-          jwksUri: deps.actionsExecJwksUri ?? AE_DEFAULT_JWKS_URI,
-          jwksFetcher: fetchJwksDefault,
-          applyKey: deps.actionsExecApplyKey ?? null,
-        },
-      };
-    }
+    const env = buildQueueEnv(deps, me.bindingId);
     const resp = await executeQueueVerb(store, verb, body, env);
     if (verb === "actions-exec-extend-request" && resp["requested"] === true) {
-      await raiseExtensionAlert(deps, resp);
+      await raiseActionsExecExtensionAlert(deps, resp);
     }
     return json(resp);
   };
@@ -180,6 +133,52 @@ export const routes: RouteDef[] = [
     door: "queue",
     handler: verbHandler(verb),
   })),
+  {
+    method: "POST",
+    path: "/v1/queue/history",
+    door: "queue",
+    handler: async (req, ctx, deps) => {
+      caller(ctx);
+      return json(await runQueueHistory(storeFrom(deps), await jsonBody(req)));
+    },
+  },
+  {
+    method: "POST",
+    path: "/v1/queue/models",
+    door: "queue",
+    handler: async (req, ctx, deps) => {
+      caller(ctx);
+      return json(await runQueueModels(storeFrom(deps), deps, await optionalJsonBody(req)));
+    },
+  },
+  {
+    method: "POST",
+    path: "/v1/queue/surfaces",
+    door: "queue",
+    handler: async (_req, ctx, deps) => {
+      caller(ctx);
+      const nowEpoch = () => Math.floor((deps.now?.() ?? Date.now()) / 1000);
+      return json(await runQueueSurfaces(storeFrom(deps), nowEpoch));
+    },
+  },
+  {
+    method: "POST",
+    path: "/v1/queue/placement-load",
+    door: "queue",
+    handler: async (req, ctx, deps) => {
+      caller(ctx);
+      return json(await runQueuePlacementLoad(storeFrom(deps), deps, await optionalJsonBody(req)));
+    },
+  },
+  {
+    method: "POST",
+    path: "/v1/queue/verify-disposition",
+    door: "queue",
+    handler: async (req, ctx, deps) => {
+      caller(ctx);
+      return json(await runQueueVerifyDisposition(storeFrom(deps), await jsonBody(req)));
+    },
+  },
   {
     method: "POST",
     path: "/v1/queue/fallback/status",

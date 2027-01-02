@@ -208,13 +208,13 @@ resource "cloudflare_ruleset" "com_redirects" {
 resource "cloudflare_zone_setting" "com_always_use_https" {
   zone_id    = cloudflare_zone.developing_today_com.id
   setting_id = "always_use_https"
-  value      = "off"
+  value      = "on"
 }
 
 resource "cloudflare_zone_setting" "com_automatic_https_rewrites" {
   zone_id    = cloudflare_zone.developing_today_com.id
   setting_id = "automatic_https_rewrites"
-  value      = "off"
+  value      = "on"
 }
 
 resource "cloudflare_zone_setting" "com_ssl" {

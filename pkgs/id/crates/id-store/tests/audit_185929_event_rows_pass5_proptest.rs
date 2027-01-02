@@ -82,7 +82,9 @@ impl RowRead for StubTx {
             Some(k) => self
                 .kv
                 .range::<[u8], _>((Bound::Excluded(k), Bound::Unbounded)),
-            None => self.kv.range::<[u8], _>((Bound::Unbounded, Bound::Unbounded)),
+            None => self
+                .kv
+                .range::<[u8], _>((Bound::Unbounded, Bound::Unbounded)),
         };
         Ok(range
             .take(limit)

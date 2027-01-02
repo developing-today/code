@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 264, 2027-01-02T05:14:11Z, model: Gemini [generic]):
+//! Pure Rust host-side integration test covering `id_sync::receive_budget`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Integration tests for `id_sync::receive_budget` (Refs #5800).
 
 use id_caps::revocation_freshness::FreshnessRefusal;

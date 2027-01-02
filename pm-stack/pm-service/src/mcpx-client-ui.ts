@@ -104,6 +104,12 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "pools:write": "Create/delete host pools and manage pool membership",
   "agents:read": "List coding agent models, sessions, and messages on hosts or pools",
   "agents:run": "Run, prompt, and interrupt coding agent sessions on hosts or pools",
+  "ai:rerank": "Rerank documents by relevance through the AI router pools",
+  "ai:embed": "Embed text through the AI router pools",
+  "ai:decision": "Run decision/classification calls through the AI router pools",
+  "ai:batch": "Submit and retrieve batched AI router work",
+  "ai:usage": "Read AI router usage, pool state, providers, queries, and events",
+  "ai:admin": "Change AI router pool modes and favor ratios",
 };
 
 const PRIVATE_SCOPES_JSON = JSON.stringify(
@@ -117,6 +123,7 @@ const html = (nonce: string): string => `<!doctype html>
 <title>PM Stack · MCPX clients</title>
 <style nonce="${nonce}">
 :root{color-scheme:light dark;--bg:canvas;--fg:canvastext;--card:#8881;--line:#8884;--accent:#2563eb;--accent-fg:#fff;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--pill:#8882}
+[hidden]{display:none!important}
 body{font:1rem system-ui,-apple-system,sans-serif;margin:1.5rem auto;max-width:72rem;padding:0 1rem;line-height:1.45;background:var(--bg);color:var(--fg)}
 h1,h2,h3{line-height:1.2;margin-top:0}
 nav{display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;padding-bottom:.75rem;border-bottom:1px solid var(--line)}
@@ -170,19 +177,32 @@ button[disabled]{opacity:.55;cursor:wait}
 details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;margin:.6rem 0;background:var(--bg)}
 .between{justify-content:space-between}
 .align-end{align-items:end}
+.clickable{cursor:pointer}
 .mt-1{margin-top:1rem}
 .mt-085{margin-top:.85rem}
 .mt-075{margin-top:.75rem}
 .mt-065{margin-top:.65rem}
 .mt-05{margin-top:.5rem}
+.mt-035{margin-top:.35rem}
 .mb-035{margin-bottom:.35rem}
 .m-0{margin:0}
 .pb-06{padding-bottom:.6rem}
 .my-boot{margin:.25rem 0 .4rem}
+.host-config-box{border:1px solid var(--line);border-radius:8px;padding:.8rem;background:var(--bg)}
+.check-inline{display:flex;gap:.5rem;align-items:center;cursor:pointer;margin:.35rem 0}
+.linked-hosts{margin-top:.5rem;padding:.5rem .65rem;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:.86rem}
+.linked-host-item{padding:.3rem 0;border-bottom:1px dashed var(--line)}
+.linked-host-item:last-child{border-bottom:0}
+.host-editor-details{margin-top:.45rem;font-size:.88rem}
+.qr-modal{border:2px solid var(--accent);background:var(--card)}
+.qr-video{width:100%;max-width:28rem;border-radius:8px;border:1px solid var(--line);margin-top:.5rem;display:block}
 </style>
 <main>
 <nav aria-label="PM navigation">
   <a href="/console/#more">PM Console</a>
+  <a href="/settings/hosts">Hosts</a>
+  <a href="/settings/pools">Pools</a>
+  <a href="/settings/enroll">Enroll</a>
   <a href="/agent-credentials">Agent logins</a>
   <a href="#clients-section">Private clients</a>
   <a href="#client-editor">Create / edit client</a>
@@ -190,9 +210,21 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
   <a href="#oidc-section">OIDC grants</a>
   <a href="#agent-section">Tenant logins</a>
 </nav>
-<h1>MCPX clients</h1>
+<div class="row between">
+  <h1>MCPX clients</h1>
+  <button id="scan-qr-btn" type="button">Scan QR with camera</button>
+</div>
 <p class="quiet">Every kind of MCPX client in one place: private M2M clients with selectable scopes and tool rules, one-time bootstrap codes for connecting a new agent, and tenant-scoped agent logins. Creating a credential here does not enable an MCPX route by itself.</p>
 <p id="status" role="status" aria-live="polite"></p>
+
+<section id="qr-modal" class="card qr-modal" hidden aria-labelledby="qr-modal-title">
+  <div class="row between">
+    <h2 id="qr-modal-title">Scan enrollment QR code</h2>
+    <button id="stop-qr-btn" type="button">Close scanner</button>
+  </div>
+  <p id="qr-status" class="quiet" role="status" aria-live="polite">Point the camera at a same-origin enrollment QR code.</p>
+  <video id="qr-video" class="qr-video" autoplay playsinline muted></video>
+</section>
 
 <section id="one-time" class="card" hidden aria-labelledby="secret-title">
   <h2 id="secret-title">Copy this credential now</h2>
@@ -286,6 +318,30 @@ details{border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;marg
       <textarea id="aliases" rows="12" maxlength="131072" spellcheck="false"></textarea>
       <p class="quiet"><code>fixed</code> locks a value, <code>default</code> fills a missing value, <code>one_of</code> limits choices, and <code>forward</code> allows the caller to supply it. Omitted arguments are denied.</p>
     </details>
+
+    <div id="host-config-section" class="host-config-box mt-075">
+      <h3 class="mb-035">3. Host enrollment settings (optional)</h3>
+      <label class="check-inline">
+        <input id="host-allow" type="checkbox">
+        <span><strong>Allow as host</strong> — permit this client to check in as a managed host</span>
+      </label>
+      <p class="quiet mt-05 mb-035">Expected host capabilities (select canonical capabilities and/or add custom CSV):</p>
+      <div id="host-cap-list" class="scope-grid"></div>
+      <div class="grid mt-05">
+        <div>
+          <label for="host-expected-caps"><strong>Custom expected capabilities (comma separated)</strong></label>
+          <input id="host-expected-caps" autocomplete="off" placeholder="e.g. gpu, docker">
+        </div>
+        <div>
+          <label for="host-auto-pools"><strong>Auto-enroll pools (comma separated)</strong></label>
+          <input id="host-auto-pools" autocomplete="off" placeholder="e.g. builders, workstations">
+        </div>
+      </div>
+      <label class="check-inline">
+        <input id="host-disallow-extra" type="checkbox">
+        <span><strong>Disallow additional capabilities</strong> — flag unexpected capabilities on check-in</span>
+      </label>
+    </div>
 
     <div class="grid mt-075 align-end">
       <div>
@@ -510,11 +566,24 @@ const presets = {
   },
 };
 
+const HOST_CANONICAL_CAPABILITIES = [
+  "desktop_commander",
+  "opencode",
+  "openchamber",
+  "mcpx_bridge",
+  "builds",
+  "queue_worker",
+  "shell",
+  "relay",
+];
+
 let editing = null, auditId = null, auditBefore = null, cursor = null, busy = false;
 let policyCustomScopes = [];
 let bootCustomScopes = [];
 let toolControls = {};
 let rawDirty = false;
+let linkedHostsByClient = new Map();
+let qrStream = null, qrScanTimer = null;
 
 const date = seconds => new Date(seconds * 1000).toLocaleString();
 const notice = (text, isError = false) => {
@@ -529,7 +598,63 @@ const make = (tag, text, cls) => {
   if (cls) n.className = cls;
   return n;
 };
-function hideSecret() { el("secret").textContent = ""; el("one-time").hidden = true; }
+function stopQrCamera() {
+  if (qrScanTimer) { clearInterval(qrScanTimer); qrScanTimer = null; }
+  if (qrStream) { for (const t of qrStream.getTracks()) t.stop(); qrStream = null; }
+  const vid = el("qr-video");
+  if (vid) vid.srcObject = null;
+  const modal = el("qr-modal");
+  if (modal) modal.hidden = true;
+  const qs = el("qr-status");
+  if (qs) qs.textContent = "";
+}
+function resolveSafeQrNavigation(raw) {
+  const rawStr = String(raw || "");
+  if (/[\\u0000-\\u001f\\u007f]/.test(rawStr)) return null;
+  const text = rawStr.trim();
+  if (!text) return null;
+  let parsed;
+  try {
+    parsed = new URL(text, location.origin);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.origin === location.origin &&
+    (parsed.pathname === "/settings/enroll" ||
+      (parsed.pathname.startsWith("/e/") && /^\\/e\\/[A-Za-z0-9][A-Za-z0-9-]{1,47}$/.test(parsed.pathname)))
+  ) {
+    return parsed.pathname + parsed.search;
+  }
+  return null;
+}
+function deriveBootstrapCapabilities(scopeList) {
+  const caps = [];
+  if (scopeList.some(s => s.startsWith("fleet:"))) caps.push("fleet.*");
+  if (scopeList.includes("git:replica:read")) caps.push("git.replica.*");
+  if (scopeList.some(s => s.startsWith("atlas:"))) caps.push("atlas.*");
+  if (scopeList.some(s => s.startsWith("cf:"))) caps.push("cf.*");
+  if (scopeList.some(s => s.startsWith("turso:"))) caps.push("turso.*");
+  if (scopeList.some(s => s.startsWith("launchpad:") && s !== "launchpad:catalog:read")) caps.push("launchpad.*");
+  if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
+  if (scopeList.some(s => s.startsWith("id:") && s !== "id:nav:read")) caps.push("id.*");
+  if (scopeList.includes("id:nav:read")) caps.push("id.nav");
+  if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
+  if (scopeList.some(s => s.startsWith("hosts:"))) caps.push("host.*");
+  if (scopeList.some(s => s.startsWith("pools:"))) caps.push("pool.*");
+  if (scopeList.some(s => s.startsWith("agents:"))) caps.push("agent.*");
+  if (scopeList.some(s => s.startsWith("pm:"))) caps.push("pm.*");
+  return caps;
+}
+function hideSecret() {
+  stopQrCamera();
+  el("secret").textContent = "";
+  el("one-time").hidden = true;
+  const rb = el("review-body");
+  if (rb) rb.replaceChildren();
+  const cr = el("client-review");
+  if (cr) cr.hidden = true;
+}
 function showSecret(record) {
   el("secret").textContent = "Client ID: " + record.client.clientId + "\\nClient secret: " + record.secret;
   el("one-time").hidden = false;
@@ -629,8 +754,7 @@ function buildToolCards() {
   toolControls = {};
   for (const def of CATALOG_TOOLS) {
     const card = make("div", null, "tool-card");
-    const head = make("label", null, "row");
-    head.style.cursor = "pointer";
+    const head = make("label", null, "row clickable");
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.addEventListener("change", () => {
@@ -849,6 +973,24 @@ function showReview(client) {
     idMeta.append(make("span", "ID Graph ID: "), make("code", client.identity.id_graph_id));
     box.append(idMeta);
   }
+  if (client.hostConfig) {
+    const hc = client.hostConfig;
+    const hcLine = make("p", null, "quiet");
+    hcLine.textContent =
+      "Host config: " +
+      (hc.allowAsHost ? "Allow as host" : "Host disabled") +
+      " · expected: " +
+      ((hc.expectedCapabilities || []).join(", ") || "none") +
+      " · disallow extra: " +
+      (hc.disallowExtraCapabilities ? "yes" : "no") +
+      " · auto-pools: " +
+      ((hc.autoPools || []).join(", ") || "none");
+    box.append(hcLine);
+  }
+  const reviewHosts = linkedHostsByClient.get(client.clientId) || [];
+  if (reviewHosts.length) {
+    box.append(renderLinkedHostsPanel(reviewHosts, false));
+  }
   const scopeWrap = make("div", null, "badges");
   for (const s of client.policy.scopes) scopeWrap.append(make("span", s, "badge"));
   box.append(make("p", "Scopes:", "quiet"), scopeWrap);
@@ -879,6 +1021,152 @@ function showReview(client) {
   el("client-review").scrollIntoView({ behavior: "smooth" });
 }
 
+function buildHostCapCheckboxes() {
+  const box = el("host-cap-list");
+  box.replaceChildren();
+  for (const cap of HOST_CANONICAL_CAPABILITIES) {
+    const label = make("label", null, "check-card");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = cap;
+    cb.id = "hc-" + cap;
+    const info = make("span");
+    info.append(make("span", cap, "check-title"));
+    label.append(cb, info);
+    box.append(label);
+  }
+}
+
+function readFormHostConfig() {
+  const allowAsHost = el("host-allow").checked;
+  const disallowExtraCapabilities = el("host-disallow-extra").checked;
+  const checkedCaps = Array.from(el("host-cap-list").querySelectorAll("input[type=checkbox]:checked")).map(cb => cb.value);
+  const customCaps = el("host-expected-caps").value.split(",").map(x => x.trim()).filter(Boolean);
+  const expectedCapabilities = Array.from(new Set([...checkedCaps, ...customCaps]));
+  const autoPools = Array.from(new Set(el("host-auto-pools").value.split(",").map(x => x.trim()).filter(Boolean)));
+  if (!allowAsHost && !expectedCapabilities.length && !disallowExtraCapabilities && !autoPools.length) {
+    return undefined;
+  }
+  return { allowAsHost, expectedCapabilities, disallowExtraCapabilities, autoPools };
+}
+
+function applyFormHostConfig(hc) {
+  const cfg = hc || null;
+  el("host-allow").checked = Boolean(cfg && cfg.allowAsHost);
+  el("host-disallow-extra").checked = Boolean(cfg && cfg.disallowExtraCapabilities);
+  const expected = Array.isArray(cfg && cfg.expectedCapabilities) ? cfg.expectedCapabilities : [];
+  const canonicalSet = new Set(HOST_CANONICAL_CAPABILITIES);
+  const wantedSet = new Set(expected);
+  for (const cb of el("host-cap-list").querySelectorAll("input[type=checkbox]")) {
+    cb.checked = wantedSet.has(cb.value);
+  }
+  el("host-expected-caps").value = expected.filter(c => !canonicalSet.has(c)).join(", ");
+  el("host-auto-pools").value = Array.isArray(cfg && cfg.autoPools) ? cfg.autoPools.join(", ") : "";
+}
+
+function renderLinkedHostsPanel(hosts, showEmptyHint) {
+  const box = make("div", null, "linked-hosts");
+  const head = make("div", null, "row between");
+  head.append(make("strong", "Linked hosts (" + hosts.length + ")"));
+  const link = make("a", "Manage in Hosts");
+  link.setAttribute("href", "/settings/hosts");
+  head.append(link);
+  box.append(head);
+  if (!hosts.length && showEmptyHint) {
+    box.append(make("div", "No host instances checked in for this client yet.", "quiet"));
+    return box;
+  }
+  for (const h of hosts) {
+    const item = make("div", null, "linked-host-item");
+    const row = make("div", null, "row");
+    row.append(
+      make("strong", h.display_name || h.hostname || h.host_id),
+      make("span", h.status || "unknown", "status-pill " + (h.status === "online" ? "status-active" : h.status === "degraded" || h.status === "draining" ? "status-expired" : "status-revoked")),
+      make("span", h.last_seen_at ? ("last seen " + h.last_seen_at) : "never seen", "quiet"),
+    );
+    item.append(row);
+    for (const w of (h.warnings || [])) {
+      const warn = make("div", (w.capability ? ("[" + w.capability + "] ") : "") + (w.message || w.code || "Capability warning"), "warn-banner");
+      warn.setAttribute("role", "alert");
+      item.append(warn);
+    }
+    box.append(item);
+  }
+  return box;
+}
+
+function buildInlineHostSettingsEditor(c) {
+  const details = make("details", null, "host-editor-details");
+  details.append(make("summary", "Host settings"));
+  const hc = c.hostConfig || { allowAsHost: false, expectedCapabilities: [], disallowExtraCapabilities: false, autoPools: [] };
+
+  const allowLabel = make("label", null, "check-inline");
+  const allowCb = document.createElement("input");
+  allowCb.type = "checkbox";
+  allowCb.checked = Boolean(hc.allowAsHost);
+  allowLabel.append(allowCb, make("span", "Allow as host"));
+
+  const capsInput = document.createElement("input");
+  capsInput.value = (hc.expectedCapabilities || []).join(", ");
+  capsInput.placeholder = "Expected capabilities (csv)";
+
+  const disallowLabel = make("label", null, "check-inline");
+  const disallowCb = document.createElement("input");
+  disallowCb.type = "checkbox";
+  disallowCb.checked = Boolean(hc.disallowExtraCapabilities);
+  disallowLabel.append(disallowCb, make("span", "Disallow additional capabilities"));
+
+  const poolsInput = document.createElement("input");
+  poolsInput.value = (hc.autoPools || []).join(", ");
+  poolsInput.placeholder = "Auto-enroll pools (csv)";
+
+  const saveBtn = button("Save host settings", async () => {
+    const payload = {
+      allowAsHost: allowCb.checked,
+      expectedCapabilities: capsInput.value.split(",").map(x => x.trim()).filter(Boolean),
+      disallowExtraCapabilities: disallowCb.checked,
+      autoPools: poolsInput.value.split(",").map(x => x.trim()).filter(Boolean),
+    };
+    await request("/" + encodeURIComponent(c.clientId) + "/host-config", "PUT", payload);
+    notice("Host settings saved for " + c.clientId + ".");
+    await clients();
+  }, "primary");
+
+  details.append(
+    allowLabel,
+    make("label", "Expected capabilities (csv)", "quiet"),
+    capsInput,
+    disallowLabel,
+    make("label", "Auto-enroll pools (csv)", "quiet"),
+    poolsInput,
+    saveBtn,
+  );
+  return details;
+}
+
+async function fetchLinkedHostsByClient() {
+  const map = new Map();
+  try {
+    const res = await fetch("/api/hosts", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "x-pm-mcpx-admin": "1" },
+    });
+    if (!res.ok) return map;
+    const data = await res.json().catch(() => ({}));
+    for (const h of (data.hosts || [])) {
+      if (h && typeof h.client_id === "string" && h.client_id) {
+        const list = map.get(h.client_id) || [];
+        list.push(h);
+        map.set(h.client_id, list);
+      }
+    }
+  } catch {
+    // Hosts backend is optional for client management; keep clients working on 403/503/network error.
+  }
+  return map;
+}
+
 function edit(client) {
   editing = client;
   rawDirty = false;
@@ -903,6 +1191,7 @@ function edit(client) {
     rawDirty = true;
     el("advanced-policy").open = true;
   }
+  applyFormHostConfig(client ? client.hostConfig : null);
   renderCustomPills("policy-custom-pills", policyCustomScopes, scope => {
     policyCustomScopes = policyCustomScopes.filter(x => x !== scope);
     syncPolicyFromBuilder();
@@ -915,8 +1204,15 @@ function edit(client) {
 }
 
 async function clients(next = false) {
-  const data = await request(next && cursor ? "?after=" + encodeURIComponent(cursor) : "");
-  if (!next) el("clients").replaceChildren();
+  let data;
+  if (!next) {
+    const [clientData, hostMap] = await Promise.all([request(""), fetchLinkedHostsByClient()]);
+    data = clientData;
+    linkedHostsByClient = hostMap;
+    el("clients").replaceChildren();
+  } else {
+    data = await request(cursor ? "?after=" + encodeURIComponent(cursor) : "");
+  }
   const now = Date.now() / 1000;
   if (!next && (!data.clients || !data.clients.length)) {
     const empty = document.createElement("tr");
@@ -932,6 +1228,26 @@ async function clients(next = false) {
     if (c.identity && c.identity.id_graph_id) {
       nameCell.append(document.createElement("br"), make("span", "ID: " + c.identity.id_graph_id, "quiet"));
     }
+    const hc = c.hostConfig;
+    if (hc && (hc.allowAsHost || (hc.expectedCapabilities && hc.expectedCapabilities.length) || hc.disallowExtraCapabilities || (hc.autoPools && hc.autoPools.length))) {
+      const hcBadges = make("div", null, "badges mt-035");
+      hcBadges.append(make("span", hc.allowAsHost ? "Host enabled" : "Host disabled", "badge"));
+      if (hc.expectedCapabilities && hc.expectedCapabilities.length) {
+        hcBadges.append(make("span", "Caps: " + hc.expectedCapabilities.join(","), "badge"));
+      }
+      if (hc.disallowExtraCapabilities) {
+        hcBadges.append(make("span", "Disallow extra", "badge"));
+      }
+      if (hc.autoPools && hc.autoPools.length) {
+        hcBadges.append(make("span", "Pools: " + hc.autoPools.join(","), "badge"));
+      }
+      nameCell.append(hcBadges);
+    }
+    const matchedHosts = linkedHostsByClient.get(c.clientId) || [];
+    if (matchedHosts.length || (hc && hc.allowAsHost)) {
+      nameCell.append(renderLinkedHostsPanel(matchedHosts, Boolean(hc && hc.allowAsHost)));
+    }
+    nameCell.append(buildInlineHostSettingsEditor(c));
 
     const statusTd = cell(row);
     const label = c.revokedAt !== null ? "Revoked" : c.expiresAt <= now ? "Expired" : "Active";
@@ -1014,6 +1330,48 @@ buildScopeCards("policy-scope-list", PRIVATE_SCOPES, "ps", (event) => {
 });
 buildScopeCards("boot-scope-list", ALL_MCPX_SCOPES, "bs", () => syncBootstrapFromBuilder());
 buildToolCards();
+buildHostCapCheckboxes();
+
+el("scan-qr-btn").addEventListener("click", async () => {
+  const modal = el("qr-modal");
+  const qs = el("qr-status");
+  const videoEl = el("qr-video");
+  modal.hidden = false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    qs.textContent = "Camera unavailable in this browser; open /settings/enroll to enter a code manually.";
+    return;
+  }
+  try {
+    stopQrCamera();
+    modal.hidden = false;
+    qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    videoEl.srcObject = qrStream;
+    if ("BarcodeDetector" in window) {
+      qs.textContent = "Scanning for enrollment QR code…";
+      const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+      qrScanTimer = setInterval(async () => {
+        try {
+          const codes = await detector.detect(videoEl);
+          if (codes && codes.length) {
+            const raw = String(codes[0].rawValue || "");
+            const target = resolveSafeQrNavigation(raw);
+            stopQrCamera();
+            if (target) {
+              location.assign(target);
+            } else {
+              notice("Blocked untrusted QR target: only same-origin /settings/enroll or /e/... URLs are allowed.");
+            }
+          }
+        } catch {}
+      }, 400);
+    } else {
+      qs.textContent = "Camera open. Live QR decoding requires BarcodeDetector; open /settings/enroll to enter codes manually.";
+    }
+  } catch (err) {
+    qs.textContent = "Could not open camera: " + (err instanceof Error ? err.message : "permission denied");
+  }
+});
+el("stop-qr-btn").addEventListener("click", stopQrCamera);
 
 el("policy-add-scope").addEventListener("click", () => {
   const val = el("policy-custom-scope").value.trim();
@@ -1104,23 +1462,7 @@ el("bootstrap-form").addEventListener("submit", event => {
     if (scope) {
       payload.scope = scope;
       const scopeList = scope.split(/\\s+/).filter(Boolean);
-      const caps = [];
-      if (scopeList.some(s => s.startsWith("fleet:"))) caps.push("fleet.*");
-      if (scopeList.includes("git:replica:read")) caps.push("git.replica.*");
-      if (scopeList.some(s => s.startsWith("atlas:"))) caps.push("atlas.*");
-      if (scopeList.some(s => s.startsWith("cf:"))) caps.push("cf.*");
-      if (scopeList.some(s => s.startsWith("turso:"))) caps.push("turso.*");
-      if (scopeList.some(s => s.startsWith("launchpad:"))) caps.push("launchpad.*");
-      // mcpx requires the exact tool paired with these scopes; a namespace
-      // wildcard alone is rejected as a mismatched grant (#36257).
-      if (scopeList.includes("launchpad:catalog:read")) caps.push("launchpad.catalog.search");
-      if (scopeList.some(s => s.startsWith("id:"))) caps.push("id.*");
-      if (scopeList.includes("id:nav:read")) caps.push("id.nav");
-      if (scopeList.some(s => s.startsWith("hosts:"))) caps.push("host.*");
-      if (scopeList.some(s => s.startsWith("pools:"))) caps.push("pool.*");
-      if (scopeList.some(s => s.startsWith("agents:"))) caps.push("agent.*");
-      if (scopeList.some(s => s.startsWith("pm:"))) caps.push("pm.*");
-      if (scopeList.includes("mcpx")) caps.push("mcpx:bridge:*");
+      const caps = deriveBootstrapCapabilities(scopeList);
       if (caps.length) payload.capabilities = caps;
     }
     const repos = el("boot-repos").value.split(",").map(x => x.trim()).filter(Boolean);
@@ -1144,13 +1486,19 @@ el("policy-form").addEventListener("submit", event => {
     catch { el("advanced-policy").open = true; el("aliases").focus(); throw new Error("The tool list under Advanced is not valid JSON. Fix it or pick a template — nothing was created."); }
     if (!Array.isArray(aliases) || !aliases.length) throw new Error("Pick at least one allowed tool in step 2 first — nothing was created.");
     const policy = { name: el("name").value, scopes, aliases };
+    const hostConfig = readFormHostConfig();
     if (editing) {
-      await request("/" + editing.clientId,"PATCH",{revision:editing.revision,policy});
+      const patchBody = { revision: editing.revision, policy };
+      if (hostConfig !== undefined) patchBody.hostConfig = hostConfig;
+      else if (editing.hostConfig) patchBody.hostConfig = { allowAsHost: false, expectedCapabilities: [], disallowExtraCapabilities: false, autoPools: [] };
+      await request("/" + editing.clientId, "PATCH", patchBody);
       notice("Policy updated. Previous grants no longer match.");
     } else {
       const days = Number(el("expiry").value);
       if (days > 30 && !confirm("Warning: creating a client with a " + days + "-day lifetime (>30 days) increases exposure if the secret leaks. Continue?")) return;
-      const created = await request("","POST",{policy,ttlSeconds:days*86400});
+      const createBody = { policy, ttlSeconds: days * 86400 };
+      if (hostConfig !== undefined) createBody.hostConfig = hostConfig;
+      const created = await request("", "POST", createBody);
       showSecret(created);
     }
     edit(null); await clients();
@@ -1388,7 +1736,7 @@ export function renderMcpxClientPage(
       nonce +
       "'; style-src 'nonce-" +
       nonce +
-      "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "'; media-src 'self' mediastream:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   );
   return new Response(html(nonce), { headers });
 }

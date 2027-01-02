@@ -1,11 +1,11 @@
 # ID Docs Drift Audit — Slice 27: Research Part 7 (Media, Messaging, Operations, Platform Composition, Platforms)
 
-- **Snapshot commit**: `298e6c86d3f3092a8ad3cbe56163f7a7be41e173` (prior snapshot `b0d0a6e4e58ab03e6ba151d0f337c8207fb5d276`)
-- **Generated (UTC)**: `2027-01-01T18:42:00Z` (prior `2027-01-01T13:19:00Z`)
+- **Snapshot commit**: `ea24b05fad95e692669a22507f349934cbcc8c7c` (prior snapshot `37942e92da6e59f5c97718506af173dcdd4568a2`)
+- **Generated (UTC)**: `2027-01-02T16:42:00Z` (prior `2027-01-02T11:18:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`298e6c86d3f3`, 2027-01-01 UTC):** Re-audited statically against `298e6c86d3f3092a8ad3cbe56163f7a7be41e173` (`compiled_by_producer: false`). All cited files and code line anchors (`RS7-02`–`RS7-05`) continue to **hold**: `ChainedRelayProtocol` (`RS7-02`) at `pkgs/id/crates/id-cli/src/commands/serve.rs:1777`, `pub mod envelope_outbox` (`RS7-03`) at `pkgs/id/src/lib.rs:303`, the three `id-platform-*` workspace members (`RS7-04`) at `pkgs/id/Cargo.toml:53-55` (`:83-85` in `default-members`), and `platform_declaration.rs` / `preflight.rs` (`RS7-05`). Reconciled `RS7-04` doc anchor to `research-platform-composition.md:20,27,126` and noted that `research-platforms.md:5` now carries the `#32083` terminology update rather than naming `#18876`/`#18877` directly.
+> **Status update (`ea24b05fad95`, 2027-01-02T16:42:00Z):** Re-audited statically against `ea24b05fad95e692669a22507f349934cbcc8c7c` (`compiled_by_producer: false`). All cited files and code line anchors (`RS7-02`–`RS7-05`) continue to **hold**: `ChainedRelayProtocol` (`RS7-02`) at `pkgs/id/crates/id-cli/src/commands/serve.rs:1777`, `pub mod envelope_outbox` (`RS7-03`) at `pkgs/id/src/lib.rs:303`, `Boundaries` at `server_config/boundaries.rs:79`, the three `id-platform-*` workspace members (`RS7-04`) at `pkgs/id/Cargo.toml:53-55` (`:83-85` in `default-members`), and `platform_declaration.rs` / `preflight.rs` (`RS7-05`). Reconciled Surface 4 parity (`doc/fleet-schedule-registry.md`, `1071` lines, heading at `L792`): `105/106` top-level `on.schedule` workflows registered across `202` workflows (`.github/workflows/tofu-cloudflare.yml` unregistered), `.github/workflows/pm-scheduled.yml` triggers (`workflow_call` at `L24`, `workflow_dispatch` at `L41`), and `id-mark-assets.yml` registry anchor (`L911`, previously `L874`).
 
 ## Coverage Statement
 
@@ -35,5 +35,5 @@ test -f pkgs/id/crates/id-caps/src/composition_purity.rs && test -f pkgs/id/crat
 
 ## Fleet Schedule Governance Cross-Reference
 
-- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules re-verified at `b0d0a6e4e58a`: `98/98` scheduled workflows registered across `193` workflows with `0` unregistered; `.github/workflows/pm-scheduled.yml` is a `workflow_call`-only reusable runner, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is now registered).
-- **Scheduled drift and docs verification workflows:** [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`17 7 * * *` UTC).
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../fleet-schedule-registry.md) (Surface 4 GitHub Actions schedules at `L792`, `1071` lines, re-verified at `ea24b05fad95`: `105/106` top-level `on.schedule` workflows registered across `202` `.github/workflows/*.yml` files, with `.github/workflows/tofu-cloudflare.yml` unregistered; [`.github/workflows/pm-scheduled.yml`](../../../.github/workflows/pm-scheduled.yml) declares `workflow_call` at line `24` and `workflow_dispatch` at line `41`, and [`.github/workflows/id-mark-assets.yml`](../../../.github/workflows/id-mark-assets.yml) is registered at line `911`, previously `874`).
+- **Scheduled drift and docs verification workflows:** [`.github/workflows/drift-census.yml`](../../../.github/workflows/drift-census.yml) (`17 8 * * *` UTC and `workflow_dispatch`) and [`.github/workflows/code-book-docs.yml`](../../../.github/workflows/code-book-docs.yml) (`push` to `main`, `17 7 * * *` UTC, and `workflow_dispatch`).

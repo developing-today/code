@@ -66,6 +66,7 @@ fn root_request(algorithms: Vec<AlgorithmId>) -> RootCreateRequest {
         cross_signing: CrossSigningMode::Both,
         not_before: ts(NB),
         not_after: ts("2046-01-01T00:00:00Z"),
+        cross_not_after: None,
         allow_legacy_root_strength: false,
         private_store: None,
     }
@@ -880,4 +881,246 @@ fn signed_crl_contains_revoked_leaf_and_verifies() {
     .unwrap();
     assert!(!report.valid);
     assert!(report.checks.iter().any(|c| c.name == "revoked" && !c.ok));
+}
+
+#[test]
+fn final_profile_pathlen_and_distribution_urls() {
+    // Oracle: final PKI design 2027-01-02 — roots pathLen absent
+    // (unlimited, no EKU/AIA/CDP ceiling baked into the anchor),
+    // cross-certificates pathLen 2, issuers pathLen 0, and every
+    // non-self-signed cert under a base domain embeds the frozen
+    // AIA/CDP URLs. URL strings appear verbatim in DER (IA5String).
+    let tmp = TempDir::new("final-profile");
+    let root_dir = tmp.path().join("roots");
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.base_domain = Some("example.test".into());
+    let manifest = engine::create_root_set(&req, &root_dir).unwrap();
+    for rec in &manifest.certificates {
+        let pem = std::fs::read_to_string(root_dir.join(&rec.cert_path)).unwrap();
+        match rec.role.as_str() {
+            "root" => {
+                assert_eq!(rec.path_len, None, "root pathLen must be absent");
+                assert!(!pem.contains("pki.example.test"));
+            }
+            "root-cross" => assert_eq!(rec.path_len, Some(2)),
+            other => panic!("unexpected root-set role {other}"),
+        }
+    }
+    let issuer_dir = tmp.path().join("base");
+    let im = engine::create_issuer_set(
+        &issuer_request(&root_dir, vec![(AlgorithmId::P256, "a".into())]),
+        &issuer_dir,
+    )
+    .unwrap();
+    for rec in &im.certificates {
+        assert_eq!(rec.path_len, Some(0), "issuing intermediate pathLen 0");
+    }
+    // DER-level URL check via the published PEM decode in bundle load:
+    // re-issue a leaf and scan its DER for the frozen URLs.
+    let leaf_dir = tmp.path().join("leaf");
+    engine::issue_leaf(
+        &leaf_request(
+            &issuer_dir,
+            "server",
+            "www",
+            None,
+            Some(AlgorithmId::P256),
+            CalendarDuration::days(90),
+        ),
+        &leaf_dir,
+    )
+    .unwrap();
+    let leaf_pem = std::fs::read_to_string(leaf_dir.join("leaf.crt.pem")).unwrap();
+    let der = fleet_cert::bundle::pem_decode_all(&leaf_pem).unwrap()[0]
+        .1
+        .clone();
+    let text = String::from_utf8_lossy(&der);
+    assert!(
+        text.contains("http://pki.example.test/ocsp"),
+        "leaf AIA OCSP"
+    );
+    assert!(
+        text.contains("http://pki.example.test/ca/p256-a-g1.crt"),
+        "leaf AIA caIssuers"
+    );
+    assert!(
+        text.contains("http://pki.example.test/crl/p256-a-g1.crl"),
+        "leaf CDP"
+    );
+}
+
+#[test]
+fn cross_certificates_cap_at_fifteen_years_not_root_expiry() {
+    // Oracle: final PKI design 2027-01-02 (#9163) — self-signed
+    // roots to 2050-07-07, cross-certificates capped at 10–15y.
+    // Regression: cross params cloned the subject root params, so
+    // every cross-certificate inherited the 2050 root expiry.
+    let tmp = TempDir::new("cross-cap");
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2027-01-01T12:00:00Z");
+    req.not_after = ts("2050-07-07T12:00:00Z");
+    let manifest = engine::create_root_set(&req, &tmp.path().join("roots")).unwrap();
+    let roots: Vec<_> = manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root")
+        .collect();
+    let crosses: Vec<_> = manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+        .collect();
+    assert_eq!(roots.len(), 2);
+    assert_eq!(crosses.len(), 2, "classical pair cross-certifies both ways");
+    for rec in &roots {
+        assert_eq!(rec.not_after, ts("2050-07-07T12:00:00Z"));
+        assert_eq!(rec.path_len, None, "root pathLen absent (synthetic)");
+    }
+    for rec in &crosses {
+        assert_eq!(
+            rec.not_after,
+            ts("2042-01-01T12:00:00Z"),
+            "cross expiry is not-before + 15y, never the cloned 2050 root expiry"
+        );
+        assert_eq!(rec.not_before, ts("2027-01-01T12:00:00Z"));
+        assert_eq!(rec.path_len, Some(2));
+    }
+
+    // An explicit in-cap cross expiry is honored exactly.
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2027-01-01T12:00:00Z");
+    req.not_after = ts("2050-07-07T12:00:00Z");
+    req.cross_not_after = Some(ts("2037-07-07T12:00:00Z"));
+    let manifest = engine::create_root_set(&req, &tmp.path().join("roots-explicit")).unwrap();
+    for rec in manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+    {
+        assert_eq!(rec.not_after, ts("2037-07-07T12:00:00Z"));
+    }
+}
+
+#[test]
+fn cross_not_after_past_cap_is_refused_and_short_roots_clamp() {
+    // Oracle: same design cap — an explicit cross expiry past
+    // min(root not-after, not-before + 15y) is a usage error
+    // before any key generation, and a root shorter than 15y caps
+    // its crosses at its own not-after.
+    let tmp = TempDir::new("cross-cap-refuse");
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2027-01-01T12:00:00Z");
+    req.not_after = ts("2050-07-07T12:00:00Z");
+    req.cross_not_after = Some(ts("2050-07-07T12:00:00Z"));
+    let out = tmp.path().join("roots-over-cap");
+    let err = engine::create_root_set(&req, &out).unwrap_err();
+    assert!(
+        err.to_string().contains("cross-certificate cap"),
+        "over-cap cross expiry names the cap: {err}"
+    );
+    assert!(
+        !out.join("manifest.json").exists(),
+        "refused before any bundle is written"
+    );
+
+    let mut req = root_request(vec![AlgorithmId::Ed25519, AlgorithmId::P256]);
+    req.not_before = ts("2026-01-01T00:00:00Z");
+    req.not_after = ts("2036-01-01T00:00:00Z");
+    let manifest = engine::create_root_set(&req, &tmp.path().join("roots-short")).unwrap();
+    for rec in manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+    {
+        assert_eq!(rec.not_after, ts("2036-01-01T00:00:00Z"));
+    }
+}
+
+#[test]
+fn ml_dsa_tier_chain_87_root_65_intermediate_44_leaf() {
+    // Oracle: Drew's ML-DSA tiers 2027-01-02 — 87 root, 65
+    // intermediate, 44 leaf, parent never smaller than child.
+    // Regression: issuer creation required a same-algorithm root,
+    // so the 65 intermediate the sugar derivation selects could
+    // never be issued under the 87 root.
+    let tmp = TempDir::new("mldsa-tiers");
+    let root_dir = tmp.path().join("roots");
+    let manifest = engine::create_root_set(
+        &root_request(vec![AlgorithmId::Ed25519, AlgorithmId::MlDsa87]),
+        &root_dir,
+    )
+    .unwrap();
+    assert_eq!(
+        manifest
+            .certificates
+            .iter()
+            .filter(|r| r.role == "root")
+            .count(),
+        2
+    );
+    let issuer_dir = tmp.path().join("base");
+    let im = engine::create_issuer_set(
+        &issuer_request(
+            &root_dir,
+            vec![
+                (AlgorithmId::MlDsa65, "a".into()),
+                (AlgorithmId::Ed25519, "a".into()),
+            ],
+        ),
+        &issuer_dir,
+    )
+    .unwrap();
+    let pq_primary = im
+        .certificates
+        .iter()
+        .find(|r| r.algorithm == AlgorithmId::MlDsa65 && r.primary)
+        .expect("ML-DSA-65 intermediate primary variant");
+    assert_eq!(
+        pq_primary.signer_algorithm,
+        Some(AlgorithmId::MlDsa87),
+        "the 87 root primary-signs the 65 intermediate"
+    );
+    assert_eq!(pq_primary.path_len, Some(0));
+    assert!(
+        im.certificates.iter().any(|r| {
+            r.algorithm == AlgorithmId::MlDsa65
+                && !r.primary
+                && r.signer_algorithm == Some(AlgorithmId::Ed25519)
+        }),
+        "classical direct cross-variant of the 65 intermediate exists"
+    );
+
+    let leaf_dir = tmp.path().join("leaf-pq");
+    let leaf = engine::issue_leaf(
+        &leaf_request(
+            &issuer_dir,
+            "server",
+            "pq",
+            Some(AlgorithmId::MlDsa44),
+            Some(AlgorithmId::MlDsa65),
+            CalendarDuration::days(90),
+        ),
+        &leaf_dir,
+    )
+    .unwrap();
+    assert_eq!(leaf.certificates[0].algorithm, AlgorithmId::MlDsa44);
+    assert_eq!(
+        leaf.certificates[0].signer_algorithm,
+        Some(AlgorithmId::MlDsa65)
+    );
+    let report = engine::validate_leaf(
+        &load_bundle(&leaf_dir).unwrap(),
+        &[
+            &load_bundle(&issuer_dir).unwrap(),
+            &load_bundle(&root_dir).unwrap(),
+        ],
+        TrustSelection::Pq,
+        ts("2026-02-01T00:00:00Z"),
+    )
+    .unwrap();
+    assert!(
+        report.valid,
+        "87→65→44 path must validate under PQ trust: {:?}",
+        report.checks.iter().filter(|c| !c.ok).collect::<Vec<_>>()
+    );
 }

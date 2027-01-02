@@ -80,7 +80,7 @@ def _check_duplicate_apk_entries(apk):
     for name in apk.namelist():
         relevant = (
             name in ("assets/packaged.json", "assets/cartridge-assets.txt", "assets/try/player/catalog.json")
-            or name.startswith(("assets/try/platforms/", "assets/try/system/", "assets/try/src/", "assets/try/store/"))
+            or name.startswith(("assets/try/community/", "assets/try/platforms/", "assets/try/system/", "assets/try/src/", "assets/try/store/"))
             or (name.startswith("assets/try/player/apps/") and name.endswith("-web.wasm"))
         )
         if not relevant:

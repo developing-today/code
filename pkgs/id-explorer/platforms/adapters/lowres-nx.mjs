@@ -26,6 +26,8 @@ import {
   deepFreeze,
   resolveSingleSystemAdapterDescriptor,
   validateSystemDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 const WIDTH = 160;
@@ -111,7 +113,7 @@ export const LOWRES_NX_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "clean-room-subset",
     guestFormat: "LowRes NX structured BASIC program (.nx)",
     scope:
-      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform.",
+      "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/lowres-nx.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
@@ -1971,6 +1973,8 @@ export function createLowresNxAdapter(options = {}, extraOpts = {}) {
 
   return Object.freeze({
     describe: () => descriptor,
+    getCanonicalBoardId: (cartSlug) => formatCanonicalBoardId(descriptor.systemId, cartSlug),
+    getReplayMetadata: () => createReplayMetadata(descriptor),
     validate,
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};

@@ -55,6 +55,7 @@ on:
       - "pkgs/id/android/launchpad/test_recover_browser.py"
       - "pkgs/id/android/launchpad/verify_offline.py"
       - "pkgs/id/android/launchpad/test_verify_offline.py"
+      - "pkgs/id/android/launchpad/cartridge-assets.txt"
       - "pkgs/id/contract/iroh-relay-ping-hosts.v1.json"
       - "pkgs/id/apps/**"
       # Shared games, app libraries, assets and compiler inputs used by the shards.
@@ -142,6 +143,9 @@ jobs:
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'
+
+      - name: Verify private compact dependency closure before fanout
+        run: python3 pkgs/id/scripts/test_compact_dependency_closure.py
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -309,6 +313,15 @@ jobs:
         with:
           path: pkgs/id-explorer/roc-output
           key: roc-web-wasm-v2-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}
+      # Existing Wasm cache hits remain valid. Receipts are separately
+      # cached and never synthesized for a legacy Wasm-only hit.
+      - name: Restore compiler receipts for this exact cached shard
+        id: receipt-cache
+        if: steps.wasm-cache.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: pkgs/id-explorer/roc-receipt-output
+          key: roc-web-receipt-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}-${{ hashFiles('pkgs/id-explorer/browser_receipt_build.py', 'pkgs/id/scripts/roc_wasm_provenance.py') }}
       - if: steps.wasm-cache.outputs.cache-hit != 'true'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -320,7 +333,32 @@ jobs:
         env:
           # Warn on an app up to twice its size ceiling instead of failing.
           ID_WASM_BUDGET_WARN: "1"
-        run: nix-shell starter-tools.nix --run 'python3 browser_shards.py build ${{ matrix.shard }}'
+        run: nix-shell starter-tools.nix --run 'python3 browser_receipt_build.py ${{ matrix.shard }}'
+      - name: Save receipts from this fresh build
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: pkgs/id-explorer/roc-receipt-output
+          key: roc-web-receipt-v1-shard-${{ matrix.shard }}-${{ steps.shard-hash.outputs.hash }}-${{ hashFiles('pkgs/id-explorer/browser_receipt_build.py', 'pkgs/id/scripts/roc_wasm_provenance.py') }}
+      - name: Stage explicit receipt coverage for every shard
+        working-directory: pkgs/id-explorer
+        env:
+          WASM_HIT: ${{ steps.wasm-cache.outputs.cache-hit }}
+          RECEIPT_HIT: ${{ steps.receipt-cache.outputs.cache-hit }}
+          SHARD: ${{ matrix.shard }}
+          INPUT_HASH: ${{ steps.shard-hash.outputs.hash }}
+        run: |
+          set -euo pipefail
+          state=complete
+          if [[ "$WASM_HIT" == true && "$RECEIPT_HIT" != true ]]; then state=legacy; fi
+          python3 browser_receipt_envelope.py stage --shard "$SHARD" --hash "$INPUT_HASH" --state "$state" --receipts roc-receipt-output --out roc-receipt-artifact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roc-receipts-${{ matrix.shard }}
+          path: pkgs/id-explorer/roc-receipt-artifact
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: roc-web-${{ matrix.shard }}
@@ -339,6 +377,8 @@ jobs:
       contents: read
       attestations: write
       id-token: write
+    outputs:
+      compile-builder-pubkey: ${{ steps.roc-provenance.outputs.compile-builder-pubkey }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -376,6 +416,13 @@ jobs:
         with:
           pattern: roc-web-*
           path: pkgs/id-explorer/roc-inputs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: roc-receipts-*
+          path: pkgs/id-explorer/roc-receipt-inputs
+      - name: Record expected receipt membership from pristine checkout
+        working-directory: pkgs/id-explorer
+        run: python3 browser_receipt_envelope.py expected --out roc-receipt-expected.json
       - name: Build and check browser apps and Seed Germination Planner fixture
         working-directory: pkgs/id-explorer
         run: |
@@ -385,8 +432,10 @@ jobs:
           node -e 'require("node:assert/strict").equal(require("playwright-core/package.json").version, require("./package.json").devDependencies["playwright-core"])'
           # Single nix-shell evaluation for starter build, Chromium browser checks,
           # and Seed Germination Planner fixture (replaces 7 serial nix-shell calls).
-          nix-shell starter-tools.nix --arg browser true --run '
+          nix-shell starter-tools.nix --arg browser true --arg media true --run '
             set -euo pipefail
+            python3 -B ../id/scripts/test_generate_app_media.py -v
+            (cd ../id; source examples/roc-toolchain.sh; bash packages/id-sprites/ensure-gallery.sh; python3 -B scripts/test_check_platform_matrix.py -v)
             ID_BROWSER_SHARDS=1 bash build-starter.sh
             node test/large-guest-replay.mjs
             export CHROME_BIN="$(command -v chromium)"
@@ -411,23 +460,90 @@ jobs:
             PLAYWRIGHT_CORE="$PWD/node_modules/playwright-core/index.mjs" node ../id/scripts/test_roc_kit_web.mjs --seed-germination ../id/apps/seed-germination-planner/dist/seed-germination-planner.html
           '
 
-      - name: Generate Roc app provenance graph operations
+      - name: Generate Roc app provenance graph operations and per-app SBOMs
+        id: roc-provenance
         run: |
           set -euo pipefail
-          python3 pkgs/id/scripts/roc_graph_attach.py \
-            --apps-dir pkgs/id/apps \
+          python3 pkgs/id-explorer/browser_receipt_envelope.py collect \
+            --expected pkgs/id-explorer/roc-receipt-expected.json \
+            --input pkgs/id-explorer/roc-receipt-inputs \
             --wasm-dir pkgs/id-explorer/built/try/player/apps \
-            --out-ops pkgs/id-explorer/built/roc-provenance-graph-ops.json \
+            --out pkgs/id-explorer/roc-verified-receipts
+          key_dir="$RUNNER_TEMP/roc-prov"
+          key_file="$key_dir/ed25519.pem"
+          if [[ "$GITHUB_REF" == "refs/heads/main" && ( "$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ) && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            umask 077
+            mkdir -p "$key_dir"
+            chmod 0700 "$key_dir"
+            oidc_resp="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
+            oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_resp" 2>/dev/null || true)"
+            if [[ -n "$oidc_token" ]]; then
+              lookup_resp="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=roc.provenance-ed25519-private-pem" || true)"
+              found="$(jq -r 'if .found == true then "true" elif .found == false then "false" else "error" end' <<< "$lookup_resp" 2>/dev/null || echo "error")"
+              if [[ "$found" == "true" ]]; then
+                jq -r '.value // empty' <<< "$lookup_resp" > "$key_file"
+                chmod 0600 "$key_file"
+              elif [[ "$found" == "false" ]]; then
+                pub_file="$key_dir/ed25519.pub.pem"
+                sync_payload="$key_dir/sync.json"
+                openssl genpkey -algorithm ED25519 -out "$key_file" >/dev/null 2>&1
+                chmod 0600 "$key_file"
+                openssl pkey -in "$key_file" -pubout -out "$pub_file" >/dev/null 2>&1
+                chmod 0600 "$pub_file"
+                jq -n --rawfile priv "$key_file" --rawfile pub "$pub_file" \
+                  '{entries: [{name: "roc.provenance-ed25519-private-pem", value: $priv}, {name: "roc.provenance-ed25519-public-pem", value: $pub}]}' \
+                  > "$sync_payload"
+                chmod 0600 "$sync_payload"
+                curl -fsS -X POST \
+                  -H "Authorization: Bearer ${oidc_token}" \
+                  -H "Content-Type: application/json" \
+                  --data-binary "@${sync_payload}" \
+                  "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/sync" >/dev/null
+                rm -f "$sync_payload" "$pub_file"
+              fi
+              unset oidc_resp oidc_token lookup_resp found
+            fi
+          fi
+          attach_args=(
+            --apps-dir pkgs/id/apps
+            --wasm-dir pkgs/id-explorer/built/try/player/apps
+            --receipt-dir pkgs/id-explorer/roc-verified-receipts
+            --out-ops pkgs/id-explorer/built/roc-provenance-graph-ops.json
             --out-catalog pkgs/id-explorer/built/packaged-provenance.json
+            --out-sbom-dir pkgs/id-explorer/built/roc-sboms
+          )
+          if [[ -s "$key_file" ]]; then
+            attach_args+=(--ed25519-key-file "$key_file")
+            compile_builder_pubkey="$(node -e '
+              const crypto = require("node:crypto");
+              const fs = require("node:fs");
+              const der = crypto.createPublicKey(fs.readFileSync(process.argv[1])).export({ type: "spki", format: "der" });
+              if (der.length !== 44) process.exit(1);
+              process.stdout.write(der.subarray(12).toString("hex"));
+            ' "$key_file" 2>/dev/null || true)"
+            if [[ "$compile_builder_pubkey" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "compile-builder-pubkey=${compile_builder_pubkey}" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          python3 pkgs/id/scripts/roc_graph_attach.py "${attach_args[@]}"
 
-      - name: Attest and generate SBOM for Roc provenance graph artifact
+      - name: Attest and generate SBOM for Roc provenance graph and per-app SBOM artifacts
         uses: ./.github/actions/attest-and-sbom
         with:
           subject-path: |
             pkgs/id-explorer/built/roc-provenance-graph-ops.json
             pkgs/id-explorer/built/packaged-provenance.json
+            pkgs/id-explorer/built/roc-sboms/*.cdx.json
           sbom-format: cyclonedx-json
           sbom-output-dir: pkgs/id-explorer/built/sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: id-roc-provenance-sbom-${{ github.sha }}
+
+      - name: Shred Roc provenance signing key directory
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/roc-prov"
 
       - name: Share the verified browser assets with both publishers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -644,6 +760,7 @@ jobs:
         env:
           GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
           GOOGLE_ANDROID_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_ANDROID_CLIENT_ID }}
+          COMPILE_BUILDER_PUBLIC_KEY: ${{ needs.apps.outputs.compile-builder-pubkey }}
         run: |
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
@@ -651,12 +768,17 @@ jobs:
           node archive-validators.mjs
           # /version and Cloudflare version metadata feed the running-revision census.
           tag="git-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
+          extra_vars=()
+          if [[ "${COMPILE_BUILDER_PUBLIC_KEY:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            extra_vars+=(--var "COMPILE_BUILDER_PUBLIC_KEY:${COMPILE_BUILDER_PUBLIC_KEY}")
+          fi
           "$wrangler" deploy -c wrangler.launchpad.jsonc \
             --tag "$tag" \
             --message "GitHub Actions release ${GITHUB_SHA}" \
             --var "VERSION:${GITHUB_SHA}" \
             --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
-            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
+            --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}" \
+            "${extra_vars[@]}"
 
       - name: Verify deployed Launchpad revision and app catalog
         if: steps.launchpad.outcome == 'success'
@@ -818,6 +940,47 @@ jobs:
           '
           python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
 
+      - name: Verify live Roc provenance graph ingestion
+        if: steps.launchpad.outcome == 'success'
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            const sha = (process.env.GITHUB_SHA || "").trim();
+            if (!/^[0-9a-f]{40}$/.test(sha)) {
+              console.error(`::error::Invalid GITHUB_SHA for Roc provenance verification: "${sha}"`);
+              process.exit(1);
+            }
+            const endpoint = `https://id-launchpad.developing-today.workers.dev/try/provenance/roc-ops?commit=${sha}`;
+            const delays = [0, 2, 5, 10, 15, 30];
+            let verified = null;
+            let lastReason = "no attempts executed";
+            for (let attempt = 0; attempt < delays.length; attempt += 1) {
+              if (delays[attempt] > 0) await new Promise((r) => setTimeout(r, delays[attempt] * 1000));
+              try {
+                const res = await fetch(endpoint, { method: "GET", cache: "no-store", headers: { accept: "application/json" } });
+                const text = await res.text();
+                if (res.status !== 200) {
+                  lastReason = `HTTP ${res.status}: ${text.slice(0, 200)}`;
+                } else {
+                  const data = JSON.parse(text);
+                  if (data?.commit === sha && Number(data?.operationCount) > 0 && Number(data?.appCount) > 0) {
+                    verified = data;
+                    break;
+                  }
+                  lastReason = `unexpected payload: commit=${data?.commit} operationCount=${data?.operationCount} appCount=${data?.appCount}`;
+                }
+              } catch (err) {
+                lastReason = `fetch/parse error: ${err.message}`;
+              }
+              console.error(`Roc provenance attempt ${attempt + 1}/${delays.length} failed: ${lastReason}`);
+            }
+            if (!verified) {
+              console.error(`::error::Live Roc provenance verification failed for ${sha}: ${lastReason}`);
+              process.exit(1);
+            }
+            console.log(JSON.stringify(verified, null, 2));
+          '
+
       - name: Verify all 25 deployed cabinets and read-only public timings
         id: live
         if: steps.launchpad.outcome == 'success'
@@ -970,7 +1133,9 @@ jobs:
         env:
           RECOVERED_WEB: ${{ steps.recovery.outputs.live }}
           # Only the session reader is selectable. Door credentials stay on the server.
-          LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}
+          # Atlas is enabled by default (#31062); set the repository variable
+          # to 'false' to disable it for a release build.
+          LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'true' }}
 
       - name: Attest and generate SBOM for unsigned Launchpad signing input
         uses: ./.github/actions/attest-and-sbom
@@ -1008,6 +1173,7 @@ jobs:
       github.event_name != 'release' && github.ref == 'refs/heads/main'
     permissions:
       actions: read
+      attestations: write
       contents: write
       id-token: write
     concurrency:
@@ -1034,20 +1200,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Pin the laptop signer's build-tools: apksigner 37 changed
-          # its verify output and sign-apk.sh's fingerprint check
-          # fails closed on it (run 52906058106). Same tools, same
-          # signed bytes contract as the fallback signer.
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          if [[ ! -x "$tools/apksigner" ]]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-              --licenses >/dev/null 2>&1 || true
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
+            echo "::error::No installed Android build-tools with apksigner found under $ANDROID_HOME/build-tools"
+            exit 1
           fi
-          export ANDROID_BUILD_TOOLS="$tools"
+          ANDROID_BUILD_TOOLS="$(dirname "$apksigner")"
+          export ANDROID_BUILD_TOOLS
           echo "Using Android build-tools at $ANDROID_BUILD_TOOLS"
           python3 pkgs/id/android/launchpad/publish.py \
-            --actions-run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+            --actions-run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" \
+            --export-dir "$RUNNER_TEMP/launchpad-published"
+
+      - name: Check whether signed Launchpad APK artifacts were exported
+        id: exported
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=("$RUNNER_TEMP"/launchpad-published/ID-Launchpad-*.apk)
+          if (( ${#apks[@]} > 0 )); then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attest and generate SBOM for signed Launchpad APK release
+        if: steps.exported.outputs.present == 'true'
+        uses: ./.github/actions/attest-and-sbom
+        with:
+          subject-path: |
+            ${{ runner.temp }}/launchpad-published/ID-Launchpad-*.apk
+            ${{ runner.temp }}/launchpad-published/ID-Launchpad-web-*.tar.gz
+            ${{ runner.temp }}/launchpad-published/*.receipt.json
+          sbom-format: cyclonedx-json
+          sbom-output-dir: ${{ runner.temp }}/launchpad-published/sboms
+          upload-sbom-artifact: "true"
+          sbom-artifact-name: id-launchpad-android-sbom-${{ github.sha }}
 
       - name: Shred the signing entries
         if: always()

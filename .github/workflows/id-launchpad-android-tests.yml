@@ -8,6 +8,11 @@ name: id launchpad android tests
 
 on:
   workflow_dispatch:
+    inputs:
+      vm_probe_only:
+        description: "Build and retain only the offline debug benchmark APK for physical devices"
+        type: boolean
+        default: false
   schedule:
     - cron: "29 7 * * *"
 
@@ -30,6 +35,7 @@ jobs:
           persist-credentials: false
 
       - name: Scan Java sources for stripped-escape corruption
+        if: ${{ !inputs.vm_probe_only }}
         run: python3 pkgs/id/android/check-java-string-escapes.py
 
       - name: Set up Java 17
@@ -58,26 +64,94 @@ jobs:
       - name: Run Launchpad Android tests and unsigned builds
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
+          MAVEN_MIRROR_URL: ${{ vars.MAVEN_MIRROR_URL }}
+          MAVEN_MIRROR_TOKEN: ${{ secrets.MAVEN_MIRROR_TOKEN }}
+          VM_PROBE_ONLY: ${{ inputs.vm_probe_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
-          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
-          bash pkgs/id/android/check-android-shell.sh
+          if [[ "$VM_PROBE_ONLY" != true ]]; then
+            python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
+            python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
+            bash pkgs/id/android/check-android-shell.sh
+          fi
           node pkgs/id/benchmarks/vm/device/measure.mjs prepare
           stage="$(mktemp -d)"
           trap 'rm -rf -- "$stage"' EXIT
-          url=https://services.gradle.org/distributions/gradle-8.14.5-bin.zip
-          curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
-          echo "6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854  $stage/gradle.zip" | sha256sum -c -
+          gradle_dist="gradle-8.14.5-bin.zip"
+          gradle_sha256="6f74b601422d6d6fc4e1f9a1ab6522f642c2fdcbc15ae33ebd30ba3d7198e854"
+          upstream_url="https://services.gradle.org/distributions/${gradle_dist}"
+          downloaded=false
+          mirror_url="${MAVEN_MIRROR_URL:-}"
+          while [[ $mirror_url == */ ]]; do mirror_url="${mirror_url%/}"; done
+          if [[ -n $mirror_url ]]; then
+            mirror_url_dist="${mirror_url}/distributions/${gradle_dist}"
+            if [[ -n ${MAVEN_MIRROR_TOKEN:-} ]]; then
+              if printf 'header = "Authorization: Bearer %s"\n' "${MAVEN_MIRROR_TOKEN}" \
+                | curl --retry 3 -fsS -K - "$mirror_url_dist" -o "$stage/gradle.zip"; then
+                downloaded=true
+              else
+                echo "Warning: Gradle distribution download from MAVEN_MIRROR_URL failed; falling back to upstream." >&2
+                rm -f -- "$stage/gradle.zip"
+              fi
+            elif curl --retry 3 -fsSL "$mirror_url_dist" -o "$stage/gradle.zip"; then
+              downloaded=true
+            else
+              echo "Warning: Gradle distribution download from MAVEN_MIRROR_URL failed; falling back to upstream." >&2
+              rm -f -- "$stage/gradle.zip"
+            fi
+          fi
+          if [[ $downloaded != true ]]; then
+            curl --retry 3 -fsSL "$upstream_url" -o "$stage/gradle.zip"
+          fi
+          echo "${gradle_sha256}  $stage/gradle.zip" | sha256sum -c -
           unzip -qo "$stage/gradle.zip" -d "$stage"
+          tasks=(:vm-probe:assembleDebug)
+          if [[ "$VM_PROBE_ONLY" != true ]]; then
+            tasks+=(:launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest :launchpad:verifyPrivateOfflineModules :launchpad:assembleDebug)
+          fi
           (
             cd pkgs/id/android
             "$stage/gradle-8.14.5/bin/gradle" --no-daemon --max-workers=2 --console=plain \
-              -PlaunchpadUnsignedInputs=true -PvmProbe=true :vm-probe:assembleDebug \
-              :launchpad:testDebugUnitTest :launchpad:testReleaseUnitTest :launchpad:verifyPrivateOfflineModules
+              -PlaunchpadUnsignedInputs=true -PvmProbe=true "${tasks[@]}"
           )
 
+      - name: Validate probe APK and record the source revision
+        if: ${{ inputs.vm_probe_only }}
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/vm-probe-package"
+          mkdir -p "$out"
+          cp pkgs/id/android/vm-probe/build/outputs/apk/debug/vm-probe-debug.apk "$out/"
+          git rev-parse HEAD > "$out/revision.txt"
+          python3 - "$out" <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import sys
+          out = Path(sys.argv[1])
+          with ZipFile(out / "vm-probe-debug.apk") as apk:
+              assert apk.testzip() is None
+              assert (out / "revision.txt").read_text().strip().encode() in apk.read("assets/index.html")
+          PY
+          signer=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n1)
+          test -x "$signer"
+          "$signer" verify "$out/vm-probe-debug.apk"
+          aapt="$(dirname "$signer")/aapt"
+          "$aapt" dump badging "$out/vm-probe-debug.apk" | grep -F "package: name='today.developing.id.vmprobe'"
+          (cd "$out" && sha256sum vm-probe-debug.apk revision.txt > SHA256SUMS)
+
+      - name: Retain the exact-revision offline VM probe
+        if: ${{ inputs.vm_probe_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: vm-probe-debug
+          path: ${{ runner.temp }}/vm-probe-package/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Verify actual APK entries and exercise release cabinets in Chromium
+        if: ${{ !inputs.vm_probe_only }}
         working-directory: pkgs/id/android/launchpad
         run: |
           set -euo pipefail
@@ -111,7 +185,7 @@ jobs:
             --baseline "$vm/baselines.json" --thresholds "$vm/alerting-thresholds.json" --strict-budgets
 
       - name: Retain isolated canvas results even when budgets fail
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.vm_probe_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: vm-canvas-isolated

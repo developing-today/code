@@ -92,6 +92,33 @@ occurrences, silently losing roughly 127,000 records of _where_ a chunk had
 been found — and 6,344 canonical sessions own zero chunks for exactly this
 reason. The bytes survived; the provenance did not.
 
+After-the-fact dedup scoring (#37138) is `tools/dedup_batch.py`:
+deterministic and local (no hosted model, no spend), it clusters a
+bounded batch of chunks by exact `content_hash`, normalized-text
+identity, and word-shingle Jaccard/containment. Identity clusters are
+recorded as `merge_link` decisions — a link onto one canonical chunk,
+occurrences preserved, never a delete — and near-duplicate clusters
+(Jaccard ≥ 0.85 or containment ≥ 0.95) as `queue_review`. Decisions
+are stamped with the scorer version and recorded idempotently in an
+append-only ledger and the content store's `atlas_dedup_decisions`
+table, so a cursor-driven loop can re-run batches over new data
+constantly without double-recording. Secret-tier text is scored only
+locally and never sent to a hosted model.
+
+That loop is scheduled hosted as `atlas-dedup.yml` (every 6 hours,
+#37138 dedup lane): `scripts/atlas/enrichment/dedup_loop.py` leases
+the oldest unstamped `shareable`/`personal` chunks in
+`atlas-core-internal-content` (30,000 per run plus a 5,000-chunk
+context window so boundary-straddling duplicates are caught), scores
+them deterministically in-process ($0; no GCP/Gemini, no Workers AI,
+no model at all), and writes decisions plus per-chunk scanned stamps
+(`atlas_dedup_state`, run ledger `atlas_dedup_runs`) back into the
+same store. `secret`/`sensitive`/`local-only`/unknown chunks are
+never fetched by the hosted job. Reruns record zero new decisions
+and newly ingested chunks are picked up automatically; full
+cross-corpus candidate generation via a persistent sketch index
+remains the follow-on.
+
 ## The extracts programme: content-addressed sources (#3125)
 
 Issue #3125 — the provenance registry, content-addressed extracts, and

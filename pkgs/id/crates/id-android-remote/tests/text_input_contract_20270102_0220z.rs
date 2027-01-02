@@ -82,7 +82,10 @@ fn resize_frame_and_grid_for_surface_enforce_clamping_and_finite_inputs() -> Res
         (MAX_GRID_COLUMNS + 1, 1),
         (1, MAX_GRID_ROWS + 1),
     ] {
-        assert!(resize_frame(cols, rows).is_err(), "expected error for {cols}x{rows}");
+        assert!(
+            resize_frame(cols, rows).is_err(),
+            "expected error for {cols}x{rows}"
+        );
     }
 
     assert_eq!(grid_for_surface(1080.0, 1920.0, 18.0, 32.0), Some((60, 60)));

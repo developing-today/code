@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press the app's icon: the things done most, one tap away. -->
+<!-- Long-press the app's icon: the things done most, one tap away.
+     Order matters: launchers show only the first four or five, so
+     Icon color and updates stands fifth, not sixth where it was
+     never shown. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:enabled="true"
@@ -43,6 +46,17 @@
         <intent
             android:action="today.developing.pmconsole.OPEN_NOW"
             android:targetClass="today.developing.pmconsole.OpenActivity"
+            android:targetPackage="today.developing.pmconsole" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_orange"
+        android:shortcutId="appearance"
+        android:shortcutLongLabel="@string/sc_appearance_long"
+        android:shortcutShortLabel="@string/sc_appearance">
+        <intent
+            android:action="today.developing.pmconsole.APPEARANCE"
+            android:targetClass="today.developing.pmconsole.AppearanceActivity"
             android:targetPackage="today.developing.pmconsole" />
     </shortcut>
     <shortcut

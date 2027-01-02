@@ -32,9 +32,21 @@ fn scope_tenant(c: char, jur: &str) -> DedupScope {
 
 fn make_secrets(sa: [u8; 32], sb: [u8; 32], sa_us: [u8; 32]) -> SecretTable {
     let mut table = SecretTable::default();
-    table.insert(tenant_char('a'), Jurisdiction("eu".to_owned()), ScopeSecret::new(sa));
-    table.insert(tenant_char('b'), Jurisdiction("eu".to_owned()), ScopeSecret::new(sb));
-    table.insert(tenant_char('a'), Jurisdiction("us".to_owned()), ScopeSecret::new(sa_us));
+    table.insert(
+        tenant_char('a'),
+        Jurisdiction("eu".to_owned()),
+        ScopeSecret::new(sa),
+    );
+    table.insert(
+        tenant_char('b'),
+        Jurisdiction("eu".to_owned()),
+        ScopeSecret::new(sb),
+    );
+    table.insert(
+        tenant_char('a'),
+        Jurisdiction("us".to_owned()),
+        ScopeSecret::new(sa_us),
+    );
     table
 }
 

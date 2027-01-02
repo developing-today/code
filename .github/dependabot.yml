@@ -226,6 +226,13 @@ updates:
       - dependency-name: "accesskit"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # avian2d 0.x minors track Bevy 0.x minors (avian2d 0.8 requires Bevy
+      # 0.20 while pkgs/id pins Bevy 0.19): bumping avian2d alone puts two
+      # bevy_ecs versions in Cargo.lock and breaks id-flock-avian. Bump it
+      # with bevy, by hand.
+      - dependency-name: "avian2d"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
       # jni 0.x minors change the JNIEnv API that id-android-remote's
       # android_jni.rs calls, and nothing in PR CI compiles that file for an
       # Android target. Bump it by hand and check it with the id shell

@@ -24,7 +24,7 @@ companions = []
 upstream_name = "Uxn / Varvara"
 tier = "clean-room-subset"
 guest_format = "Uxn bytecode ROM (.rom)"
-scope = "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform."
+scope = "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, event-driven WebAudio Audio0..3 tone synthesis; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID app platform."
 
 [components.cpu]
 kind = "stack-vm"
@@ -81,3 +81,7 @@ optional = ["input.pointer", "input.keyboard", "audio.tone"]
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "bounded-instruction-budget-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:uxn:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

@@ -1,0 +1,238 @@
+html {
+  color-scheme: dark;
+  font:
+    100% / 1.5 system-ui,
+    sans-serif;
+  color: #ebf4fb;
+  background: #0d1823;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 62rem;
+  margin: auto;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  overflow-wrap: anywhere;
+}
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+.skip-link:focus {
+  position: static;
+  display: inline-block;
+  padding: 0.4rem 0.7rem;
+  background: #1e3549;
+  color: #ffc762;
+}
+h1 {
+  font-size: clamp(1.6rem, 4.5vw, 2.25rem);
+  letter-spacing: -0.03em;
+  margin: 0.5rem 0 0.25rem;
+}
+.lb-subtitle,
+.lb-status,
+.lb-meta {
+  color: #b9ccd9;
+}
+a {
+  color: #83edd4;
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 3px solid #ffc762;
+  outline-offset: 2px;
+}
+.lb-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+.lb-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 0.7rem;
+  border: 1px solid #354b5f;
+  border-radius: 0.55rem;
+  font-weight: 600;
+}
+.lb-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0.85rem;
+  border: 1px solid #354b5f;
+  border-radius: 0.7rem;
+  background: #132130;
+}
+.lb-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+  color: #cfe0ed;
+  min-width: 9rem;
+}
+.lb-controls label[hidden] {
+  display: none;
+}
+select,
+input[type="search"] {
+  font: inherit;
+  color: #ebf4fb;
+  background: #1b2f42;
+  border: 1px solid #516c82;
+  border-radius: 0.45rem;
+  padding: 0.45rem 0.6rem;
+  min-height: 40px;
+}
+.lb-panel {
+  border: 1px solid #354b5f;
+  border-radius: 0.75rem;
+  padding: 1rem;
+  background: #12202e;
+  margin-bottom: 1.5rem;
+}
+.lb-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+.lb-panel-head h2 {
+  margin: 0;
+}
+.lb-panel-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.lb-panel-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding-inline: 0.7rem;
+  border: 1px solid #416888;
+  border-radius: 0.5rem;
+  font-weight: 600;
+}
+.lb-standings {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+}
+.lb-standings li {
+  display: grid;
+  grid-template-columns: 3rem 1fr auto auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.55rem 0.4rem;
+  border-top: 1px solid #2b3f52;
+}
+.lb-rank {
+  font-variant-numeric: tabular-nums;
+  color: #ffc762;
+  font-weight: 700;
+}
+.lb-score {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.lb-badge {
+  font-size: 0.78rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+  border: 1px solid #416888;
+  color: #cfe0ed;
+  white-space: nowrap;
+}
+.lb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.85rem;
+}
+.lb-card {
+  border: 1px solid #354b5f;
+  border-radius: 0.7rem;
+  padding: 0.85rem;
+  background: #132130;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.lb-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.lb-card-stats {
+  font-size: 0.85rem;
+  color: #b9ccd9;
+  margin: 0;
+}
+.lb-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: auto;
+}
+.lb-card-actions a,
+.lb-card-actions button {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.45rem;
+  border: 1px solid #416888;
+  background: #1b2f42;
+  color: #83edd4;
+  cursor: pointer;
+}
+.lb-history-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.75rem;
+}
+.lb-history-period {
+  border: 1px solid #2b3f52;
+  border-radius: 0.6rem;
+  padding: 0.75rem;
+  background: #132130;
+}
+.lb-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.lb-history-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+.lb-history-rows {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0 0;
+  font-size: 0.88rem;
+}
+.lb-history-rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid #223446;
+}
+.lb-trend {
+  font-size: 0.78rem;
+  color: #ffc762;
+  font-variant-numeric: tabular-nums;
+}

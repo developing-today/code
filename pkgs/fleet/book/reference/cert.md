@@ -28,6 +28,8 @@ algorithms list | describe | benchmark | doctor
 explain    [topic]
 doctor
 new-set | new-intermediate | new-leaf | renew-any | publish-now | completions   (sugar verbs, top-level)
+new-root-bundle | cycle-intermediate | revoke-any | intermediate-for | ssh new |
+make-bundle | package-leaf   (bundle sugar, 2027-01-02)
 ```
 
 Use `fleet cert --help` for the usage summary, `fleet cert explain <topic>`
@@ -37,12 +39,13 @@ usage errors (exit 2); operational, validation and policy failures exit 1.
 
 ## Common options and signing policy
 
-| Option                 | Meaning                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `--json`               | Emit one JSON value instead of text.                                           |
-| `--not-before RFC3339` | Set validity start; defaults to now.                                           |
-| `--not-after RFC3339`  | Set an exact validity end; mutually exclusive with `--valid-for`.              |
-| `--valid-for DURATION` | Set lifetime from not-before (for example `20y`, `90d`, or `15 years 7 days`). |
+| Option                                                     | Meaning                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--json`                                                   | Emit one JSON value instead of text.                                                                                                                                                                                                              |
+| `--not-before RFC3339`                                     | Set validity start; defaults to now.                                                                                                                                                                                                              |
+| `--not-after RFC3339`                                      | Set an exact validity end; mutually exclusive with `--valid-for`.                                                                                                                                                                                 |
+| `--valid-for DURATION`                                     | Set lifetime from not-before (for example `20y`, `90d`, or `15 years 7 days`).                                                                                                                                                                    |
+| `--cross-not-after RFC3339` / `--cross-valid-for DURATION` | Root cross-certificate expiry (root create/renew/rotate, `new-set`, `renew-any`). Default cap: `min(root not-after, not-before + 15y)`; cross-certificates never clone a long root expiry, and an explicit value past the cap is refused (#9163). |
 
 Signing never discovers keys from ambient locations. Root and issuer creation
 must name their key destination/source explicitly; issuer creation also names
@@ -155,3 +158,33 @@ Age-encrypted escrow files (`<set>--<owner>--<stem>.pk8.age`; raw private keys n
 ## Related documentation
 
 - [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.
+
+## Bundle sugar (2027-01-02)
+
+One command per common job; defaults match the plan (roots Ed25519 +
+P-256 + RSA-4096 + ML-DSA-44 quantum root; intermediates fetched from
+the secrets store by canonical name `pki.<set>.<issuer>.<crypto>.key`).
+No new URLs are needed: AIA/CRL/OCSP ride `pki.developing.today` /
+`pki.developing-today.com`.
+
+```text
+fleet cert new-root-bundle [--name main] [--custody vault,drive] [--publish]
+fleet cert new-intermediate --set main --name Base
+fleet cert cycle-intermediate --set main --name Base [--rotate]
+fleet cert revoke-any --bundle <dir> [--reason key-compromise]
+fleet cert intermediate-for --set main --algorithm ml-dsa-65 [--fetch <dir>]
+fleet cert ssh new [--name id_ed25519] [--install user|machine|dir:<path>|this-dir|none]
+fleet cert make-bundle --kind http --issuer Base --name example.com --dns example.com
+fleet cert make-bundle --kind ssh --issuer Base --name laptop --install user
+fleet cert make-bundle --kind signing --issuer Base --name release
+fleet cert make-bundle --kind client --issuer Base --name phone
+fleet cert make-bundle --kind http --renew <leaf-dir>
+fleet cert package-leaf --bundle <leaf-dir> [--kind http]
+```
+
+`make-bundle`/`package-leaf` write a folder AND a zip beside it:
+cert.pem/cert.der, key.pem/key.pk8 (owner-only), chain.pem,
+fullchain.pem, ca.pem, key.pub.*, manifest.json, README, and
+`install/` setup scripts (nginx/caddy/apache, ssh install scopes
+user/machine/dir, git signing, mTLS curl). `--kind ssh` also mints
+an Ed25519 SSH keypair into the bundle.

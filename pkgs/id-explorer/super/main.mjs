@@ -9,6 +9,7 @@ import {roomSafety} from './safety.mjs'
 import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
+import {startPlayerPresence} from '../community/presence.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {watchInsets,cameraFrame} from './camera.mjs'
@@ -33,7 +34,7 @@ import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 import {createGraphRecorder} from './graph-sync.mjs'
 import {buildRegistryFallbackNotices,loadNotices,renderNoticesDom} from '../platforms/notices-panel.mjs'
-import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showSuperFirstLoadNotice} from '../platforms/first-load-notice.mjs'
+import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showWebNoticeToast} from '../platforms/first-load-notice.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -1270,12 +1271,47 @@ if (HAS_DOM) {
         log('settings',{key:'hideFirstLoadNotice',value:cb.checked})
       }
       label.append(cb,document.createTextNode(' Hide first-load copyright & license notices'))
+      const secHeading=document.createElement('h3')
+      secHeading.textContent='Permissions'
+      const dtLabel=document.createElement('label')
+      dtLabel.className='notice-pref-toggle'
+      dtLabel.setAttribute('data-direct-terminal-toggle','')
+      const dtCb=document.createElement('input')
+      dtCb.type='checkbox'
+      dtCb.id='pref-direct-terminal'
+      const readDirectOptIn=()=>{
+        try{
+          const raw=localStorage?.getItem?.('id.terminal.direct-optin.v1')
+          if(raw==='1')return true
+          if(raw==='0')return false
+        }catch{}
+        return Boolean(preferences.directTerminal)
+      }
+      dtCb.checked=readDirectOptIn()
+      dtCb.onchange=()=>{
+        if(dtCb.checked){
+          const ok=typeof globalThis.confirm==='function'
+            ?globalThis.confirm('Allow cabinets to request Direct Terminal access (chat, forums, notifications, settings, graph)? Each request still exits fullscreen and asks for your approval.')
+            :false
+          if(!ok){
+            dtCb.checked=false
+            return
+          }
+        }
+        preferences.directTerminal=dtCb.checked
+        save('controls',preferences)
+        try{localStorage?.setItem?.('id.terminal.direct-optin.v1',dtCb.checked?'1':'0')}catch{}
+        log('settings',{key:'directTerminal',value:dtCb.checked})
+      }
+      dtLabel.append(dtCb,document.createTextNode(' Allow apps to ask for Direct Terminal access (requires system prompt approval)'))
       const actionBar=prefsRoot.lastElementChild
       if(actionBar&&actionBar.tagName==='DIV'){
         prefsRoot.insertBefore(heading,actionBar)
         prefsRoot.insertBefore(label,actionBar)
+        prefsRoot.insertBefore(secHeading,actionBar)
+        prefsRoot.insertBefore(dtLabel,actionBar)
       }else{
-        prefsRoot.append(heading,label)
+        prefsRoot.append(heading,label,secHeading,dtLabel)
       }
     }
   }
@@ -1627,15 +1663,16 @@ if (HAS_DOM) {
     return sec
   }
   function mountCabinetNotice(game){
-    const handle=showSuperFirstLoadNotice({
+    const handle=showWebNoticeToast({
       container:dialog,
       title:game.title||game.id,
       license:game.license||'MIT OR Apache-2.0',
+      licenseUrl:safeNoticeHttpUrl(game.licenseUrl)||undefined,
       author:game.author||'developing.today LLC & contributors',
       copyright:game.copyright||'Copyright developing.today LLC & contributors to the project.',
       sourceUrl:safeNoticeHttpUrl(game.upstreamSourceUrl)||safeNoticeHttpUrl(game.sourceUrl)||undefined,
       vendorUrl:safeNoticeHttpUrl(game.vendorUrl)||undefined,
-      autoDismissMs:1200,
+      autoDismissMs:3500,
     })
     if(handle&&typeof handle.dismiss==='function')api.onClose(handle.dismiss)
   }
@@ -1652,7 +1689,7 @@ if (HAS_DOM) {
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
-    if(game.id==='phpbb'){
+    if(game.id==='forums'||game.id==='phpbb'){
       openForums(api,{scope:'super',title:'Forums',author:player.name})
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
@@ -1679,6 +1716,13 @@ if (HAS_DOM) {
       dialog.appendChild(sourceDrawer)
     }
     const sourceButton=button(actions,'Source',toggleSourceDrawer)
+    const appPageLink=game.id&&typeof document.createElement==='function'?document.createElement('a'):null
+    if(appPageLink){
+      appPageLink.href='/try/store/?id='+encodeURIComponent(game.id)
+      appPageLink.className='cabinet-app-page-link'
+      appPageLink.textContent='App page'
+      actions.append(appPageLink)
+    }
     const externalLink=url&&url.origin!==location.origin?document.createElement('a'):null
     if(externalLink){
       externalLink.href=url.href
@@ -1691,7 +1735,7 @@ if (HAS_DOM) {
     if(url){
       forums.setAttribute('aria-label',forums.textContent)
       forums.textContent='Forums'
-      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();externalLink?.remove();sourceDrawer?.remove();sourceDrawer=null})
+      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();appPageLink?.remove();externalLink?.remove();sourceDrawer?.remove();sourceDrawer=null})
     }
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
@@ -1906,6 +1950,82 @@ if (HAS_DOM) {
       },
     })
     api.commands=commandHost
+    api.directTerminalEnabled=()=>{
+      try{
+        const raw=localStorage?.getItem?.('id.terminal.direct-optin.v1')
+        if(raw==='1')return true
+        if(raw==='0')return false
+      }catch{}
+      return Boolean(preferences.directTerminal)
+    }
+    let superTerminal=null
+    if(typeof document?.body?.append==='function'){
+      const cmdBtn=$('cmd')
+      const audio={
+        get muted(){return Boolean(atmo?.muted?.())},
+        setMuted(v){if(Boolean(atmo?.muted?.())!==Boolean(v))atmo?.mute?.()},
+        get musicEnabled(){return !atmo?.muted?.()},
+        setMusicEnabled(v){if(Boolean(atmo?.muted?.())===Boolean(v))atmo?.mute?.()},
+        play(name){atmo?.sound?.(name||'open')},
+      }
+      let terminalReady=null
+      const ensureTerminal=()=>{
+        if(superTerminal)return Promise.resolve(superTerminal)
+        if(terminalReady)return terminalReady
+        const uberMod='../player/'+'default-controls.mjs'
+        terminalReady=import(uberMod).then(({createTerminal,UBER_NAV_ITEMS})=>{
+          if(typeof createTerminal!=='function')return null
+          superTerminal=createTerminal({
+            send:raw=>{
+              const routed=commandHost.route(String(raw||''),player.game
+                ?{user:scope,scope:'game',target:player.game}
+                :{user:scope,scope:'super'})
+              if(routed?.text)$('spoken').textContent=routed.text
+              return routed?.text||''
+            },
+            view:()=>`${api.rooms.current()?.name||'Super'} · ${player.name||'Player'}${player.game?' · '+player.game:''}`,
+            title:'Cmd',
+            appId:player.game||'super',
+            navItems:UBER_NAV_ITEMS,
+            getAudio:()=>audio,
+            loadCatalog:()=>fetch('/try/store/api',{cache:'no-store',referrerPolicy:'no-referrer'})
+              .then(r=>r.ok?r.json():null)
+              .then(d=>Array.isArray(d?.listings)?d.listings.filter(x=>!x.hidden):[])
+              .catch(()=>[]),
+            getRecents:()=>{
+              try{
+                const raw=localStorage.getItem('id.recents/v1')
+                const parsed=raw?JSON.parse(raw):[]
+                return Array.isArray(parsed)?parsed:[]
+              }catch{return []}
+            },
+            fetchActivity:params=>fetch(`/try/graph/api?op=activity&limit=${encodeURIComponent(params?.limit??20)}`).then(r=>r.ok?r.json():[]).catch(()=>[]),
+            fetchGraph:params=>fetch(`/try/graph/api?op=query&q=${encodeURIComponent(params?.q??'')}`).then(r=>r.ok?r.json():[]).catch(()=>[]),
+            fetchAtlas:params=>fetch(`/try/graph/api?op=atlas&q=${encodeURIComponent(params?.q??'')}`).then(r=>r.ok?r.json():[]).catch(()=>[]),
+            onOpenDiscussion:(mountEl,room)=>{
+              const embedMod='../community/'+'embed.mjs'
+              return import(embedMod).then(m=>m.mountDiscussion?.(mountEl,{target:'id:app/'+(room||player.game||'super')}))
+            },
+          })
+          api.terminal=superTerminal
+          return superTerminal
+        }).catch(()=>{terminalReady=null;return null})
+        return terminalReady
+      }
+      if(cmdBtn)cmdBtn.onclick=()=>{void ensureTerminal().then(t=>t?.toggle())}
+      if(!globalThis.__idSuperUberHotkeyBound){
+        globalThis.__idSuperUberHotkeyBound=true
+        document.addEventListener?.('keydown',event=>{
+          const k=event.key
+          const isBacktick=k==='`'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
+            !['INPUT','TEXTAREA','SELECT'].includes(event.target?.tagName||'')&&!event.target?.isContentEditable
+          const isModK=(k==='k'||k==='K')&&(event.ctrlKey||event.metaKey)&&!event.altKey
+          if((!isBacktick&&!isModK)||event.defaultPrevented)return
+          event.preventDefault()
+          void ensureTerminal().then(t=>t?.toggle())
+        })
+      }
+    }
     // The general HUD is hidden while the composer has focus.
     const channelSelect=document.createElement('select')
     channelSelect.setAttribute('aria-label','Chat channel')
@@ -2268,7 +2388,7 @@ if (HAS_DOM) {
     const realRead=api.read
     for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>painterOrderY(a)-painterOrderY(b))){
       if(o._warehouse){
-        tube.paint(ctx,o,{time:timeSec})
+        tube.paint(ctx,o,{time:timeSec,riding:tube.riding()})
         continue
       }
       if(o.kind){
@@ -2286,7 +2406,7 @@ if (HAS_DOM) {
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-      sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
+      sprites.avatar(ctx,{...o,syncState,...(o.id===player.id?{stride:travel.stride(),moving:player.moving||travel.speed()>1}:{})});ctx.restore()
       const carriedId=o.id===player.id?(localCarried?.game?.id??carriedByActor.get(o.id)):carriedByActor.get(o.id)
       if(carriedId&&o.y<220){
         const carriedPl=livePlacements.get(carriedId)
@@ -2308,7 +2428,7 @@ if (HAS_DOM) {
     if(shroudAlpha>0&&shroudAlpha<1&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1774){
       hotel.coverInterior(...scene,shroudAlpha,{repaintAtrium:false,stopAtAtriumRim:true})
     }
-    if(showWarehouse)tube.drawOverhead?.(ctx,x,y,w,h)
+    if(showWarehouse&&tube.riding())tube.drawOverhead?.(ctx,x,y,w,h)
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     atmo.setHideBackroom?.(hideBackroom)
     if(y+h/2>=220)atmo.effects(...scene)
@@ -2545,14 +2665,16 @@ if (HAS_DOM) {
     const listings=store?.listings?.filter(x=>!x.hidden).map(({
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      demoGif,demoMp4,demoFrames,mediaTiers,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
-      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      license,licenseSource,licenseUrl,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     })=>({
       id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      demoGif,demoMp4,demoFrames,mediaTiers,
       kind,vmFamily,systemId,origin,isVmHost,runtimeKind,programKind,package:pkg,genres,tags,placement,cabinetPlacement,
-      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      license,licenseSource,licenseUrl,author,copyright,sourcePath,sourceCommit,sourceUrl,
       upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     }))
     const initialPlacements=Array.isArray(store?.cabinetPlacements)?store.cabinetPlacements:
@@ -2586,6 +2708,7 @@ if (HAS_DOM) {
       const meta=provenanceById.get(entry.id)
       entry.license=meta?.license||entry.license||'MIT OR Apache-2.0'
       entry.licenseSource=meta?.licenseSource||entry.licenseSource||'repo-default'
+      if(meta?.licenseUrl)entry.licenseUrl=meta.licenseUrl
       entry.author=meta?.author||entry.author||'developing.today LLC & contributors'
       entry.copyright=meta?.copyright||entry.copyright||'Copyright developing.today LLC & contributors to the project.'
       if(meta?.sourcePath)entry.sourcePath=meta.sourcePath
@@ -2760,7 +2883,7 @@ if (HAS_DOM) {
     }
     session=journal(api)
     api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
-    sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
+    sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar;api.drawCabinetScreen=sprites.drawCabinetScreen
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
     for(const o of hotel.objects){
       baseLabels.set(o,o.label)
@@ -2800,6 +2923,7 @@ if (HAS_DOM) {
     api.layout=layoutControls(api,preferences)
     scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
     log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})
+    try{startPlayerPresence({appId:'super'})}catch{}
     say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
     rafId=requestAnimationFrame(t=>{
       if(roomClosed)return

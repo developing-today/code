@@ -23,7 +23,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Build & Verification
 
-- Pure tests (`21` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `nix develop ./pkgs/id --command roc test pkgs/id/apps/cal-shared/core/main.roc`
+- Pure tests (`49` col-0 inline `expect` assertions in `core/App.roc` `L2174–2986`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `nix develop ./pkgs/id --command roc test pkgs/id/apps/cal-shared/core/main.roc`
 - Type-check entrypoints and verify manifest census (from the repository root):
   - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/program/main.roc`
   - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/web/main.roc`
@@ -36,7 +36,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Limits of this slice
 
-All replicas live in one app instance, and `sync` stands in for the network. Times are UTC, to the minute. Finite UTC daily/weekly recurrence is supported in Shared Calendar as one atomic time/series register. Rich iCalendar import, named-wall-time recurring rules and detached instance edits remain in Personal Calendar or later slices; Shared has no host alarms. `DTSTAMP` repeats the period start, since the app has no clock.
+All replicas live in one app instance, and `sync` stands in for the network. Times are UTC, to the minute. Finite UTC daily/weekly recurrence is supported in Shared Calendar as one atomic time/series register. Detached UTC instance cancellation and time moves are supported. Named daily/weekly wall-time rules can now be attached to exact existing UTC anchors; rich iCalendar import remains in Personal Calendar or later slices; Shared has no host alarms. `DTSTAMP` repeats the period start, since the app has no clock.
 
 ## Commands
 
@@ -45,7 +45,9 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title>`
 - `move <uid> <YYYY-MM-DD> <HH:MM> <minutes>`
 - `add-ixdtf <uid> <timestamp> <minutes> <title>`, `move-ixdtf <uid> <timestamp> <minutes>`: shared exact-minute profile of [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557.html), e.g. `2024-02-29T09:00:00Z[UTC]`. Accepts `Z`, `+00:00` or `-00:00` with `[UTC]` or `[Etc/UTC]`, optionally critical (`[!UTC]`). Also accepts the same pinned 2025b current-rule named-zone subset as Calendar Personal and converts to exact UTC (both instances of a repeated minute are representable). Refuses nonzero seconds, inconsistent numeric offsets, unknown or pre-rule zones and extra suffixes rather than guessing. The named annotation itself is not stored. The existing UTC operation log, permissions and snapshot format are unchanged.
-- `repeat <uid> daily|weekly <count> [interval]`, `repeat <uid> off`: a finite UTC series uses the same owner and atomic time MVR as a single event. Count includes DTSTART (1–366), interval is bounded to 366 days, and moves preserve the winning rule. CALS2 retains all competing heads and repeat-off history; unaffected single-event snapshots remain CALS1. Projections include overlapping instances; free/busy clips, merges and permission-filters them. No detached instance edit or named-wall-time recurrence yet.
+- `repeat <uid> daily|weekly <count> [interval]`, `repeat <uid> off`: a finite UTC series uses the same owner and atomic time MVR as a single event. Count includes DTSTART (1–366), interval is bounded to 366 days, and moves preserve the winning rule. CALS2 retains all competing heads and repeat-off history; unaffected single-event snapshots remain CALS1. Projections include overlapping instances; free/busy clips, merges and permission-filters them.
+- `repeat-wall <uid> <zone> daily|weekly <count> [interval]`: binds a finite interval rule to the existing UTC anchor using the pinned 2025b current-rule subset. Zone aliases are canonicalized; generated spring gaps are skipped before COUNT, the first autumn fold is used, and each original identity remains an exact UTC minute. An existing second-fold anchor is refused rather than silently changing its instant. Named rule, duration, UTC anchor and count are one atomic time head; ordinary UTC moves retain the named rule, and `repeat` or `repeat off` explicitly replace it. CALS4 is used only if wall-head history exists; older CALS1–3 records retain their prior shape. Unknown pins/zones or malformed wall records are retained read-only. This profile does not implement full historical TZDB, arbitrary recurrence/import, cross-device network sync, or alarms. Details viewers see zone and rule version; freebusy viewers still see only busy spans.
+- `cancel-instance <uid> <original UTC date> <time>`, `move-instance <uid> <original UTC date> <time> <new UTC date> <time> <minutes>`, `clear-instance <uid> <original UTC date> <time>`: exceptions bind the selected series time-head and original minute; concurrent edits of one original have separate heads, clear resolves seen heads, master changes leave prior exceptions dormant instead of silently rebasing. CALS3 is used only with exception history; CALS1/2 retain their previous shape. Details/edit viewers see `instance_conflicts` (distinct current original occurrence keys with multiple heads) and `dormant_instances` (distinct former time-head/original-minute keys). Counts appear only when the viewer can read currently permitted detached history, and not for freebusy/no-access viewers. The existing conflict labels and legacy records without detached history are unchanged. Web forms label the original and replacement UTC date/time separately. Freebusy continues to reveal only clipped spans.
 - `rename <uid> <title>`
 - `delete <uid>`
 - `grant <name> none|freebusy|details|edit`
@@ -68,20 +70,20 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 - Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
 - The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.
 
-### Records Schema (`core/App.roc:1292-1314`)
+### Records Schema (`core/App.roc:1651-1683`)
 
-`records : Model -> Str` emits a JSON object (with `"{}"` fallback via `RocJson.encode_or`) containing 11 always-present fields plus an optional `challenge` object when `model.challenge.phase != 0`:
+`records : Model -> Str` emits a JSON object (with `"{}"` fallback via `RocJson.encode_or`) containing 14 always-present fields (including `tzdb_version`, `tzdb_profile`, and `transclude_refs` at `L1667`) plus optional `instance_conflicts`/`dormant_instances` and `challenge` objects when `model.challenge.phase != 0`:
 
-- **Base fields:** `app_id` (`"cal-shared"`), `replica` (`Str`), `viewer` (`Str`), `replicas` (`U64`), `ops` (`U64`), `visible` (`U64`), `conflicts` (`Str`), `steps` (`U64`), `last_msg` (`Str`), `freebusy` (`Str`), `buttons` (`Str`).
+- **Base fields:** `app_id` (`"cal-shared"`), `tzdb_version` (`Str`), `tzdb_profile` (`Str`), `replica` (`Str`), `viewer` (`Str`), `replicas` (`U64`), `ops` (`U64`), `visible` (`U64`), `conflicts` (`Str`), `steps` (`U64`), `last_msg` (`Str`), `freebusy` (`Str`), `transclude_refs` (`List(Str)`), `buttons` (`Str`).
 - **Conditional field:** `challenge` (JSON object from `encode_challenge_json(model)`), emitted only while a campaign is active or finished (`model.challenge.phase != 0`).
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (2,160 lines, 21 col-0 `expect` checks at `L1758–2160`, `wants = |_model| "{}"` at `L197`, `program` at `L154`, `stdio_program` at `L161`, `records` at `L1293`, `app_id` at `L1296`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-01T16:59:08Z` / `2027-01-01T10:59:08-06:00` at `0aadb155cef3` by `Gemini`; 0 manifest/source drift):
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (3,000 lines, 49 col-0 `expect` checks at `L2174–2986`, `wants = |_model| "{}"` at `L212–213`, `program` at `L160–170`, `stdio_program` at `L172–181`, `records` at `L1651–1683`, `app_id` at `L1655`, `snapshot` at `L1755–1756`, `restore` at `L1896–1897`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-02T18:11:22Z` / `2027-01-02T12:11:22-06:00` at `663af9fa8cc9` by `Gemini (executing runtime only exposes the generic name Gemini)`, seed `Gemini|2027-01-02T18:11:22Z`; 0 manifest/source drift; `compiled_by_producer: false`):
 
 | Field                                       | Declared value                                                                                                                                                             | Verified source                                                                                                                     |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `[app].id` / `name` / `version`             | `cal-shared` / `Shared Calendar` / `0.1.0`                                                                                                                                 | `app.toml:2-4`, [`core/App.roc`](core/App.roc) (`core/App.roc:1315` `app_id`)                                                       |
+| `[app].id` / `name` / `version`             | `cal-shared` / `Shared Calendar` / `0.1.0`                                                                                                                                 | `app.toml:2-4`, [`core/App.roc`](core/App.roc) (`core/App.roc:1655` `app_id`)                                                       |
 | `[app].description`                         | Multi-writer shared calendar on a mergeable operation log, with concurrent-edit conflicts kept visible and per-viewer free/busy projection exported as RFC 5545 VFREEBUSY. | `app.toml:5`                                                                                                                        |
 | `[app].primary_genre` / `genres`            | `productivity` / `["productivity", "dev-tool"]`                                                                                                                            | `app.toml:6-7`                                                                                                                      |
 | `[program].kind` / `source`                 | `roc-world` / `program/`                                                                                                                                                   | `app.toml:10-11`, [`program/main.roc`](program/main.roc), [`program/build.sh`](program/build.sh) (`cal-shared.wasm`)                |
@@ -89,7 +91,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.r
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`                                                                  | `app.toml:18` (8 platforms)                                                                                                         |
 | `[platforms].default_surface` / `line_mode` | `semantic` / `true`                                                                                                                                                        | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc) (`App.stdio_program`), [`stdio/build.sh`](stdio/build.sh) (`cal-shared-stdio`) |
 | `[platforms].wasm_bundle`                   | `web/cal-shared-web.wasm`                                                                                                                                                  | `app.toml:21`, [`web/build.sh`](web/build.sh) (`--output=cal-shared-web.wasm`)                                                      |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                              | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:201-202` (`30` col-0 `expect` checks at `L1779-2303`)                                 |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                                                                              | `app.toml:22-23`, `wants = \|_model\| "{}"` at `core/App.roc:212-213` (`49` col-0 `expect` checks at `L2174-2986`)                  |
 
 ## Host ABI & Platform Contracts
 
@@ -99,9 +101,9 @@ This app implements the canonical host ABI and capability contracts documented i
 [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
-- **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:149-159`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` (`core/App.roc:149-159`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:161-170`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:160-170`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` (`core/App.roc:160-170`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:172-181`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Manifest contract ([`app.toml`](app.toml)):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
-- **Capability subscription (`wants`):** `core/App.roc:201-202` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration in `app.toml:22-23`.
+- **Capability subscription (`wants`):** `core/App.roc:212-213` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration in `app.toml:22-23`.
 
 ## Scheduled CI & Fleet Registry
 
@@ -115,12 +117,3 @@ currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
 This does not certify complete historical IANA data or identify the rule
 version used to create a previously saved event. Save/ICS/op-log formats are
 unchanged.
-
-### Manifest (`app.toml`) Audit
-
-- **Run:** `20270102-020849z` (`2027-01-02T02:08:49Z` / `2027-01-01T20:08:49-06:00`)
-- **Model:** `Gemini` (executing runtime exposes only the generic name `Gemini`)
-- **Selection seed:** `Gemini|2027-01-02T02:08:49Z`
-- **Base SHA:** `48ab5513e714a3e143287cff52ca4dd0ce4b2b07`
-- **Parity & doc drift fixed:** `id = "cal-shared"`, `name = "Shared Calendar"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`; updated stale `core/App.roc` references (`program` `L149-159`, `stdio_program` `L161-170`, `wants` `L201-202`, `records`/`app_id` `L1311-1315`, and `30` col-0 `expect` checks at `L1779-2303` in the 2309-line `core/App.roc`); zero code drift.
-- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

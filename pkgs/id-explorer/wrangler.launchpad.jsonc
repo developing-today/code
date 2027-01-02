@@ -4,7 +4,12 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev", "SUPER_MOD_ACTORS": "u-489103096c6da59de0672a29767bacba674945572087d207ea5d02b8a5ed5bc5", "MAIL_NOTICES_SCHEMA": "receipts-v1" },
+  "vars": {
+    "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev",
+    "SUPER_MOD_ACTORS": "u-489103096c6da59de0672a29767bacba674945572087d207ea5d02b8a5ed5bc5",
+    "MAIL_NOTICES_SCHEMA": "receipts-v1",
+    "COMPILE_BUILDER_PUBLIC_KEY": "812635eaeb51f1eb155ff7fafe027e786cd5863c9ff26abc681f904c89bb963c"
+  },
   "preview_urls": false,
   "placement": { "mode": "smart" },
   "assets": { "directory": "./built", "binding": "STARTER", "run_worker_first": true },

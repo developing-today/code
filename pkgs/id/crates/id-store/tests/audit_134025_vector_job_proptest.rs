@@ -28,14 +28,14 @@ fn pipeline_strategy() -> impl Strategy<Value = PipelineIdentity> {
         "[a-z0-9.]{1,8}",
         "[a-z0-9.]{1,8}",
     )
-        .prop_map(|(provider, model, model_revision, preprocess_revision)| {
-            PipelineIdentity {
+        .prop_map(
+            |(provider, model, model_revision, preprocess_revision)| PipelineIdentity {
                 provider,
                 model,
                 model_revision,
                 preprocess_revision,
-            }
-        })
+            },
+        )
 }
 
 proptest! {

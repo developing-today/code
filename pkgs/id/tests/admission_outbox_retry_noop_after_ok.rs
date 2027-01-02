@@ -126,3 +126,7 @@ fn retry_outbox_after_clean_delivery_is_noop() {
     assert!(pending.is_empty());
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }
+
+// ABI.md drift audit (2027-01-02T16:13:40Z, base 80e17ec94999, model Gemini):
+// Pure-Rust integration test for id::admission (AdmissionPipeline, MemoryOutboxJournal, FileOperationLedger, OutboxHook, id_core::admission_gate, signed_envelope). Zero C/Roc FFI or ABI symbols; no ABI.md drift.
+// Verified statically (compiled_by_producer: false); Refs #20792, Refs #20785.

@@ -16,12 +16,32 @@ import {
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
 const TTL = 90_000;
+const THROTTLE_GRACE_TTL = 5 * 60_000;
 const START_WINDOW = 5 * 60_000;
 const MAX_VISITS = 100_000;
 const REPLAY_COUNTS_TTL = 5 * 60_000;
 
-function playHoursFromMs(ms) {
+export function playHoursFromMs(ms) {
   return Math.round(((ms || 0) / 3_600_000) * 10) / 10;
+}
+
+export function playMinutesFromMs(ms) {
+  const safe = Number.isFinite(ms) && ms > 0 ? ms : 0;
+  return Math.floor(safe / 60_000);
+}
+
+/**
+ * Computes the server-timed play duration delta between `seen` and `now`.
+ * When `allowGrace` is enabled (background-tab throttled intervals), elapsed
+ * times inside `(ttl, graceTtl]` are clamped to `ttl` instead of dropping to 0.
+ */
+export function computePlayDelta(seen, now, { ttl = TTL, graceTtl = THROTTLE_GRACE_TTL, allowGrace = false } = {}) {
+  if (seen === null || seen === undefined || !Number.isFinite(seen) || !Number.isFinite(now)) return 0;
+  const elapsed = now - seen;
+  if (elapsed <= 0) return 0;
+  if (elapsed < ttl) return elapsed;
+  if (allowGrace && elapsed <= graceTtl) return ttl;
+  return 0;
 }
 
 // One replaceable public snapshot per SQLite handle. No actor, permissions,
@@ -194,8 +214,10 @@ export class Catalog {
     // A leave clears only the current lease. Refreshes never append events.
     this.rows(`CREATE TABLE IF NOT EXISTS visits (
       id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL, seen INTEGER,
+      play_ms INTEGER NOT NULL DEFAULT 0, opens INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS live ON visits(id, seen, shard)");
+    this.rows("CREATE INDEX IF NOT EXISTS visits_actor ON visits(actor)");
     // At most one row per single-shard listing. Keep it in the visits
     // transaction so rollbacks and object restarts preserve the same count.
     this.rows(`CREATE TABLE IF NOT EXISTS single_occupancy (
@@ -219,7 +241,10 @@ export class Catalog {
         'app_usage', 'replay_counts', 'cabinet_placements', 'cabinet_location_history', 'arcade_layout'))
       OR (type = 'index' AND name IN ('release_history_lookup', 'publisher_tokens_actor',
         'cabinet_placements_station', 'cabinet_history_lookup'))`);
-    if (existing?.n === 11) return;
+    if (existing?.n === 11) {
+      this.#ensureGuestPlayMsColumn();
+      return;
+    }
     this.rows(`CREATE TABLE IF NOT EXISTS release_history (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, namespace TEXT NOT NULL,
       name TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,
@@ -231,12 +256,14 @@ export class Catalog {
       label TEXT NOT NULL, scopes TEXT NOT NULL, created INTEGER NOT NULL,
       last_used INTEGER, revoked INTEGER)`);
     this.rows("CREATE INDEX IF NOT EXISTS publisher_tokens_actor ON publisher_tokens(actor, created DESC)");
-    // Per-app aggregate usage counters (signed-in opens, guest opens, server-timed play_ms).
+    // Per-app aggregate usage counters (signed-in opens, guest opens, server-timed play_ms, bounded guest_play_ms).
     this.rows(`CREATE TABLE IF NOT EXISTS app_usage (
       id TEXT PRIMARY KEY,
       opens INTEGER NOT NULL DEFAULT 0,
       play_ms INTEGER NOT NULL DEFAULT 0,
-      guest_opens INTEGER NOT NULL DEFAULT 0)`);
+      guest_opens INTEGER NOT NULL DEFAULT 0,
+      guest_play_ms INTEGER NOT NULL DEFAULT 0)`);
+    this.#ensureGuestPlayMsColumn();
     // Cached public replay counts refreshed asynchronously from D1 runs_public.
     this.rows(`CREATE TABLE IF NOT EXISTS replay_counts (
       id TEXT PRIMARY KEY,
@@ -304,6 +331,22 @@ export class Catalog {
     };
   }
 
+  #ensureGuestPlayMsColumn() {
+    const cols = this.rows("PRAGMA table_info(app_usage)");
+    if (cols.length > 0 && !cols.some(c => c.name === "guest_play_ms")) {
+      this.rows("ALTER TABLE app_usage ADD COLUMN guest_play_ms INTEGER NOT NULL DEFAULT 0");
+    }
+    const visitCols = this.rows("PRAGMA table_info(visits)");
+    if (visitCols.length > 0) {
+      if (!visitCols.some(c => c.name === "play_ms")) {
+        this.rows("ALTER TABLE visits ADD COLUMN play_ms INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!visitCols.some(c => c.name === "opens")) {
+        this.rows("ALTER TABLE visits ADD COLUMN opens INTEGER NOT NULL DEFAULT 0");
+      }
+    }
+  }
+
   #projection(admin, now, ids = null) {
     const args = ids ? [JSON.stringify(ids)] : [];
     const subset = ids ? " WHERE id IN (SELECT value FROM json_each(?))" : "";
@@ -329,8 +372,8 @@ export class Catalog {
     const usage = new Map();
     const replays = new Map();
     for (const row of this.rows(
-      `SELECT id, opens, play_ms, guest_opens, NULL AS replays FROM app_usage${subset}
-      UNION ALL SELECT id, 0, 0, 0, replays FROM replay_counts${subset}`, ...args, ...args
+      `SELECT id, opens, play_ms, guest_opens, guest_play_ms, NULL AS replays FROM app_usage${subset}
+      UNION ALL SELECT id, 0, 0, 0, 0, replays FROM replay_counts${subset}`, ...args, ...args
     )) {
       if (row.replays !== null) replays.set(row.id, row.replays);
       else usage.set(row.id, row);
@@ -355,6 +398,9 @@ export class Catalog {
       const stats = counters.get(id);
       const appUsage = usage.get(id);
       const activeByShard = live.get(id) ?? {};
+      const rawPlayMs = (appUsage?.play_ms ?? 0) + (appUsage?.guest_play_ms ?? 0);
+      const playMinutes = playMinutesFromMs(rawPlayMs);
+      const playHours = playHoursFromMs(rawPlayMs);
       return {
         sha256: null, filename: null, ...listing,
         category: typeof listing.category === "string" && listing.category
@@ -363,7 +409,9 @@ export class Catalog {
         featured: Boolean(stats?.featured ?? (this.seeds.has(id) && listing.featured)),
         downloads: stats?.downloads ?? 0, users: users.get(id) ?? 0,
         opens: (appUsage?.opens ?? 0) + (appUsage?.guest_opens ?? 0),
-        playHours: playHoursFromMs(appUsage?.play_ms ?? 0),
+        playMs: playMinutes * 60_000,
+        playMinutes,
+        playHours,
         replays: replays.get(id) ?? 0,
         active: Object.values(activeByShard).reduce((sum, n) => sum + n, 0),
         activeByShard, peak: stats?.peak ?? 0, shardPeak: stats?.shardPeak ?? 0,
@@ -1120,14 +1168,15 @@ export class Catalog {
     }
     const result = ordered ? { id, applied:true } : { id };
     const live = current.seen !== null && current.seen > now - TTL;
-    const delta = live ? Math.max(0, Math.min(now - current.seen, TTL)) : 0;
+    const allowGrace = command.throttled === true && (ordered ? current.session === command.lease.session : current.shard === shard);
+    const delta = (live || allowGrace) ? computePlayDelta(current.seen, now, { ttl: TTL, graceTtl: THROTTLE_GRACE_TTL, allowGrace }) : 0;
     const single = listing.shards === 1;
     const forward = current.counted !== null && current.counted <= now;
     const fresh = forward && current.oldest > now - TTL;
     if (op === "leave") {
       if (current.seen !== null && (ordered || current.shard === shard)) {
         shared.delete(this.#sql);
-        this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ?", id, actor.id);
+        this.rows("UPDATE visits SET seen = NULL, play_ms = play_ms + ? WHERE id = ? AND actor = ?", delta, id, actor.id);
         if (delta > 0) this.#recordUsage(id, 0, delta, false);
         if (fresh && live) {
           this.rows("UPDATE single_occupancy SET n = n - 1, counted = ? WHERE id = ?", now, id);
@@ -1144,16 +1193,19 @@ export class Catalog {
     if (current.shard === shard && live && current.seen <= now && (!single || forward)) {
       // The shard and lifetime count stay the same. A renewal only moves
       // expiry later, so the old deadline is conservative. Invalidate on
-      // opening launches, clock reversals, or when rounded playHours changes.
+      // opening launches, clock reversals, or when playMinutes / playHours changes.
       if (isOpen || now < shared.get(this.#sql)?.since) shared.delete(this.#sql);
-      this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
+      this.rows("UPDATE visits SET seen = ?, play_ms = play_ms + ?, opens = opens + ? WHERE id = ? AND actor = ?",
+        now, delta, isOpen ? 1 : 0, id, actor.id);
       this.#recordUsage(id, isOpen ? 1 : 0, delta, !isOpen);
       return result;
     }
     if (current.shard === null) this.#admitVisitor(now);
     shared.delete(this.#sql);
-    this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
-      ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);
+    this.rows(`INSERT INTO visits(id, actor, shard, seen, play_ms, opens) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen,
+        play_ms = visits.play_ms + excluded.play_ms, opens = visits.opens + excluded.opens`,
+      id, actor.id, shard, now, delta, isOpen ? 1 : 0);
     this.#recordUsage(id, isOpen ? 1 : 0, delta, false);
     if (single) {
       // A conservative oldest timestamp can re-count early after a renewal
@@ -1183,15 +1235,49 @@ export class Catalog {
     const row = this.one(`INSERT INTO app_usage(id, opens, play_ms) VALUES (?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET opens = opens + excluded.opens,
         play_ms = play_ms + excluded.play_ms
-      RETURNING play_ms`, id, openDelta, playDelta);
-    if (openDelta || (checkCache && playHoursFromMs(row.play_ms) !== playHoursFromMs(row.play_ms - playDelta))) {
+      RETURNING play_ms, guest_play_ms`, id, openDelta, playDelta);
+    const total = (row.play_ms ?? 0) + (row.guest_play_ms ?? 0);
+    const prev = total - playDelta;
+    if (openDelta || (checkCache && (
+      playMinutesFromMs(total) !== playMinutesFromMs(prev) ||
+      playHoursFromMs(total) !== playHoursFromMs(prev)
+    ))) {
       shared.delete(this.#sql);
     }
   }
 
-  open(id) {
+  getUserUsage(actorId) {
+    return readUserUsage(this.#sql, actorId);
+  }
+
+  recordGuestPlay(id, guestPlayMs) {
+    this.lookup(id);
+    const raw = Number(guestPlayMs);
+    const clamped = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), TTL) : 0;
+    if (!clamped) return { id, guestPlayMs: 0 };
+    const row = this.one(`INSERT INTO app_usage(id, guest_play_ms) VALUES (?, ?)
+      ON CONFLICT(id) DO UPDATE SET guest_play_ms = guest_play_ms + excluded.guest_play_ms
+      RETURNING play_ms, guest_play_ms`, id, clamped);
+    const total = (row.play_ms ?? 0) + (row.guest_play_ms ?? 0);
+    const prev = total - clamped;
+    if (playMinutesFromMs(total) !== playMinutesFromMs(prev) ||
+        playHoursFromMs(total) !== playHoursFromMs(prev)) {
+      shared.delete(this.#sql);
+    }
+    return { id, guestPlayMs: clamped };
+  }
+
+  open(id, options = undefined) {
     this.lookup(id);
     shared.delete(this.#sql);
+    const raw = options?.guestPlayMs ?? options?.guest_play_ms;
+    const clamped = Number.isFinite(Number(raw)) && Number(raw) > 0 ? Math.min(Math.floor(Number(raw)), TTL) : 0;
+    if (clamped > 0) {
+      this.rows(`INSERT INTO app_usage(id, guest_opens, guest_play_ms) VALUES (?, 1, ?)
+        ON CONFLICT(id) DO UPDATE SET guest_opens = guest_opens + 1,
+          guest_play_ms = guest_play_ms + excluded.guest_play_ms`, id, clamped);
+      return { id, opened: true, guestPlayMs: clamped };
+    }
     this.rows(`INSERT INTO app_usage(id, guest_opens) VALUES (?, 1)
       ON CONFLICT(id) DO UPDATE SET guest_opens = guest_opens + 1`, id);
     return { id, opened: true };
@@ -1577,7 +1663,10 @@ export class Catalog {
         ...(worldPos !== undefined ? { worldPos } : {}),
         ...(slot !== undefined ? { slot } : {}),
         actor: actor.id,
-        reason: reason === "admin-pickup-drop" ? "admin-pickup-drop" : "admin-move",
+        reason:
+          reason === "admin-pickup-drop" || reason === "admin-web-move"
+            ? reason
+            : "admin-move",
         timestamp,
       });
     } catch (error) {
@@ -1895,3 +1984,44 @@ export class Catalog {
     return { ok: true, slots: normalized };
   }
 }
+
+export function readUserUsage(sql, actorId, limit = 12) {
+  const empty = { usageMs: 0, usageHours: 0, totalOpens: 0, topApps: [] };
+  if (!sql || typeof sql.exec !== "function" || typeof actorId !== "string" || !actorId) return empty;
+  try {
+    const visitCols = sql.exec("PRAGMA table_info(visits)").toArray();
+    const hasVisitUsage = visitCols.some((c) => c.name === "play_ms") && visitCols.some((c) => c.name === "opens");
+    const table = hasVisitUsage ? "visits" : (
+      sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_app_usage'").toArray().length
+        ? "user_app_usage" : null
+    );
+    if (!table) return empty;
+    const totals = sql.exec(
+      `SELECT coalesce(sum(play_ms), 0) AS ms, coalesce(sum(opens), 0) AS opens FROM ${table} WHERE actor = ?`,
+      actorId,
+    ).toArray()[0];
+    const usageMs = Number(totals?.ms ?? 0);
+    const totalOpens = Number(totals?.opens ?? 0);
+    const usageHours = Math.round((usageMs / 3_600_000) * 10) / 10;
+    const topRows = sql.exec(
+      `SELECT id, play_ms, opens FROM ${table} WHERE actor = ? AND (play_ms > 0 OR opens > 0) ORDER BY play_ms DESC, opens DESC, id ASC LIMIT ?`,
+      actorId,
+      Math.max(1, Math.min(32, Math.floor(Number(limit) || 12))),
+    ).toArray();
+    const topApps = topRows.map((row) => ({
+      id: row.id,
+      playMs: Number(row.play_ms ?? 0),
+      playHours: Math.round((Number(row.play_ms ?? 0) / 3_600_000) * 10) / 10,
+      opens: Number(row.opens ?? 0),
+    }));
+    return { usageMs, usageHours, totalOpens, topApps };
+  } catch {
+    return empty;
+  }
+}
+
+export function getUserUsage(storageOrSql, actorId, limit = 12) {
+  const sql = storageOrSql?.sql ?? storageOrSql;
+  return readUserUsage(sql, actorId, limit);
+}
+

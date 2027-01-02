@@ -1,8 +1,6 @@
 //! Edge property-based tests for `id_worlds::world::native_handoff`.
 
-use id_worlds::world::{
-    HandoffFrame, HandoffRefusal, NativeTransportError, native_socket_path,
-};
+use id_worlds::world::{HandoffFrame, HandoffRefusal, NativeTransportError, native_socket_path};
 use proptest::prelude::*;
 
 fn tag_strategy() -> impl Strategy<Value = String> {

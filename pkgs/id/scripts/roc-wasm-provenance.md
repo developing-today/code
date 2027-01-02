@@ -117,3 +117,35 @@ prove reproducibility or validate Wasm semantics. A later optimizer or stripper
 changes the artifact and invalidates the hash. Default install,
 post-processing, and runtime enforcement are follow-up work; keep the output
 and its receipt together.
+
+### Separate staged receipts
+
+The graph attachment scanner accepts an optional explicit `--receipt-dir`
+alongside `--wasm-dir`. This directory contains only producer-emitted
+`<app>-web.provenance.json` files, not Wasm modules. Each supplied receipt
+must be schema 2 or 3 and bind the matching staged module, source entry and
+compiler pin. Unknown app IDs, nonregular files, ambiguous receipts and
+a receipt whose staged Wasm is absent are rejected before output. Partial
+receipt coverage remains honest: absent sidecars do not invent a compiler
+digest. This is an opt-in transport endpoint, not a claim that older
+cached releases or normal catalog producers already emit receipts.
+
+For a clean, reviewed app web recipe, `build-app apps/calc-basic/web
+"$work/bundle"` uses its ordinary build.sh and records the fresh final Wasm.
+The absolute resolved ROC entrypoint, source entry and recipe are checked
+before/after. The schema 2 bundle names final shipped bytes, not a raw
+compiler artifact, full dependency closure or a signed attestation; it
+relies on the reviewed recipe honoring ROC. Existing app output is refused
+so an old cached module cannot be restamped. Copy the verified bundle's
+module.wasm to the selected staged <app>-web.wasm and provenance.json to
+the dedicated <app>-web.provenance.json receipt directory for graph intake.
+This opt-in recipe mode does not alter normal shard builds or cache keys.
+
+Separate receipt transport: `pkgs/id-explorer/browser_receipts.py` collects
+run-local `roc-receipts-<shard>` directories alongside staged Wasm. A
+receipt-enabled shard must supply its complete exact member set, each
+binding the final selected bytes, source entry and compiler pin. A legacy
+Wasm-only shard may still be absent; the command reports its missing apps
+without retroactive receipts. The exclusive output directory holds only
+verified receipts and is the graph scanner's optional `--receipt-dir`.
+This collector is not yet wired into the normal shard scheduler.

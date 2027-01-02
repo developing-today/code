@@ -32,13 +32,13 @@ export function normalizeCategory(input) {
 // links from explicit inputs, never from the full URL of the current app.
 export function discussionURL(target, forum = false) {
   return "/try/player/?" + new URLSearchParams({
-    app: forum ? "phpbb" : "irc", room: "links", target: normalizeTarget(target),
+    app: forum ? "forums" : "irc", room: "links", target: normalizeTarget(target),
   });
 }
 
 export function quoteURL(id) {
   if (typeof id !== "string" || !graphId.test(id)) throw new Error("Invalid public source.");
-  return "/try/player/?" + new URLSearchParams({app:"phpbb",quote:id});
+  return "/try/player/?" + new URLSearchParams({app:"forums",quote:id});
 }
 
 export function readContext(params, room) {
@@ -54,7 +54,7 @@ export function readContext(params, room) {
 
 export function conversationURL(room, id, forum = room === "forum", target) {
   if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(room) || !graphId.test(id)) throw new Error("Invalid conversation.");
-  const params = new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+  const params = new URLSearchParams({app:forum ? "forums" : "irc",room,thread:id});
   if (room === "links" && target) params.set("target",normalizeTarget(target));
   return "/try/player/?" + params;
 }

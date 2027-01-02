@@ -710,6 +710,41 @@ class CheckRegressionTests(unittest.TestCase):
             mismatches = check_regression.check_comparability(cur, base)
             self.assertTrue(any(expected in m for m in mismatches), (expected, mismatches))
 
+    def test_optional_host_sensors_validation(self) -> None:
+        """Oracle: vm-result-v1 optional hostSensors accepts null/valid bounds and rejects invalid values."""
+        legacy = make_single_result()
+        legacy.pop("hostSensors", None)
+        check_regression.validate_result(legacy)
+
+        ok_null = copy.deepcopy(legacy)
+        ok_null["hostSensors"] = {
+            "cpuTempC": None,
+            "batteryDischargeW": None,
+            "thermalStatus": None,
+        }
+        check_regression.validate_result(ok_null)
+
+        ok_measured = copy.deepcopy(legacy)
+        ok_measured["hostSensors"] = {
+            "cpuTempC": 55.25,
+            "batteryDischargeW": 2.8,
+            "thermalStatus": "light",
+        }
+        check_regression.validate_result(ok_measured)
+
+        for bad_sensors in [
+            {"cpuTempC": 151.0, "batteryDischargeW": None, "thermalStatus": None},
+            {"cpuTempC": -41.0, "batteryDischargeW": None, "thermalStatus": None},
+            {"cpuTempC": 40.0, "batteryDischargeW": -0.1, "thermalStatus": None},
+            {"cpuTempC": 40.0, "batteryDischargeW": 1.0, "thermalStatus": "hot"},
+            {"cpuTempC": None, "batteryDischargeW": None},
+            {"cpuTempC": None, "batteryDischargeW": None, "thermalStatus": None, "extra": 1},
+        ]:
+            bad = copy.deepcopy(legacy)
+            bad["hostSensors"] = bad_sensors
+            with self.assertRaises(check_regression.ValidationError):
+                check_regression.validate_result(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

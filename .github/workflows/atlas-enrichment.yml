@@ -1,0 +1,118 @@
+name: atlas enrichment
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #37138 classify scheduling lane: after-the-fact Atlas classification,
+# hosted. Every hour a bounded batch of public/internal chunks
+# (legacy shareable/personal) is classified kind/topic/sensitivity
+# with Workers AI Clef-flash on the direct $0 route (free Neurons,
+# caps in enrich.py; no GCP, no paid fallback) and the stamped records
+# land back in the same Turso shard. Low-confidence answers and
+# proposed sensitivity raises are queued in enrichment_review_queue
+# in-shard for a human. Idempotent anti-join: each run resumes where
+# the last stopped and newly ingested chunks are picked up
+# automatically. Nothing relies on the laptop; tokens are fetched per
+# run over Actions OIDC (grant in
+# pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
+# staged as GitHub secrets. Output is counts only. Neuron allocation
+# (cycle-3 re-cut, 2027-01-02; see doc/fleet-schedule-registry.md):
+# 41 neurons/run x 24 hourly = 984/day of the 10,000/day free
+# allocation (<=1,000 classification slice); summaries take
+# 625/run x 4 = 2,500/day, tagging 375/run x 4 = 1,500/day, entity
+# linking and dedup spend 0, embeddings reserve 3,000/day, and the
+# remainder is reserve. Summaries and entity loops are staggered off
+# this loop's :37 slot.
+# The audit step fails the run on any sensitivity violation.
+
+# Primary trigger (#37326/#37340): the fleet-hosted Cloudflare cron
+# (pkgs/fleet/hosted-worker/src/atlas-scheduler.ts) read-back-checks
+# this loop every 5 min and dispatches workflow_dispatch when due.
+# The schedule cron below is a fallback only: GitHub schedule events
+# shed repo-wide and this loop has zero schedule-event runs ever, so
+# the cron declaration alone never makes the loop "scheduled".
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_jobs:
+        description: "Max chunks this run"
+        default: "25"
+      dry_run:
+        description: "Dry run (no provider calls, no writes)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "37 * * * *"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: atlas-enrichment
+  cancel-in-progress: false
+
+jobs:
+  enrich:
+    name: "full (main tier): atlas classification batch"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the enrichment unit tests
+        working-directory: scripts/atlas/enrichment
+        run: python3 -m unittest test_enrich test_summaries test_audit -v
+      - name: Fetch tokens through the secrets door OIDC grant
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r .value)"
+          echo "::add-mask::$oidc_token"
+          names="turso.atlas-core-internal-fleet-repos-01-token,turso.atlas-core-internal-fleet-repos-02-token,turso.atlas-core-internal-fleet-repos-03-token,cloudflare.api-token-web-search"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=$names")"
+          printf '%s' "$lookup" | jq -r '.entries[].value' | while IFS= read -r v; do
+            echo "::add-mask::$v"
+          done
+          turso_tokens="$(printf '%s' "$lookup" | jq -c '
+            [.entries[] | select(.name | startswith("turso."))
+             | {key: (.name | sub("^turso\\."; "") | sub("-token$"; "")),
+                value: .value}] | from_entries')"
+          cf_token="$(printf '%s' "$lookup" | jq -r '.entries[] | select(.name=="cloudflare.api-token-web-search") | .value')"
+          test "$(printf '%s' "$turso_tokens" | jq 'length')" = "3"
+          test -n "$cf_token" && test "$cf_token" != "null"
+          {
+            echo "ATLAS_TURSO_TOKENS_JSON=$turso_tokens"
+            echo "CF_AI_TOKEN=$cf_token"
+          } >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup turso_tokens cf_token
+      - name: Census before
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
+        run: python3 scripts/atlas/enrichment/enrich.py census
+      - name: Run classification batch
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
+          MAX_JOBS: ${{ inputs.max_jobs || '25' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
+          python3 scripts/atlas/enrichment/enrich.py run \
+            --max-jobs "$MAX_JOBS" \
+            --max-neurons-per-run 41 \
+            --max-usd-per-run 0 \
+            --min-confidence 0.30 \
+            --raise-threshold 0.5 \
+            $extra
+      - name: Census after
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 234b866b99ce2b142d7963d8d139cbfa
+        run: python3 scripts/atlas/enrichment/enrich.py census
+      - name: Audit (coverage, violations must be 0, stale stamps)
+        run: >-
+          python3 scripts/atlas/enrichment/audit.py
+          --shards atlas-core-internal-fleet-repos-01,atlas-core-internal-fleet-repos-02,atlas-core-internal-fleet-repos-03

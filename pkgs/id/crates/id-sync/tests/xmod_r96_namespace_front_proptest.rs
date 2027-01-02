@@ -7,9 +7,7 @@
 //!
 //! Refs #4406, #22006.
 
-use id_sync::namespace_front::{
-    Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
-};
+use id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront, is_current, name_key};
 use proptest::prelude::*;
 
 proptest! {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Usage: publish.py [--actions-run RUN_ID --sha SHA]
+"""Usage: publish.py [--actions-run RUN_ID --sha SHA [--export-dir DIR]]
 
 No arguments: the laptop fallback signer. Installed on the trusted
 Fleet host, it scans for successful Deploy runs in
@@ -12,6 +12,11 @@ only the artifact's provenance check differs, because the run is
 still in progress. Signing entries come from the Secrets Door via
 fetch_signing_secrets.py, never from GitHub secrets.
 
+--export-dir: optional directory (only with --actions-run/--sha)
+where the 6 prepared release artifacts are copied before the
+temporary working directory is cleaned up, so CI can attest and
+SBOM-scan the final signed artifacts.
+
 Never checks out, imports or executes anything from a workflow
 artifact or a release tag.
 """
@@ -22,6 +27,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -211,7 +217,6 @@ def advances(before, code, name):
 
 def generate_sbom(signed, web, code, name, sha, out_path):
     """Generate a CycloneDX 1.5 SBOM for the signed APK (syft if available, else manifest SBOM)."""
-    import shutil
     syft = shutil.which("syft")
     if syft:
         subprocess.run([syft, f"file:{signed}", "-o", f"cyclonedx-json={out_path}"], check=True)
@@ -402,7 +407,19 @@ def actions_artifact(artifacts, run_id, sha):
     return matches[0]
 
 
-def actions_main(run_id, sha):
+def export_prepared_files(files, export_dir):
+    """Copy prepared release artifacts into export_dir before TemporaryDirectory exits."""
+    dest = Path(export_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    exported = []
+    for src in files:
+        target = dest / src.name
+        shutil.copy2(src, target)
+        exported.append(target)
+    return exported
+
+
+def actions_main(run_id, sha, export_dir=None):
     """Publish this run's artifact. Mirrors the laptop loop's checks:
     main ancestry, monotonic channel, append-only numbered release.
     A channel already at this version is a verified no-op, which is
@@ -437,17 +454,39 @@ def actions_main(run_id, sha):
         unpack(path, work, item["digest"], sha)
         files = prepare(work, code, name, sha)
         publish(files, name, sha, run_id)
+        if export_dir is not None:
+            export_prepared_files(files, export_dir)
+
+
+USAGE = "Usage: publish.py [--actions-run RUN_ID --sha SHA [--export-dir DIR]]"
+
+
+def parse_actions_args(argv):
+    """Strict #3352 CLI parser for actions mode; returns (run_id, sha, export_dir) or None for laptop mode."""
+    if len(argv) == 1:
+        return None
+    if len(argv) not in (5, 7) or argv[1] != "--actions-run" or argv[3] != "--sha":
+        sys.exit(USAGE)
+    run_id, sha = argv[2], argv[4]
+    if not run_id.isdigit() or not re.fullmatch(SHA, sha):
+        sys.exit(USAGE)
+    export_dir = None
+    if len(argv) == 7:
+        if argv[5] != "--export-dir":
+            sys.exit(USAGE)
+        raw_export = argv[6]
+        if not raw_export or not raw_export.strip() or "\x00" in raw_export or raw_export.startswith("-"):
+            sys.exit(USAGE)
+        export_dir = Path(raw_export)
+    return int(run_id), sha, export_dir
 
 
 def main():
-    if len(sys.argv) == 5 and sys.argv[1] == "--actions-run" and sys.argv[3] == "--sha":
-        run_id, sha = sys.argv[2], sys.argv[4]
-        if not run_id.isdigit() or not re.fullmatch(SHA, sha):
-            sys.exit("Usage: publish.py [--actions-run RUN_ID --sha SHA]")
-        actions_main(int(run_id), sha)
+    parsed = parse_actions_args(sys.argv)
+    if parsed is not None:
+        run_id, sha, export_dir = parsed
+        actions_main(run_id, sha, export_dir=export_dir)
         return
-    if len(sys.argv) != 1:
-        sys.exit("Usage: publish.py [--actions-run RUN_ID --sha SHA]")
     state = Path.home() / ".local/state/id-launchpad"
     state.mkdir(parents=True, exist_ok=True)
     last = state / "published"

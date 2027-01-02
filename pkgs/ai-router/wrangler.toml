@@ -1,0 +1,29 @@
+# ai-router Worker. Secrets by name only, uploaded at deploy:
+#   AI_ROUTER_TOKENS  JSON {"<token>": ["ai:rerank","ai:embed","ai:decision"]}
+#   SERVICE_TOKEN / ACCESS_CLIENT_ID / ACCESS_CLIENT_SECRET
+#                     Atlas pinned-space embed door (fleet search service)
+#   VOYAGE_API_KEY / GEMINI_API_KEY  optional pool fallbacks
+name = "ai-router"
+main = "src/index.ts"
+compatibility_date = "2025-09-15"
+workers_dev = true
+
+[ai]
+binding = "AI"
+
+[vars]
+SERVICE_BASE = "https://atlas-search.security.cab"
+DAILY_CAP_USD = "1"
+VERSION = "unknown"
+
+[[kv_namespaces]]
+binding = "METER"
+id = "4a2e799ffaa34a25a74192a2ae4286e0"
+
+[triggers]
+crons = ["*/5 * * * *", "7 * * * *"]
+
+[[services]]
+binding = "PM_LIVE"
+service = "pm-service"
+entrypoint = "LiveEventsEntrypoint"

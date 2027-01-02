@@ -170,7 +170,8 @@ fn offline_replay_subday_floor_boundaries_and_epoch_underflow_safety() {
 }
 
 #[test]
-fn offline_replay_permutation_duplicates_and_review_flag_invariance() -> Result<(), Box<dyn Error>> {
+fn offline_replay_permutation_duplicates_and_review_flag_invariance() -> Result<(), Box<dyn Error>>
+{
     let base = baseline_facts();
     let expected = compute_signals(&base, BASE_NOW_MS);
     let expected_json = serde_json::to_string(&expected)?;

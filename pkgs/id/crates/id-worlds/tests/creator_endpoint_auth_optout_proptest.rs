@@ -4,9 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use id_worlds::creator_dashboard::{
-    AuthorDashboard, DashboardTotals, QueueCounts, WorldDashboard,
-};
+use id_worlds::creator_dashboard::{AuthorDashboard, DashboardTotals, QueueCounts, WorldDashboard};
 use id_worlds::creator_endpoint::{
     CallerAuth, ENDPOINT_SCHEMA_VERSION, EndpointError, EndpointRole, EndpointView,
     OPT_OUT_SCHEMA_VERSION, OptOutList, serve, serve_world, served_world_ids,
@@ -71,7 +69,12 @@ fn arb_dashboard() -> impl Strategy<Value = AuthorDashboard> {
     )
         .prop_flat_map(|(author, built_at_ms, ids, (or, cr, oa, ca))| {
             let world_strats: Vec<_> = ids.into_iter().map(arb_world_dashboard).collect();
-            (Just(author), Just(built_at_ms), world_strats, Just((or, cr, oa, ca)))
+            (
+                Just(author),
+                Just(built_at_ms),
+                world_strats,
+                Just((or, cr, oa, ca)),
+            )
         })
         .prop_map(|(author, built_at_ms, worlds, (or, cr, oa, ca))| {
             let mut totals = DashboardTotals {
@@ -83,8 +86,9 @@ fn arb_dashboard() -> impl Strategy<Value = AuthorDashboard> {
                 totals.joins_revoked = totals.joins_revoked.saturating_add(w.joins_revoked);
                 totals.program_runs = totals.program_runs.saturating_add(w.program_runs);
                 totals.draft_programs = totals.draft_programs.saturating_add(w.draft_programs);
-                totals.published_programs =
-                    totals.published_programs.saturating_add(w.published_programs);
+                totals.published_programs = totals
+                    .published_programs
+                    .saturating_add(w.published_programs);
             }
             AuthorDashboard {
                 schema_version: 1,

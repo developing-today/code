@@ -20,8 +20,8 @@ jobs:
   runtime:
     needs: packaging-contract
     runs-on: ubuntu-24.04
-    # A cold Nix cache can need longer than 90 minutes for the full runtime closure.
-    timeout-minutes: 180
+    # The full runtime closure exceeded three hours without reaching its test summary.
+    timeout-minutes: 360
     permissions:
       contents: read
       attestations: write
@@ -33,11 +33,6 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
       - name: Build once, probe world CLI, export full runtime closure
         run: >-
           python3 .github/scripts/id-runtime-artifact.py

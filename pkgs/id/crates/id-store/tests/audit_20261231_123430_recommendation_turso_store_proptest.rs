@@ -40,8 +40,10 @@ impl SqliteTransport {
 
     fn fail_after(&self, remaining_ok_calls: usize) {
         let current = self.calls.load(Ordering::SeqCst);
-        self.fail_on_call
-            .store(current.saturating_add(remaining_ok_calls).saturating_add(1), Ordering::SeqCst);
+        self.fail_on_call.store(
+            current.saturating_add(remaining_ok_calls).saturating_add(1),
+            Ordering::SeqCst,
+        );
     }
 
     fn clear_fault(&self) {
@@ -177,10 +179,12 @@ impl PipelineTransport for SqliteTransport {
         let call_num = self.calls.fetch_add(1, Ordering::SeqCst).saturating_add(1);
         let fail_target = self.fail_on_call.load(Ordering::SeqCst);
         if fail_target != 0 && call_num >= fail_target {
-            return Err(TursoError::Transport("injected transport failure".to_owned()));
+            return Err(TursoError::Transport(
+                "injected transport failure".to_owned(),
+            ));
         }
-        let parsed: Json = serde_json::from_slice(body)
-            .map_err(|err| TursoError::Protocol(err.to_string()))?;
+        let parsed: Json =
+            serde_json::from_slice(body).map_err(|err| TursoError::Protocol(err.to_string()))?;
         let requests = parsed
             .get("requests")
             .and_then(Json::as_array)

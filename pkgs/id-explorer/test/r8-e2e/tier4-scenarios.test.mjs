@@ -1663,11 +1663,14 @@ describe("Scenario 4 — End-to-End Vendor, Catalog, Roc Arcade & Verification P
     const crosswalk = readRepoJson("doc/roc-arcade-program/catalog-crosswalk.json");
     const cwEntries = Array.isArray(crosswalk)
       ? crosswalk
-      : Array.isArray(crosswalk.entries)
-        ? crosswalk.entries
-        : Array.isArray(crosswalk.items)
-          ? crosswalk.items
-          : [];
+      : [
+          ...(Array.isArray(crosswalk.entries)
+            ? crosswalk.entries
+            : Array.isArray(crosswalk.items)
+              ? crosswalk.items
+              : []),
+          ...(Array.isArray(crosswalk.tags) ? crosswalk.tags : []),
+        ];
     const cwTotalRaw =
       crosswalk?.summary?.totalEntries ??
       crosswalk?.summary?.total_entries ??
@@ -1692,7 +1695,7 @@ describe("Scenario 4 — End-to-End Vendor, Catalog, Roc Arcade & Verification P
       .map((line) => line.trim())
       .filter(
         (line) =>
-          /^\|(?:\s*(?:\*\*)?(?:#?\d+|`?[A-Za-z0-9]))/.test(line) &&
+          /^\|(?:\s*(?:\*\*)?`?(?:#?\d+|[A-Za-z0-9]))/.test(line) &&
           !/^\|\s*:?-{2,}/.test(line) &&
           !/^\|\s*(?:#|No\.?|Target|ID|Platform|Name|System|Entry)\s*\|/i.test(line),
       );

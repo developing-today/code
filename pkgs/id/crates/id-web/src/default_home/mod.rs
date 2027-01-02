@@ -9,7 +9,8 @@
 //!
 //! 1. **Top (`#region-qotd`)** — deterministic daily Quote of the Day banner.
 //! 2. **Left (`#region-stream`)** — Global All-`id` Interactive Stream
-//!    (`chat`, `phpbb`, `tweet`, `app_result`) with XSS-safe rendering and a
+//!    (`chat`, `forums`, `microblog`, `app_result`; plus legacy `phpbb`/`tweet`
+//!    compat aliases) with XSS-safe rendering and a
 //!    native `<form method="POST" action="/api/stream/post">` working both with
 //!    and without JavaScript.
 //! 3. **Center (`#region-center`)** — largest pane at XL (`>= 1280px`), combining
@@ -26,6 +27,7 @@ mod compute;
 mod graph;
 mod protocols;
 mod stream_ui;
+mod stream_ui_graph;
 mod surface;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +48,7 @@ pub(crate) use protocols::is_safe_viewer_url;
 pub use protocols::parse_d1_uri;
 pub use stream_ui::{
     DefaultHomeQuery, default_home_page_handler, normalize_default_view, render_default_home_html,
-    render_default_home_html_with_doc,
+    render_default_home_html_with_doc, render_default_home_html_with_graph,
 };
 pub use surface::{NativeAppExecutor, NativeAppView};
 
@@ -169,7 +171,7 @@ impl DefaultHomeState {
             },
             StreamEntry {
                 id: "st-2".to_owned(),
-                kind: "phpbb".to_owned(),
+                kind: "forums".to_owned(),
                 author: "bob".to_owned(),
                 body: "Thread: Architecture notes for default view.".to_owned(),
                 reply_to: None,
@@ -180,7 +182,7 @@ impl DefaultHomeState {
             },
             StreamEntry {
                 id: "st-3".to_owned(),
-                kind: "tweet".to_owned(),
+                kind: "microblog".to_owned(),
                 author: "carol".to_owned(),
                 body: "Deterministic polar radial graphs shipped!".to_owned(),
                 reply_to: None,
@@ -4775,5 +4777,358 @@ mod tests {
         ] {
             assert!(!html.contains(forbidden), "SSR GET / leaked {forbidden}");
         }
+    }
+
+    #[tokio::test]
+    async fn canonical_routes_labels_and_legacy_compat_aliases_work() {
+        let (state, dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+
+        // 1. Home HTML emits canonical links and stream-kind options (no /phpbb/ or /obsidian/ links)
+        let (status, _, bytes) = send_req(
+            &router,
+            Request::builder().uri("/").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let home_html = String::from_utf8(bytes).unwrap();
+        assert!(home_html.contains("href=\"/vault/editor\""));
+        assert!(home_html.contains("href=\"/forums/board/general\""));
+        assert!(home_html.contains("<option value=\"forums\">forums</option>"));
+        assert!(home_html.contains("<option value=\"microblog\">microblog</option>"));
+        assert!(!home_html.contains("href=\"/obsidian/editor\""));
+        assert!(!home_html.contains("href=\"/phpbb/board/general\""));
+        assert!(!home_html.contains("<option value=\"phpbb\">"));
+        assert!(!home_html.contains("<option value=\"tweet\">"));
+
+        // 2. Stream API accepts canonical kinds AND legacy compat kinds
+        for (kind, body_text) in [
+            ("forums", "canonical forum post"),
+            ("microblog", "canonical microblog post"),
+            ("vault", "canonical vault post"),
+            ("photo-feed", "canonical photo-feed post"),
+            ("issue-board", "canonical issue-board post"),
+            ("phpbb", "legacy phpbb compat post"),
+            ("tweet", "legacy tweet compat post"),
+        ] {
+            let payload = serde_json::json!({
+                "kind": kind,
+                "author": "alice",
+                "body": body_text,
+            })
+            .to_string();
+            let (st, _, resp_bytes) = send_req(
+                &router,
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/stream/post")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::ACCEPT, "application/json")
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(st, StatusCode::CREATED, "stream post failed for kind={kind}");
+            let parsed: Value = serde_json::from_slice(&resp_bytes).unwrap();
+            assert_eq!(parsed["entry"]["kind"], kind);
+        }
+
+        // 3. Canonical /forums/board/general HTML emits /forums/* links and /api/forums/topic form;
+        //    legacy /phpbb/board/general alias stays functional.
+        let (st, _, b) = send_req(
+            &router,
+            Request::builder()
+                .uri("/forums/board/general")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let forums_html = String::from_utf8(b).unwrap();
+        assert!(forums_html.contains("href=\"/forums/board/general\""));
+        assert!(forums_html.contains("action=\"/api/forums/topic\""));
+        assert!(!forums_html.contains("/phpbb/"));
+        assert!(!forums_html.contains("/api/phpbb/"));
+
+        let (st_legacy, _, _) = send_req(
+            &router,
+            Request::builder()
+                .uri("/phpbb/board/general")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st_legacy, StatusCode::OK);
+
+        // 4. Canonical /api/forums/* and legacy /api/phpbb/* share state and freshness tokens.
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/forums/board")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "id": "dev", "name": "Development" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/forums/topic")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "object_id": "topic-canon-1",
+                        "board": "dev",
+                        "author": "alice",
+                        "title": "Canonical Forums",
+                        "body": "Hello from /api/forums/topic"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Reply via canonical /api/forums/post, read via canonical /api/forums/view AND legacy /api/phpbb/view
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/forums/post")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "topic_id": "topic-canon-1",
+                        "object_id": "post-canon-1",
+                        "author": "bob",
+                        "body": "Canonical reply"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        let (st, _, view_bytes) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/forums/view?topic_id=topic-canon-1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let view_json: Value = serde_json::from_slice(&view_bytes).unwrap();
+        let tok = view_json["freshness_token"].clone();
+        assert_eq!(tok["view_id"], "forums:topic-canon-1");
+
+        // Poll via both canonical /api/forums/poll and legacy /api/phpbb/poll
+        for poll_uri in ["/api/forums/poll", "/api/phpbb/poll"] {
+            let (pst, _, pb) = send_req(
+                &router,
+                Request::builder()
+                    .method("POST")
+                    .uri(poll_uri)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::json!({ "token": tok }).to_string()))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(pst, StatusCode::OK);
+            let pjson: Value = serde_json::from_slice(&pb).unwrap();
+            assert_eq!(pjson["status"], "nothing-new");
+        }
+
+        // Theme get/post on canonical /api/forums/theme
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/forums/theme")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "name": "slate", "board": "dev" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/forums/theme?name=slate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // 5. Vault editor emits canonical fetch('/api/vault/notes/...'), and /api/vault/* & /api/obsidian/* interoperate.
+        let (st, _, vault_html_bytes) = send_req(
+            &router,
+            Request::builder()
+                .uri("/vault/editor?doc=canon-note")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let vault_html = String::from_utf8(vault_html_bytes).unwrap();
+        assert!(vault_html.contains("fetch('/api/vault/notes/'"));
+        assert!(!vault_html.contains("/api/obsidian/notes/"));
+
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/vault/notes/canon-note")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "content": "Hello [[target]]", "owner": "alice" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Legacy /api/obsidian/notes/{id} reads the note saved via /api/vault/notes/{id}
+        let (st, _, note_bytes) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/obsidian/notes/canon-note?actor=alice")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let note_json: Value = serde_json::from_slice(&note_bytes).unwrap();
+        assert_eq!(note_json["content"], "Hello [[target]]");
+
+        // 6. Interchange export defaults profile to "vault" and still accepts "obsidian" alias.
+        let default_exp = dir.path().join("interchange-default");
+        std::fs::create_dir_all(&default_exp).unwrap();
+        let (st, _, exp_bytes) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/interchange/export")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "actor": "alice",
+                        "out_dir": default_exp.to_str().unwrap()
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let exp_json: Value = serde_json::from_slice(&exp_bytes).unwrap();
+        assert_eq!(exp_json["manifest"]["profile"], "vault");
+
+        let legacy_exp = dir.path().join("interchange-obsidian");
+        std::fs::create_dir_all(&legacy_exp).unwrap();
+        let (st, _, legacy_exp_bytes) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/interchange/export")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "actor": "alice",
+                        "out_dir": legacy_exp.to_str().unwrap(),
+                        "profile": "obsidian"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let legacy_exp_json: Value = serde_json::from_slice(&legacy_exp_bytes).unwrap();
+        assert_eq!(legacy_exp_json["manifest"]["profile"], "obsidian");
+
+        // 7. Microblog & Photo Feed canonical routes work with canonical defaults & compat aliases.
+        let (st, _, _) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/microblog/post")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "author": "alice", "body": "Hello #microblog" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let (st, _, tl_bytes) = send_req(
+            &router,
+            Request::builder()
+                .uri("/api/microblog/timeline")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let tl_json: Value = serde_json::from_slice(&tl_bytes).unwrap();
+        assert_eq!(tl_json["freshness_token"]["view_id"], "microblog:timeline");
+        let (st, _, poll_bytes) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/twitter/poll")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "token": tl_json["freshness_token"] }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let poll_json: Value = serde_json::from_slice(&poll_bytes).unwrap();
+        assert_eq!(poll_json["mode"], "nothing-new");
+
+        let (st, _, post_bytes) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/photo-feed/feed")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "id": "pf-1", "author": "alice", "caption": "Sunrise" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let _post_json: Value = serde_json::from_slice(&post_bytes).unwrap();
+        let (st, _, reply_bytes) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/photo-feed/feed/reply")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "post_id": "pf-1", "author": "bob", "body": "Nice shot" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let reply_json: Value = serde_json::from_slice(&reply_bytes).unwrap();
+        assert_eq!(reply_json["reply"]["source_app"], "photo-feed");
     }
 }

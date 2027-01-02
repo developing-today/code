@@ -23,7 +23,10 @@ use proptest::prelude::*;
 use redb::Database;
 use tempfile::tempdir;
 
-fn make_authorizer(audience: &str, ttl_secs: u64) -> Result<(tempfile::TempDir, LoginAuthorizer), TestCaseError> {
+fn make_authorizer(
+    audience: &str,
+    ttl_secs: u64,
+) -> Result<(tempfile::TempDir, LoginAuthorizer), TestCaseError> {
     let Ok(dir) = tempdir() else {
         return Err(TestCaseError::fail("failed to create tempdir"));
     };

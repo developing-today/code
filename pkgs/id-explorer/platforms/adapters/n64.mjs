@@ -21,6 +21,8 @@ import {
   deepFreeze,
   defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const N64_WIDTH = 320;
@@ -54,7 +56,7 @@ export const N64_SYSTEM_DESCRIPTOR = deepFreeze({
     tier: "homebrew-subset",
     guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
     scope:
-      "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP omitted). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM MIPS R4300i big-endian + CP0/TLB + COP1 FPU + RSP + RDP + PI DMA firmware-free HLE core (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, AI RDRAM stereo PCM DMA, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
@@ -951,6 +953,12 @@ export function createN64Adapter(arg) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

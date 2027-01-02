@@ -64,11 +64,16 @@ is a ceremony the other way: it must name its key destination (--private-store o
 hardcoded loop. Root level (§3.2): classical roots cross-certify each other's keys and \
 the ML-DSA key; the ML-DSA root certifies nothing classical. Issuer level (§24.2): \
 issuer keys are directly cross-signed under every eligible root with the same \
-asymmetry. --cross-signing selects none | roots-only | issuers-direct | both."
+asymmetry. --cross-signing selects none | roots-only | issuers-direct | both. \
+Root cross-certificates never clone the root expiry: they expire at \
+min(root not-after, not-before + 15y) by default, or at an explicit \
+--cross-not-after / --cross-valid-for at or under that cap (past-cap is \
+refused) — final PKI design 2027-01-02, #9163."
             .to_string(),
         "pq-policy" => "Post-quantum assurance is a verifier policy (§3.2), not an issuance \
 property. `chain test --trust pq` trusts only the ML-DSA root AND requires every key \
-and signature in the path to be ML-DSA-44; a classical cross-certificate over the \
+and signature in the path to be ML-DSA (87 root / 65 intermediate / 44 leaf tiers, \
+parent never smaller than child); a classical cross-certificate over the \
 ML-DSA key does not create a PQ path for a classical leaf. `roots-all` trust gives \
 compatibility, not PQ assurance."
             .to_string(),

@@ -55,5 +55,6 @@ jobs:
             fi
           done
           python3 test/test_prune_ci_events.py
+          python3 test/test_check_runner_policy.py
           npm ci
           npm test

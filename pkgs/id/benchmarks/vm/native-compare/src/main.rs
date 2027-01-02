@@ -34,6 +34,45 @@ fn ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
+#[cfg(unix)]
+fn process_cpu_secs() -> Option<f64> {
+    #[repr(C)]
+    struct Timeval {
+        tv_sec: std::ffi::c_long,
+        #[cfg(target_os = "macos")]
+        tv_usec: i32,
+        #[cfg(not(target_os = "macos"))]
+        tv_usec: std::ffi::c_long,
+    }
+    #[repr(C)]
+    struct Rusage {
+        ru_utime: Timeval,
+        ru_stime: Timeval,
+        _rest: [std::ffi::c_long; 32],
+    }
+    extern "C" {
+        fn getrusage(who: std::ffi::c_int, usage: *mut Rusage) -> std::ffi::c_int;
+    }
+    const RUSAGE_SELF: std::ffi::c_int = 0;
+    let mut usage = std::mem::MaybeUninit::<Rusage>::zeroed();
+    // SAFETY: `usage` is a valid aligned pointer to an oversized `Rusage` buffer.
+    let rc = unsafe { getrusage(RUSAGE_SELF, usage.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: `getrusage` returned 0 and initialized `ru_utime` and `ru_stime`.
+    let u = unsafe { usage.assume_init() };
+    let user = u.ru_utime.tv_sec as f64 + (u.ru_utime.tv_usec as f64) * 1e-6;
+    let sys = u.ru_stime.tv_sec as f64 + (u.ru_stime.tv_usec as f64) * 1e-6;
+    let total = user + sys;
+    (total.is_finite() && total >= 0.0).then_some(total)
+}
+
+#[cfg(not(unix))]
+fn process_cpu_secs() -> Option<f64> {
+    None
+}
+
 fn parse(args: &[String]) -> Result<Option<Opts>, String> {
     let mut engine = None;
     let mut wasm = None;
@@ -342,10 +381,19 @@ fn main() {
         eprintln!("cannot read --inputs: {x}");
         std::process::exit(1)
     });
+    let cpu_start = process_cpu_secs();
+    let wall_start = Instant::now();
     let r = match opts.engine.as_str() {
         "wasmtime-aot" | "wasmtime-interp" => run_wasmtime(&opts, &wasm, &inputs),
         _ => run_wasmi(&opts, &wasm, &inputs),
     };
+    let wall_ms = ms(wall_start.elapsed());
+    let process_cpu_ms = cpu_start
+        .zip(process_cpu_secs())
+        .map(|(start, end)| (end - start).max(0.0) * 1000.0);
+    let cpu_wall_ratio = process_cpu_ms
+        .filter(|_| wall_ms > 0.0)
+        .map(|cpu| cpu / wall_ms);
     match r {
         Ok(r) => {
             println!(
@@ -361,6 +409,9 @@ fn main() {
                     "fuelMaxPerFrame": r.fuel_max_per_frame,
                     "artifactBytes": r.artifact_bytes, "ticksExecuted": inputs.len(),
                     "ticksSkipped": 0, "note": r.note,
+                    "processCpuMs": process_cpu_ms,
+                    "wallMs": wall_ms,
+                    "cpuWallRatio": cpu_wall_ratio,
                 })
             );
         }
@@ -368,5 +419,30 @@ fn main() {
             eprintln!("run error: {m}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // Oracle: getrusage(RUSAGE_SELF) on Unix returns finite, non-negative, monotonic CPU time.
+    fn process_cpu_secs_is_monotonic_on_unix() -> Result<(), &'static str> {
+        #[cfg(unix)]
+        {
+            let before =
+                process_cpu_secs().ok_or("getrusage(RUSAGE_SELF) should succeed on Unix")?;
+            assert!(before.is_finite() && before >= 0.0);
+            let mut acc = 0u64;
+            for i in 0..50_000u64 {
+                acc = acc.wrapping_add(std::hint::black_box(i).wrapping_mul(31));
+            }
+            std::hint::black_box(acc);
+            let after =
+                process_cpu_secs().ok_or("getrusage(RUSAGE_SELF) should succeed on Unix")?;
+            assert!(after.is_finite() && after >= before);
+        }
+        Ok(())
     }
 }

@@ -43,7 +43,14 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 | `[platforms].supported`                     | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`            | `app.toml:18` (8 platforms)                                                                                                                 |
 | `[platforms].default_surface` / `line_mode` | `text` / `true`                                                                                                      | `app.toml:19-20`, [`stdio/main.roc`](stdio/main.roc), [`stdio/build.sh`](stdio/build.sh) -> `build-midway.sh` (`eight-queens-stdio`)        |
 | `[platforms].wasm_bundle`                   | `web/eight-queens-web.wasm`                                                                                          | `app.toml:21`, [`web/build.sh`](web/build.sh) -> `build-midway.sh` (`eight-queens-web.wasm`)                                                |
-| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                        | `app.toml:22-23`, `wants =                                                                                                                  | _m  | "{}"`at`game/Game.roc:67-68` (`27`inline`expect` checks) |
+| `[platforms].purity` / `permissions`        | `pure` / `[]`                                                                                                        | `app.toml:22-23`, `wants = \|_m\| "{}"` at `game/Game.roc:67-68` (`27` inline `expect` checks)                                              |
+
+### Manifest (app.toml) Audit
+
+- **Audit run:** `2027-01-02T03:56:22Z` / `2027-01-01T21:56:22-06:00` (`base_sha` `1d0b47d2e32e6f6cc71358217880fc37e88d284f`; model: `Gemini (executing runtime exposes only the generic model name Gemini)`)
+- **Manifest (`app.toml`, parsed via `tomllib.loads`):** `id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/eight-queens"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/eight-queens-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source & entrypoint parity (`game/Game.roc`, 446 lines):** `program` (`L39`), `layout` (`L64-65`), `wants` (`L67-68`, `wants = |_m| "{}"`), `records` (`L294-298`, `"app_id":"eight-queens"`), `snapshot` (`L307`, `Q1`), `restore` (`L331`), `27` inline `expect` checks. Platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc` with `Inspect.stdio(Game.program)`) and zero-arg Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) all match.
+- **Drift status:** Zero manifest/source drift; fixed broken Markdown table pipes in `## Manifest (app.toml)`.
 
 ## Host ABI & Platform Contracts
 
@@ -59,7 +66,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 - **Stdio (`stdio/main.roc:12`)**: wraps `Game.program` (`game/Game.roc:29-39`) via
   `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
   against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (targeting the native `x64musl` 3-callback stdio platform `roc_init`, `roc_update`, `roc_view`), driven by
+  (targeting the native `x64musl`/`arm64musl` 3-callback stdio platform `roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:67-68` returns `wants = |_m| "{}"`

@@ -597,11 +597,11 @@
           # Materialize the canonical fixtures before cargo test.
           if [ -L doc ]; then rm doc; fi
           mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
-          cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+          cp ${./crates/id-core/tests/fixtures/d5_link_display/graph.json} \
             doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
-          cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+          cp ${./crates/id-core/tests/fixtures/d5_link_display/expected.json} \
             doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
-          cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+          cp ${./crates/id-core/tests/fixtures/d5_link_display/floor_expected.json} \
             doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
           export ID_TEST_VFS_DESIGN=${../../doc/2026-11-25T01-14-10Z_design_atlas_vfs_h1_location_profile_14177/fixtures/vfs-location-v1.json}
           export ID_TEST_RELAY_DESIGN=${../../doc/2026-10-11T03-44-33Z_design_groups_events_delegation/connectivity/relay}
@@ -1948,6 +1948,7 @@
                 nativeBuildInputs = [
                   pkgs.pkg-config
                   pkgs.cmake
+                  pkgs.python3 # RSS self-test launches a Python child during checks.
                   rustToolchain
                   rocCompiler
                 ];

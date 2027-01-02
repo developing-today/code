@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 263, 2027-01-02T04:31:11Z, model: Gemini [generic]):
+//! Pure Rust host-side spec-derived table tests for `id_core::localization_bundle`.
+//! Verified zero FFI exports or Roc platform ABI symbols (`roc-web-wasm`/`roc-world` ABI.md); no code drift.
+//!
 //! Spec-derived table tests for `id_core::localization_bundle`.
 //!
 //! Covers `L10N_BUNDLE_SCHEMA`, `publisher_id_for`, `SignedL10nBundle::sign` /

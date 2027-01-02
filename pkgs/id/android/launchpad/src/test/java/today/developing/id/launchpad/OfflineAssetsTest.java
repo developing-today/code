@@ -26,7 +26,7 @@ public class OfflineAssetsTest {
             assertNull(OfflineAssets.resolve(ROOT + binary, true, IDS));
         }
         for (String asset : Arrays.asList("player.css", "styles.css", "player.mjs", "catalog.json",
-                "boards.css", "vault.css", "checklist.css", "club/pair.css", "club/garden.css",
+                "boards.css", "vault.css", "checklist.css", "graph-explorer.css", "club/pair.css", "club/garden.css",
                 "runtime.mjs", "club/openings.mjs", "club/gallery.mjs")) {
             assertEquals("try/player/" + asset, OfflineAssets.resolve(ROOT + asset, false, IDS));
             assertNull(OfflineAssets.resolve(ROOT + asset, true, IDS));
@@ -37,8 +37,15 @@ public class OfflineAssetsTest {
         String target = "https://appassets.androidplatform.net/try/community/target.mjs";
         assertEquals("try/community/target.mjs", OfflineAssets.resolve(target, false, IDS));
         assertNull(OfflineAssets.resolve(target, true, IDS));
+        String layoutPrefs = "https://appassets.androidplatform.net/try/src/ui-layout-prefs.mjs";
+        assertEquals("try/src/ui-layout-prefs.mjs", OfflineAssets.resolve(layoutPrefs, false, IDS));
+        assertNull(OfflineAssets.resolve(layoutPrefs, true, IDS));
+        assertNull(OfflineAssets.resolve(layoutPrefs + "?v=1", false, IDS));
+        assertNull(OfflineAssets.resolve("https://appassets.androidplatform.net/try/src/other.mjs", false, IDS));
         assertEquals("application/wasm", OfflineAssets.mime("apps/chess-web.wasm"));
         assertEquals("text/javascript", OfflineAssets.mime("club/openings.mjs"));
+        assertEquals("text/javascript", OfflineAssets.mime("try/src/ui-layout-prefs.mjs"));
+        assertEquals("text/css", OfflineAssets.mime("try/player/graph-explorer.css"));
     }
 
     @Test public void onlyThePinnedPeerImportResolvesAsABundledScript() {

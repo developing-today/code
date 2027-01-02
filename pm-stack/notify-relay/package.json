@@ -1,7 +1,7 @@
 {
   "description": "pm-stack notifications Phase 2 (#8569) step 1: the pm-notify edge relay \u2014 one Worker + one Durable Object holding the mirrored push subscriptions and the heartbeat dead-man's switch (stack.silent / recovered).",
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261124.1",
+    "@cloudflare/workers-types": "^5.20261227.1",
     "typescript": "^7.1.2",
     "wrangler": "4.177.0",
     "cf": "1.4.0"

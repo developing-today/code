@@ -6,6 +6,8 @@
 // diagnostics-panel.mjs, and structured commercial-safe notices-panel.mjs.
 
 import { defaultRegistry } from "../platforms/system-registry.mjs";
+import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import {
   buildCartRoute,
   buildSystemRoute,
@@ -199,6 +201,19 @@ const SYSTEM_VERIFICATION_TIER_LABELS = Object.freeze(
   }),
 );
 
+const ZERO_IMPACT_TELEMETRY_SYSTEMS = new Set([
+  "wasm4",
+  "microw8",
+  "pico8",
+  "tic80",
+  "liko12",
+  "pyxel",
+  "lowres-nx",
+  "makecode-arcade",
+]);
+const INLINE_ROM_BASE64_MAX_BYTES = 4 * 1024 * 1024;
+const BINARY_ROM_UPLOAD_MAX_BYTES = 16 * 1024 * 1024;
+
 let vendoredCartsPromise = null;
 let rocAppsPromise = null;
 let allPublishedCartsPromise = null;
@@ -211,6 +226,15 @@ let activeReplayBoardId = "main";
 let activeCartEntry = null;
 let activeCartDigest = null;
 let activeCartBytes = null;
+let activeFirstLoadNoticeHandle = null;
+let lastNoticedLoadKey = null;
+const vmTelemetryUserOverrides = new Map();
+let userToggledSelfReportedForScope = null;
+let lastLeaderboardScope = null;
+let replaySubmitInFlight = false;
+let lastAutoSubmittedReplayKey = null;
+let lastObservedWatchTerminal = false;
+let lastObservedWatchLevel = null;
 let activeCatalogState = {
   sys: null,
   builtIn: [],
@@ -497,6 +521,18 @@ export function extractPublishedCartridgesFromStore(payload, systemId) {
         : null;
     const rawRomUrl = item.romUrl || item.cartridgeUrl || item.url || null;
     const safeRomUrl = sanitizeCartridgeRomUrl(rawRomUrl);
+    const rawEnableTelemetry =
+      typeof item.enableTelemetry === "boolean"
+        ? item.enableTelemetry
+        : typeof item.cartridge?.enableTelemetry === "boolean"
+          ? item.cartridge.enableTelemetry
+          : typeof item.launch?.enableTelemetry === "boolean"
+            ? item.launch.enableTelemetry
+            : item.quirks?.idTelemetryV1 === true ||
+                item.cartridge?.quirks?.idTelemetryV1 === true ||
+                item.launch?.quirks?.idTelemetryV1 === true
+              ? true
+              : undefined;
     out.push({
       slug: safeSlug,
       cartridgeId,
@@ -514,6 +550,12 @@ export function extractPublishedCartridgesFromStore(payload, systemId) {
       source: "published",
       upstreamUrl: sanitizeCommitPinnedUrl(item.upstreamUrl || item.upstreamSourceUrl),
       vendorUrl: sanitizeCommitPinnedUrl(item.vendorUrl),
+      licenseUrl: sanitizeCommitPinnedUrl(item.licenseUrl),
+      licenseFile:
+        typeof item.licenseFile === "string" && item.licenseFile.trim()
+          ? item.licenseFile.trim()
+          : null,
+      ...(typeof rawEnableTelemetry === "boolean" ? { enableTelemetry: rawEnableTelemetry } : {}),
     });
   }
   return out;
@@ -829,8 +871,17 @@ export function normalizeVendoredCartridgeEntry(raw, systemId = null) {
   const mirrored = raw.mirrored === true;
   const upstreamUrl = sanitizeCommitPinnedUrl(raw.upstreamUrl);
   const vendorUrl = sanitizeCommitPinnedUrl(raw.vendorUrl);
+  const licenseUrl = sanitizeCommitPinnedUrl(raw.licenseUrl);
+  const licenseFile =
+    typeof raw.licenseFile === "string" && raw.licenseFile.trim() ? raw.licenseFile.trim() : null;
   const rawUrl = resolveVendoredRawUrl({ mirrored, vendorUrl, upstreamUrl });
   const proxyUrl = rawUrl ? `/try/system/rom?id=${encodeURIComponent(key)}` : null;
+  const rawEnableTelemetry =
+    typeof raw.enableTelemetry === "boolean"
+      ? raw.enableTelemetry
+      : raw.quirks?.idTelemetryV1 === true
+        ? true
+        : undefined;
   return {
     cartridgeId: key,
     systemId: entrySystemId || systemId || null,
@@ -839,6 +890,8 @@ export function normalizeVendoredCartridgeEntry(raw, systemId = null) {
     title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : rawSlug,
     author: typeof raw.author === "string" && raw.author.trim() ? raw.author.trim() : null,
     spdx: typeof raw.spdx === "string" && raw.spdx.trim() ? raw.spdx.trim() : null,
+    licenseFile,
+    licenseUrl,
     sha256: sha,
     sourceId: typeof raw.sourceId === "string" && raw.sourceId.trim() ? raw.sourceId.trim() : null,
     relPath: typeof raw.relPath === "string" && raw.relPath.trim() ? raw.relPath.trim() : null,
@@ -852,6 +905,7 @@ export function normalizeVendoredCartridgeEntry(raw, systemId = null) {
     isVendored: true,
     isPublished: false,
     source: "vendored",
+    ...(typeof rawEnableTelemetry === "boolean" ? { enableTelemetry: rawEnableTelemetry } : {}),
   };
 }
 
@@ -891,7 +945,13 @@ export function normalizeRocAppEntry(raw, storeMeta = null) {
     description: raw.description || storeMeta?.description || "",
     category: raw.category || storeMeta?.category || "app",
     tags,
-    spdx: raw.spdx || storeMeta?.spdx || "MIT OR Apache-2.0",
+    spdx: raw.spdx || raw.license || storeMeta?.spdx || storeMeta?.license || "MIT OR Apache-2.0",
+    licenseUrl: sanitizeCommitPinnedUrl(raw.licenseUrl || storeMeta?.licenseUrl),
+    sourceUrl: sanitizeCommitPinnedUrl(raw.sourceUrl || storeMeta?.sourceUrl),
+    copyright:
+      (typeof raw.copyright === "string" && raw.copyright.trim()) ||
+      (typeof storeMeta?.copyright === "string" && storeMeta.copyright.trim()) ||
+      null,
     sha256: safeSha,
     wasmUrl: `/try/player/apps/${encodeURIComponent(id)}-web.wasm`,
     playerUrl: `/try/player/?app=${encodeURIComponent(id)}`,
@@ -1505,6 +1565,7 @@ export function mergeAndFilterCartridges({
       ...(entry.url !== undefined ? { url: sanitizeCartridgeRomUrl(entry.url) } : {}),
       upstreamUrl: sanitizeCommitPinnedUrl(entry.upstreamUrl),
       vendorUrl: sanitizeCommitPinnedUrl(entry.vendorUrl),
+      licenseUrl: sanitizeCommitPinnedUrl(entry.licenseUrl),
       ...(entry.appUrl !== undefined || entry.appId
         ? { appUrl: sanitizeSameOriginAppUrl(entry.appUrl, entry.appId || null) }
         : {}),
@@ -1524,9 +1585,16 @@ export function mergeAndFilterCartridges({
     const safeUrl = sanitizeCartridgeRomUrl(entry.url);
     const safeUpstream = sanitizeCommitPinnedUrl(entry.upstreamUrl);
     const safeVendor = sanitizeCommitPinnedUrl(entry.vendorUrl);
+    const safeLicenseUrl = sanitizeCommitPinnedUrl(entry.licenseUrl);
     if (byId.has(key)) {
       const prev = byId.get(key);
       const resolvedAppId = entry.appId || prev.appId || null;
+      const mergedTelemetry =
+        typeof entry.enableTelemetry === "boolean"
+          ? entry.enableTelemetry
+          : typeof prev.enableTelemetry === "boolean"
+            ? prev.enableTelemetry
+            : undefined;
       byId.set(key, {
         ...prev,
         ...entry,
@@ -1534,9 +1602,12 @@ export function mergeAndFilterCartridges({
         sha256: entry.sha256 || prev.sha256 || null,
         upstreamUrl: safeUpstream || prev.upstreamUrl || null,
         vendorUrl: safeVendor || prev.vendorUrl || null,
+        licenseUrl: safeLicenseUrl || prev.licenseUrl || null,
+        licenseFile: entry.licenseFile || prev.licenseFile || null,
         isPublished: true,
         appId: resolvedAppId,
         appUrl: sanitizeSameOriginAppUrl(entry.appUrl ?? prev.appUrl, resolvedAppId),
+        ...(typeof mergedTelemetry === "boolean" ? { enableTelemetry: mergedTelemetry } : {}),
       });
     } else {
       const resolvedAppId = entry.appId || null;
@@ -1545,6 +1616,7 @@ export function mergeAndFilterCartridges({
         url: safeUrl,
         upstreamUrl: safeUpstream,
         vendorUrl: safeVendor,
+        licenseUrl: safeLicenseUrl,
         appId: resolvedAppId,
         appUrl: sanitizeSameOriginAppUrl(entry.appUrl, resolvedAppId),
         isPublished: true,
@@ -1560,16 +1632,25 @@ export function mergeAndFilterCartridges({
     if (!key) continue;
     if (byId.has(key)) {
       const prev = byId.get(key);
+      const mergedTelemetry =
+        typeof prev.enableTelemetry === "boolean"
+          ? prev.enableTelemetry
+          : typeof norm.enableTelemetry === "boolean"
+            ? norm.enableTelemetry
+            : undefined;
       byId.set(key, {
         ...prev,
         isVendored: true,
         upstreamUrl: prev.upstreamUrl || norm.upstreamUrl || null,
         vendorUrl: prev.vendorUrl || norm.vendorUrl || null,
+        licenseUrl: prev.licenseUrl || norm.licenseUrl || null,
+        licenseFile: prev.licenseFile || norm.licenseFile || null,
         author: prev.author || norm.author || null,
         spdx: prev.spdx || norm.spdx || null,
         sha256: prev.sha256 || norm.sha256 || null,
         sourceId: prev.sourceId || norm.sourceId || null,
         relPath: prev.relPath || norm.relPath || null,
+        ...(typeof mergedTelemetry === "boolean" ? { enableTelemetry: mergedTelemetry } : {}),
       });
     } else {
       byId.set(key, norm);
@@ -1606,14 +1687,15 @@ export function mergeAndFilterCartridges({
  * the website banner toast unless hidden by user preference. Never throws if
  * `first-load-notice.mjs` is absent.
  */
-export async function maybeShowFirstLoadNotice({
-  container,
-  sys,
-  cartEntry,
-  onOpenNotices,
-  loadNoticeModule = () => import("../platforms/first-load-notice.mjs"),
-  storage,
-} = {}) {
+export async function maybeShowFirstLoadNotice(opts) {
+  const {
+    container,
+    sys,
+    cartEntry,
+    onOpenNotices,
+    loadNoticeModule = () => import("../platforms/first-load-notice.mjs"),
+    storage,
+  } = opts || {};
   let mod = null;
   try {
     mod = await loadNoticeModule();
@@ -1625,29 +1707,96 @@ export async function maybeShowFirstLoadNotice({
   }
   try {
     if (typeof mod.isFirstLoadNoticeHidden === "function" && mod.isFirstLoadNoticeHidden(storage)) {
+      if (activeFirstLoadNoticeHandle && typeof activeFirstLoadNoticeHandle.dismiss === "function") {
+        try {
+          activeFirstLoadNoticeHandle.dismiss();
+        } catch {
+          // ignore prior toast dismiss error
+        }
+        activeFirstLoadNoticeHandle = null;
+      }
       return { shown: false, reason: "hidden_by_user" };
+    }
+    if (activeFirstLoadNoticeHandle && typeof activeFirstLoadNoticeHandle.dismiss === "function") {
+      try {
+        activeFirstLoadNoticeHandle.dismiss();
+      } catch {
+        // ignore prior toast dismiss error
+      }
+      activeFirstLoadNoticeHandle = null;
     }
     const copyright =
       cartEntry?.copyright ||
       (cartEntry?.author
         ? `Copyright ${cartEntry.author}`
         : "Copyright developing.today LLC & contributors to the project.");
-    mod.showWebNoticeToast({
+    const handle = mod.showWebNoticeToast({
       container,
       title: cartEntry?.title || sys?.displayName || "Cartridge Machine Console",
       license: cartEntry?.spdx || sys?.license?.spdx || "MIT OR Apache-2.0",
       licenseUrl: cartEntry?.licenseUrl || sys?.license?.licenseUrl || null,
       author: cartEntry?.author || "developing.today LLC & contributors",
       copyright,
-      sourceUrl: cartEntry?.upstreamUrl || sys?.license?.upstreamUrl || null,
-      vendorUrl: cartEntry?.vendorUrl || null,
+      sourceUrl: cartEntry?.upstreamUrl || cartEntry?.sourceUrl || sys?.license?.upstreamUrl || null,
+      vendorUrl: cartEntry?.vendorUrl || sys?.license?.vendorUrl || null,
       autoDismissMs: 3500,
       onOpenNotices,
       storage,
     });
+    if (handle && typeof handle.dismiss === "function") {
+      activeFirstLoadNoticeHandle = handle;
+    }
     return { shown: true, reason: null };
   } catch {
     return { shown: false, reason: "toast_error" };
+  }
+}
+
+/**
+ * Trigger the first-load attribution notice for the currently active system /
+ * cartridge / Roc app load, deduplicating identical consecutive loads and
+ * dismissing any prior active toast cleanly.
+ */
+export async function triggerFirstLoadNoticeForCurrentLoad(opts) {
+  const { force = false } = opts || {};
+  const sysId = activeSystem?.systemId || "";
+  const cartId =
+    activeCartEntry?.cartridgeId || activeCartEntry?.appId || activeCartEntry?.slug || "";
+  const digest = activeCartDigest || activeCartEntry?.sha256 || "";
+  const loadKey = `${sysId}|${cartId}|${digest}`;
+  if (!sysId && !cartId && !digest) {
+    return { shown: false, reason: "no_active_load" };
+  }
+  if (!force && loadKey === lastNoticedLoadKey) {
+    return { shown: false, reason: "duplicate_load" };
+  }
+  const prevNoticedLoadKey = lastNoticedLoadKey;
+  lastNoticedLoadKey = loadKey;
+  if (activeFirstLoadNoticeHandle && typeof activeFirstLoadNoticeHandle.dismiss === "function") {
+    try {
+      activeFirstLoadNoticeHandle.dismiss();
+    } catch {
+      // ignore prior toast dismiss error
+    }
+    activeFirstLoadNoticeHandle = null;
+  }
+  const container = typeof document !== "undefined" ? $("first-load-notice-mount") : null;
+  try {
+    const res = await maybeShowFirstLoadNotice({
+      container,
+      sys: activeSystem,
+      cartEntry: activeCartEntry,
+      onOpenNotices: () => {
+        $("notices-mount")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      },
+    });
+    if (res && (res.reason === "module_unavailable" || res.reason === "toast_error")) {
+      if (lastNoticedLoadKey === loadKey) lastNoticedLoadKey = prevNoticedLoadKey;
+    }
+    return res;
+  } catch (err) {
+    if (lastNoticedLoadKey === loadKey) lastNoticedLoadKey = null;
+    throw err;
   }
 }
 
@@ -2381,8 +2530,299 @@ function resolveSystemLeaderboardScope() {
   return null;
 }
 
-function wrapAdapterForCartridge(rawAdapter, { sys, entry, romSha256, coreWasmSha256 = null }) {
+/**
+ * Safe zero-impact host telemetry resolver (Finding #11):
+ * - Import-gated / trace-gated systems (`wasm4`, `microw8`, `pico8`, `tic80`,
+ *   `liko12`, `pyxel`, `lowres-nx`, `makecode-arcade`) default to `true` unless
+ *   explicitly disabled by the user or cartridge manifest (`enableTelemetry: false`).
+ * - `uxn` stays strictly opt-in (`false` by default) so port `0xF0` is never
+ *   intercepted unless the user checks `#toggle-vm-telemetry` or the cartridge
+ *   manifest explicitly sets `enableTelemetry: true`.
+ * - Other systems default to `false` unless explicitly opted in.
+ */
+function normalizeTelemetrySystemKey(sys) {
+  const raw = typeof sys === "string" ? sys : sys?.systemId || "";
+  return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+}
+
+export function resolveVmTelemetryEnabled(sys, cartEntry = null, checkboxEl = null) {
+  const systemId = normalizeTelemetrySystemKey(sys) || null;
+  const userModified =
+    checkboxEl?.dataset?.userModified === "1" || checkboxEl?.userModified === true;
+  if (userModified && typeof checkboxEl?.checked === "boolean") {
+    return Boolean(checkboxEl.checked);
+  }
+  if (typeof cartEntry?.enableTelemetry === "boolean") {
+    return cartEntry.enableTelemetry;
+  }
+  if (cartEntry?.quirks?.idTelemetryV1 === true) {
+    return true;
+  }
+  let defaultEnabled = false;
+  if (systemId === "uxn") {
+    defaultEnabled = false;
+  } else if (systemId && ZERO_IMPACT_TELEMETRY_SYSTEMS.has(systemId)) {
+    defaultEnabled = true;
+  }
+  const autoSynced = checkboxEl?.dataset?.autoSynced === "1";
+  if (!defaultEnabled && !autoSynced && checkboxEl?.checked === true) {
+    return true;
+  }
+  return defaultEnabled;
+}
+
+function syncVmTelemetryCheckbox(sys, cartEntry = null) {
+  const el = typeof document !== "undefined" ? $("toggle-vm-telemetry") : null;
+  const sysKey = normalizeTelemetrySystemKey(sys);
+  const hasSysOverride = Boolean(sysKey && vmTelemetryUserOverrides.has(sysKey));
+  if (hasSysOverride) {
+    const overrideVal = Boolean(vmTelemetryUserOverrides.get(sysKey));
+    if (el) {
+      el.checked = overrideVal;
+      if (el.dataset) {
+        el.dataset.userModified = "1";
+        delete el.dataset.autoSynced;
+      }
+    }
+    return resolveVmTelemetryEnabled(
+      sys,
+      cartEntry,
+      el ?? { checked: overrideVal, userModified: true, dataset: { userModified: "1" } },
+    );
+  }
+  const resolved = resolveVmTelemetryEnabled(sys, cartEntry, null);
+  if (el) {
+    el.checked = resolved;
+    if (el.dataset) {
+      el.dataset.autoSynced = "1";
+      delete el.dataset.userModified;
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Choose how replay verification supplies ROM bytes to `/try/runs/:runId/verify`:
+ * - Vendored cartridges: server resolves ROM bytes via `resolveRomBytes`.
+ * - Non-vendored (published/local/fixture) ROMs > 4 MiB (up to 16 MiB): binary `PUT /try/runs/:runId/rom`.
+ * - Non-vendored (published/local/fixture) ROMs <= 4 MiB: inline `romBase64` in `/verify` JSON.
+ */
+export function selectReplayRomUploadStrategy({
+  isVendored = false,
+  isPublished = false,
+  romByteLength = 0,
+} = {}) {
+  void isPublished;
+  if (isVendored) return "server_resolved";
+  if (!Number.isFinite(romByteLength) || romByteLength <= 0) return "none";
+  if (romByteLength > BINARY_ROM_UPLOAD_MAX_BYTES) return "too_large";
+  if (romByteLength > INLINE_ROM_BASE64_MAX_BYTES) return "binary_put";
+  return "inline_base64";
+}
+
+const MAX_SPLIT_MS = 86_400_000;
+const MAX_SPLITS_COUNT = 64;
+
+/**
+ * Parse a comma- or whitespace-separated list of positive millisecond split times,
+ * bounded to `TIME_TRIAL_METRICS_SCHEMA.splitsMs` (`(0, 86_400_000]`, max 64 entries).
+ */
+export function parseSplitsMsInput(raw) {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed.split(/[\s,]+/).filter(Boolean);
+  const out = [];
+  for (const part of parts) {
+    if (out.length >= MAX_SPLITS_COUNT) break;
+    const n = Number(part);
+    if (!Number.isFinite(n) || n <= 0 || n > MAX_SPLIT_MS) continue;
+    const rounded = Math.round(n * 1000) / 1000;
+    if (Number.isFinite(rounded) && rounded > 0 && rounded <= MAX_SPLIT_MS) {
+      out.push(rounded);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function bytesToBase64(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return "";
+  if (typeof btoa === "function") {
+    const CHUNK = 8192;
+    let binary = "";
+    for (let i = 0; i < bytes.byteLength; i += CHUNK) {
+      const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.byteLength));
+      binary += String.fromCharCode.apply(null, slice);
+    }
+    return btoa(binary);
+  }
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  return "";
+}
+
+function isAutoSubmitReplayEnabled() {
+  const el = typeof document !== "undefined" ? $("toggle-auto-submit-replay") : null;
+  return Boolean(el && el.checked);
+}
+
+/**
+ * Upload and verify the current recorded VM replay via `/try/runs/start`,
+ * chunked `/frames`, optional binary `PUT /try/runs/:runId/rom` (> 4 MiB),
+ * and `/verify`. Guards against concurrent in-flight submissions and
+ * deduplicates automatic triggers by `(cartridgeSha256, frameCount, terminalFrame)`.
+ */
+export async function submitCurrentReplay({ trigger = "manual", boardId = null } = {}) {
+  if (!activeAdapter || typeof activeAdapter.getReplayRecording !== "function") {
+    if (trigger === "manual") {
+      setStatus("No active recorded replay to verify.", "degraded");
+    }
+    return { ok: false, code: "no_recording" };
+  }
+  const appScope = resolveSystemLeaderboardScope();
+  if (!appScope || isSystemPoolExcluded(appScope)) {
+    if (trigger === "manual") {
+      setStatus("Pool cartridges cannot submit leaderboard replays.", "degraded");
+    }
+    return { ok: false, code: "pool_excluded" };
+  }
+  if (replaySubmitInFlight) {
+    return { ok: false, code: "in_flight" };
+  }
+  const recording = activeAdapter.getReplayRecording();
+  const frameCount =
+    Number.isInteger(recording?.totalFrames) && recording.totalFrames >= 0
+      ? recording.totalFrames
+      : 0;
+  if (trigger !== "manual" && frameCount <= 0) {
+    return { ok: false, code: "no_frames" };
+  }
+  const cartSha = recording?.cartridgeSha256 || activeCartDigest || "";
+  const hud =
+    typeof activeAdapter.getLiveWatchHud === "function"
+      ? activeAdapter.getLiveWatchHud()
+      : null;
+  const terminalFrame = hud?.terminal ? (hud.frameIndex ?? frameCount) : -1;
+  const resolvedBoardId = boardId || activeReplayBoardId || "main";
+  const dedupKey = `${cartSha}:${frameCount}:${terminalFrame}:${resolvedBoardId}`;
+  if (trigger !== "manual" && dedupKey === lastAutoSubmittedReplayKey) {
+    return { ok: false, code: "duplicate_auto_submit" };
+  }
+
+  replaySubmitInFlight = true;
+  try {
+    const { header, frames } = encodeVmReplayToRunFrames(recording, {
+      appId: appScope,
+      modeRoot: "system",
+      boardId: resolvedBoardId,
+      startedAt: Date.now(),
+      consent: { privateArchive: true, publicGraph: true },
+    });
+    setStatus(
+      trigger === "manual"
+        ? "Uploading replay for server verification…"
+        : `Auto-submitting replay (${trigger}) for server verification…`,
+      supportMode,
+    );
+    const startRes = await fetch("/try/runs/start", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ header }),
+    });
+    if (!startRes.ok) {
+      setStatus(`Replay start rejected (HTTP ${startRes.status}).`, "degraded");
+      return { ok: false, code: "start_rejected", status: startRes.status };
+    }
+    const FRAME_CHUNK_SIZE = 512;
+    for (let offset = 0; offset < frames.length; offset += FRAME_CHUNK_SIZE) {
+      const chunk = frames.slice(offset, offset + FRAME_CHUNK_SIZE);
+      const framesRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/frames`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ frames: chunk }),
+      });
+      if (!framesRes.ok) {
+        setStatus(`Replay frames upload failed (HTTP ${framesRes.status}).`, "degraded");
+        return { ok: false, code: "frames_failed", status: framesRes.status };
+      }
+    }
+
+    const romLen = activeCartBytes instanceof Uint8Array ? activeCartBytes.byteLength : 0;
+    const romStrategy = selectReplayRomUploadStrategy({
+      isVendored: activeCartEntry?.isVendored === true,
+      isPublished: activeCartEntry?.isPublished === true,
+      romByteLength: romLen,
+    });
+    if (romStrategy === "too_large") {
+      setStatus(
+        `ROM exceeds 16 MiB verification upload limit (${romLen} B).`,
+        "degraded",
+      );
+      return { ok: false, code: "rom_too_large" };
+    }
+    if (romStrategy === "binary_put") {
+      const romRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/rom`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "content-type": "application/octet-stream" },
+        body: activeCartBytes,
+      });
+      if (!romRes.ok) {
+        setStatus(`Binary ROM upload failed (HTTP ${romRes.status}).`, "degraded");
+        return { ok: false, code: "rom_upload_failed", status: romRes.status };
+      }
+    }
+
+    const verifyBodyPayload = {
+      boardId: resolvedBoardId,
+      ...(romStrategy === "inline_base64" ? { romBase64: bytesToBase64(activeCartBytes) } : {}),
+    };
+    const verifyRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/verify`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(verifyBodyPayload),
+    });
+    const verifyBody = await verifyRes.json().catch(() => ({}));
+    if (!verifyRes.ok || verifyBody.ok === false) {
+      setStatus(
+        `Replay verification failed: ${verifyBody.reason || verifyBody.error || `HTTP ${verifyRes.status}`}`,
+        "degraded",
+      );
+      return { ok: false, code: "verify_failed", body: verifyBody };
+    }
+    if (trigger !== "manual") {
+      lastAutoSubmittedReplayKey = dedupKey;
+    }
+    const tier = verifyBody.verificationTier || "verified_replay";
+    setStatus(
+      `Replay verified (${Object.hasOwn(SYSTEM_VERIFICATION_TIER_LABELS, tier) ? SYSTEM_VERIFICATION_TIER_LABELS[tier] : tier}${typeof verifyBody.score === "number" && Number.isFinite(verifyBody.score) ? ` · score ${verifyBody.score}` : ""}).`,
+      "supported",
+    );
+    if ($("leaderboard-panel")?.open) {
+      void refreshLeaderboardDrawer();
+    }
+    return { ok: true, verifyBody };
+  } catch (err) {
+    setStatus(
+      `Replay submission failed: ${err instanceof Error ? err.message : "network error"}`,
+      "degraded",
+    );
+    return { ok: false, code: "network_error", error: err };
+  } finally {
+    replaySubmitInFlight = false;
+  }
+}
+
+function wrapAdapterForCartridge(rawAdapter, opts) {
+  const { sys, entry, romSha256, coreWasmSha256 = null } = opts || {};
   if (!rawAdapter || !sys) return rawAdapter;
+  lastAutoSubmittedReplayKey = null;
+  lastObservedWatchTerminal = false;
+  lastObservedWatchLevel = null;
   const watchDescriptor =
     findWatchDescriptor({
       systemId: sys.systemId,
@@ -2390,6 +2830,7 @@ function wrapAdapterForCartridge(rawAdapter, { sys, entry, romSha256, coreWasmSh
       cartridgeId: entry?.cartridgeId || null,
     }) || null;
   activeWatchDescriptor = watchDescriptor;
+  const enableTelemetry = syncVmTelemetryCheckbox(sys, entry);
   const wrapped = createRecordedAdapter(rawAdapter, {
     systemId: sys.systemId,
     profileId: sys.profileId,
@@ -2397,7 +2838,7 @@ function wrapAdapterForCartridge(rawAdapter, { sys, entry, romSha256, coreWasmSh
     cartridgeSha256: romSha256 || null,
     coreWasmSha256: coreWasmSha256 || activeCoreWasmSha256 || null,
     watchDescriptor,
-    enableTelemetry: false,
+    enableTelemetry,
   });
   activeAdapter = wrapped;
   return wrapped;
@@ -2490,6 +2931,40 @@ function refreshWatchHud() {
       if (v === null || v === undefined) continue;
       addItem(k, String(v));
       extraCount += 1;
+    }
+  }
+
+  // Finding #8 UI: automatic replay verification on terminal flip or level-board progression.
+  const isTerminalNow = Boolean(hud?.terminal);
+  const prevTerminal = lastObservedWatchTerminal;
+  lastObservedWatchTerminal = isTerminalNow;
+
+  const curLevel = hud?.currentLevel ?? null;
+  const prevLevel = lastObservedWatchLevel;
+  if (curLevel !== null && curLevel !== undefined) {
+    lastObservedWatchLevel = curLevel;
+  }
+
+  if (isAutoSubmitReplayEnabled()) {
+    if (!prevTerminal && isTerminalNow) {
+      void submitCurrentReplay({ trigger: "terminal" });
+    } else if (
+      prevLevel !== null &&
+      prevLevel !== undefined &&
+      curLevel !== null &&
+      curLevel !== undefined &&
+      Number(curLevel) > Number(prevLevel) &&
+      Array.isArray(hud?.boards)
+    ) {
+      const levelBoard = hud.boards.find(
+        (b) =>
+          b &&
+          typeof b.boardId === "string" &&
+          (b.boardId.startsWith("level:") || b.metric === "level" || b.category === "level_progress"),
+      );
+      if (levelBoard) {
+        void submitCurrentReplay({ trigger: "level_advance", boardId: levelBoard.boardId });
+      }
     }
   }
 }
@@ -2784,16 +3259,29 @@ async function refreshLeaderboardDrawer() {
     return "Player";
   };
 
-  const showSelf = Boolean(toggle?.checked);
+  if (scope !== lastLeaderboardScope) {
+    lastLeaderboardScope = scope;
+    if (userToggledSelfReportedForScope !== scope) {
+      userToggledSelfReportedForScope = null;
+      if (toggle) toggle.checked = false;
+    }
+  }
+
+  const userExplicitlyToggled = userToggledSelfReportedForScope === scope;
+  let showSelfReported = Boolean(toggle?.checked);
   const selectedBoard = select?.value || activeReplayBoardId || "main";
   activeReplayBoardId = selectedBoard;
-  if (badge) badge.textContent = showSelf ? "Verified + Unverified" : "Verified";
+  if (badge) badge.textContent = showSelfReported ? "Verified + Unverified" : "Verified";
 
   const params = new URLSearchParams();
   params.set("scope", scope);
   params.set("boardId", selectedBoard);
   params.set("trust", "verified_tier");
-  if (showSelf) params.set("includeSelfReported", "1");
+  if (showSelfReported) {
+    params.set("includeSelfReported", "1");
+  } else if (userExplicitlyToggled) {
+    params.set("includeSelfReported", "0");
+  }
 
   mount.replaceChildren();
   const loading = document.createElement("p");
@@ -2818,6 +3306,20 @@ async function refreshLeaderboardDrawer() {
     const body = await resp.json();
     if (signal?.aborted) return;
 
+    const isDefaultSelfReportedFallback =
+      !userExplicitlyToggled && body.defaultIncludeSelfReported === true;
+    if (isDefaultSelfReportedFallback) {
+      showSelfReported = true;
+      if (toggle) toggle.checked = true;
+    }
+    if (badge) {
+      if (isDefaultSelfReportedFallback) {
+        badge.textContent = "Self-reported fallback (no RAM-watch / native scorer)";
+      } else {
+        badge.textContent = showSelfReported ? "Verified + Unverified" : "Verified";
+      }
+    }
+
     const boardsList =
       Array.isArray(body.boards) && body.boards.length
         ? body.boards
@@ -2837,39 +3339,130 @@ async function refreshLeaderboardDrawer() {
     const metricUnit = metricUnitFromKey(boardSpec?.metric || "points");
 
     const rawRows = Array.isArray(body.rows) ? body.rows : [];
-    const selfRows = showSelf && Array.isArray(body.selfReportedRows) ? body.selfReportedRows : [];
+    const selfRows = showSelfReported && Array.isArray(body.selfReportedRows) ? body.selfReportedRows : [];
     const verifiedRows = rawRows.filter(isStrictVerifiedSystemRow);
-    const combined = [];
-    if (showSelf) {
-      const seen = new Set();
-      const pushDedup = (r, forcedTier = null) => {
-        if (!r || typeof r !== "object") return;
-        const tierKey = forcedTier || normalizeVerificationTier(r.verificationTier, r.trust);
+
+    const seenVerified = new Set();
+    const verifiedCombined = [];
+    for (const r of verifiedRows) {
+      if (!r || typeof r !== "object") continue;
+      const tierKey = normalizeVerificationTier(r.verificationTier, r.trust);
+      const actor = r.playerId || r.displayName || r.name || r.player || "";
+      const dedupKey = `${actor}:${r.score}:${r.runId || ""}:${tierKey}`;
+      if (seenVerified.has(dedupKey)) continue;
+      seenVerified.add(dedupKey);
+      verifiedCombined.push({ row: r, forcedTier: null });
+    }
+
+    const seenSelf = new Set();
+    const selfCombined = [];
+    if (showSelfReported) {
+      for (const r of selfRows) {
+        if (!r || typeof r !== "object") continue;
         const actor = r.playerId || r.displayName || r.name || r.player || "";
-        const dedupKey = `${actor}:${r.score}:${r.runId || ""}:${tierKey}`;
-        if (seen.has(dedupKey)) return;
-        seen.add(dedupKey);
-        combined.push(r);
-      };
-      for (const r of verifiedRows) pushDedup(r);
-      for (const r of rawRows) {
-        if (!isStrictVerifiedSystemRow(r)) pushDedup(r);
+        const dedupKey = `${actor}:${r.score}:${r.runId || ""}:self_reported`;
+        if (seenSelf.has(dedupKey)) continue;
+        seenSelf.add(dedupKey);
+        selfCombined.push({ row: r, forcedTier: "self_reported" });
       }
-      for (const r of selfRows) pushDedup(r, "self_reported");
-    } else {
-      combined.push(...verifiedRows);
     }
 
     mount.replaceChildren();
-    if (!combined.length) {
+    if (isDefaultSelfReportedFallback) {
+      const note = document.createElement("p");
+      note.className = "dbg-muted leaderboard-fallback-badge";
+      note.textContent = "Self-reported fallback (no RAM-watch / native scorer)";
+      mount.appendChild(note);
+    }
+
+    if (!verifiedCombined.length && !selfCombined.length) {
       const empty = document.createElement("p");
       empty.className = "dbg-muted";
-      empty.textContent = showSelf
+      empty.textContent = showSelfReported
         ? "No self-reported entries on this board yet."
         : "No verified scores on this board yet.";
       mount.appendChild(empty);
       return;
     }
+
+    const formatRowDetails = (row) => {
+      const stats = {
+        ...(row.metrics && typeof row.metrics === "object" ? row.metrics : {}),
+        ...(row.matchStats && typeof row.matchStats === "object" ? row.matchStats : {}),
+      };
+      const detailParts = [];
+      if (Number.isFinite(stats.wins) || Number.isFinite(stats.losses) || Number.isFinite(stats.draws)) {
+        const w = Number.isFinite(stats.wins) ? stats.wins : 0;
+        const l = Number.isFinite(stats.losses) ? stats.losses : 0;
+        const d = Number.isFinite(stats.draws) ? stats.draws : 0;
+        detailParts.push(`${w}W-${l}L-${d}D`);
+      }
+      if (Number.isFinite(stats.elo) && boardSpec?.metric !== "elo") {
+        detailParts.push(`Elo ${Math.round(stats.elo)}`);
+      }
+      if (
+        Number.isFinite(stats.kills) &&
+        stats.kills >= 0 &&
+        Number.isFinite(stats.deaths) &&
+        stats.deaths >= 0 &&
+        (stats.assists === undefined || (Number.isFinite(stats.assists) && stats.assists >= 0))
+      ) {
+        const a = Number.isFinite(stats.assists) ? stats.assists : 0;
+        detailParts.push(`${stats.kills}/${stats.deaths}/${a} (KDA ${computeKda(stats.kills, stats.deaths, a).toFixed(2)})`);
+      }
+      if (Number.isFinite(stats.laps) && stats.laps > 0) {
+        detailParts.push(`${stats.laps} ${stats.laps === 1 ? "lap" : "laps"}`);
+      }
+      if (Number.isFinite(stats.bestLapMs) && stats.bestLapMs > 0) {
+        detailParts.push(`Best lap ${formatMetricValue(stats.bestLapMs, { unit: "ms" })}`);
+      }
+      if (Array.isArray(stats.splitsMs) && stats.splitsMs.length > 0) {
+        const formattedSplits = stats.splitsMs
+          .filter((s) => Number.isFinite(s) && s > 0)
+          .slice(0, 8)
+          .map((s) => formatMetricValue(s, { unit: "ms" }));
+        if (formattedSplits.length > 0) {
+          detailParts.push(`Splits ${formattedSplits.join(" / ")}`);
+        }
+      }
+      if (stats.level !== undefined && stats.level !== null && stats.level !== "") {
+        detailParts.push(`Lv ${stats.level}`);
+      } else if (typeof stats.levelName === "string" && stats.levelName.trim()) {
+        detailParts.push(`Lv ${stats.levelName.trim()}`);
+      }
+      if (Number.isFinite(stats.completionPct) && boardSpec?.metric !== "completionPct") {
+        detailParts.push(`${Math.round(stats.completionPct * 10) / 10}%`);
+      }
+      return detailParts.length > 0 ? ` · ${detailParts.join(" · ")}` : "";
+    };
+
+    const appendRowsToTbody = (tbody, entries, groupName) => {
+      entries.slice(0, 25).forEach(({ row, forcedTier }, idx) => {
+        const tr = document.createElement("tr");
+        tr.setAttribute("data-row-group", groupName);
+        const tdRank = document.createElement("td");
+        tdRank.textContent = String(row.rank ?? idx + 1);
+        const tdName = document.createElement("td");
+        tdName.textContent = systemPlayerName(row);
+        const tdVal = document.createElement("td");
+        const valText = formatMetricValue(row.score, { unit: metricUnit });
+        tdVal.textContent = `${valText}${formatRowDetails(row)}`;
+        const tdTier = document.createElement("td");
+        const tierSpan = document.createElement("span");
+        tierSpan.className = "tier-badge";
+        const tierKey = forcedTier || normalizeVerificationTier(row.verificationTier, row.trust);
+        tierSpan.setAttribute("data-verification-tier", tierKey);
+        tierSpan.textContent = Object.hasOwn(SYSTEM_VERIFICATION_TIER_LABELS, tierKey)
+          ? SYSTEM_VERIFICATION_TIER_LABELS[tierKey]
+          : tierKey;
+        tdTier.appendChild(tierSpan);
+        tr.appendChild(tdRank);
+        tr.appendChild(tdName);
+        tr.appendChild(tdVal);
+        tr.appendChild(tdTier);
+        tbody.appendChild(tr);
+      });
+    };
 
     const table = document.createElement("table");
     table.className = "leaderboard-table";
@@ -2883,44 +3476,18 @@ async function refreshLeaderboardDrawer() {
     thead.appendChild(hr);
     table.appendChild(thead);
 
-    const tbody = document.createElement("tbody");
-    combined.slice(0, 25).forEach((row, idx) => {
-      const tr = document.createElement("tr");
-      const tdRank = document.createElement("td");
-      tdRank.textContent = String(row.rank ?? idx + 1);
-      const tdName = document.createElement("td");
-      tdName.textContent = systemPlayerName(row);
-      const tdVal = document.createElement("td");
-      const valText = formatMetricValue(row.score, { unit: metricUnit });
-      const stats = row.matchStats || row.metrics;
-      let extra = "";
-      if (
-        stats &&
-        Number.isFinite(stats.kills) &&
-        stats.kills >= 0 &&
-        Number.isFinite(stats.deaths) &&
-        stats.deaths >= 0 &&
-        (stats.assists === undefined || (Number.isFinite(stats.assists) && stats.assists >= 0))
-      ) {
-        const a = Number.isFinite(stats.assists) ? stats.assists : 0;
-        extra = ` · ${stats.kills}/${stats.deaths}/${a} (KDA ${computeKda(stats.kills, stats.deaths, a).toFixed(2)})`;
-      }
-      tdVal.textContent = `${valText}${extra}`;
-      const tdTier = document.createElement("td");
-      const tierSpan = document.createElement("span");
-      tierSpan.className = "tier-badge";
-      const tierKey = normalizeVerificationTier(row.verificationTier, row.trust);
-      tierSpan.textContent = Object.hasOwn(SYSTEM_VERIFICATION_TIER_LABELS, tierKey)
-        ? SYSTEM_VERIFICATION_TIER_LABELS[tierKey]
-        : tierKey;
-      tdTier.appendChild(tierSpan);
-      tr.appendChild(tdRank);
-      tr.appendChild(tdName);
-      tr.appendChild(tdVal);
-      tr.appendChild(tdTier);
-      tbody.appendChild(tr);
-    });
-    table.appendChild(tbody);
+    if (verifiedCombined.length > 0) {
+      const tbodyVerified = document.createElement("tbody");
+      tbodyVerified.setAttribute("data-group", "verified");
+      appendRowsToTbody(tbodyVerified, verifiedCombined, "verified");
+      table.appendChild(tbodyVerified);
+    }
+    if (selfCombined.length > 0) {
+      const tbodySelf = document.createElement("tbody");
+      tbodySelf.setAttribute("data-group", "self_reported");
+      appendRowsToTbody(tbodySelf, selfCombined, "self_reported");
+      table.appendChild(tbodySelf);
+    }
     mount.appendChild(table);
   } catch (err) {
     if (signal?.aborted) return;
@@ -3042,9 +3609,9 @@ async function loadRocApp(entry, framingParams = null) {
     limits: { width: 80, height: 24, targetHz: 10 },
     compatibility: {
       tier: "id-roc-catalog",
-      upstreamName: "ID / Roc WebAssembly App",
+      upstreamName: "ID WebAssembly App",
       guestFormat: "roc-web-wasm (.wasm)",
-      scope: "Packaged ID/Roc app running in embedded /try/system/ stage.",
+      scope: "Packaged ID app running in embedded /try/system/ stage.",
     },
   };
 
@@ -3095,6 +3662,7 @@ async function loadRocApp(entry, framingParams = null) {
     refreshReplayAndWatchUi();
     refreshPersonalBestUi();
     refreshDebuggerPanel(true);
+    void triggerFirstLoadNoticeForCurrentLoad();
     startRunLoop();
   } catch (err) {
     if (seq !== switchSeq || loadId !== activeLoadSeq) return;
@@ -3502,6 +4070,7 @@ async function loadLocalFile(bytes, filename) {
   refreshReplayAndWatchUi();
   refreshPersonalBestUi();
   refreshDebuggerPanel(true);
+  void triggerFirstLoadNoticeForCurrentLoad();
   if (activeSystem?.capabilities?.stepMode !== "turn") {
     startRunLoop();
   }
@@ -3552,6 +4121,11 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
           ...c,
           slug: extractCartridgeSlug(c.cartridgeId),
           url: resolveChip8RomUrl(c),
+          ...(typeof c.enableTelemetry === "boolean"
+            ? { enableTelemetry: c.enableTelemetry }
+            : c.quirks?.idTelemetryV1 === true
+              ? { enableTelemetry: true }
+              : {}),
         }));
       }
     }
@@ -3571,6 +4145,11 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
             ...match,
             slug: extractCartridgeSlug(match.cartridgeId),
             url: resolveChip8RomUrl(match),
+            ...(typeof match.enableTelemetry === "boolean"
+              ? { enableTelemetry: match.enableTelemetry }
+              : match.quirks?.idTelemetryV1 === true
+                ? { enableTelemetry: true }
+                : {}),
           };
         }
       }
@@ -3677,6 +4256,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       renderDiagnostics();
       refreshReplayAndWatchUi();
       refreshPersonalBestUi();
+      void triggerFirstLoadNoticeForCurrentLoad();
       return;
     }
 
@@ -3810,6 +4390,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     refreshReplayAndWatchUi();
     refreshPersonalBestUi();
     refreshDebuggerPanel(true);
+    void triggerFirstLoadNoticeForCurrentLoad();
     startRunLoop();
   };
 
@@ -3911,12 +4492,23 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
 
   const builtInEntries = fixtureSpecs.map((spec) => {
     const match = manifestEntries.find((m) => m.cartridgeId === spec.cartridgeId);
+    const manifestEnableTelemetry =
+      typeof match?.enableTelemetry === "boolean"
+        ? match.enableTelemetry
+        : match?.quirks?.idTelemetryV1 === true
+          ? true
+          : typeof spec.enableTelemetry === "boolean"
+            ? spec.enableTelemetry
+            : undefined;
     return {
       ...spec,
       title: match?.title || spec.title,
       sha256: match?.sha256 || null,
       spdx: match?.spdx || sys.license.spdx,
       url: `/try/platforms/fixtures/${dirName}/${spec.file}`,
+      ...(typeof manifestEnableTelemetry === "boolean"
+        ? { enableTelemetry: manifestEnableTelemetry }
+        : {}),
     };
   });
 
@@ -4049,6 +4641,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     refreshReplayAndWatchUi();
     refreshPersonalBestUi();
     refreshDebuggerPanel(true);
+    void triggerFirstLoadNoticeForCurrentLoad();
     if (sys.capabilities?.stepMode !== "turn") {
       startRunLoop();
     }
@@ -4121,7 +4714,7 @@ export function formatRuntimeClassification(sys) {
   const compat = sys?.compatibility && typeof sys.compatibility === "object" ? sys.compatibility : null;
   const tier = nonEmptyStr(compat?.tier) || "cartridge-runtime";
   const badge = rocAppPlatform
-    ? "ID/Roc App Platform"
+    ? "ID App Platform"
     : tier === "clean-room-subset"
       ? "Cartridge Machine · Clean-Room Subset"
       : tier === "homebrew-subset"
@@ -4142,13 +4735,13 @@ export function formatRuntimeClassification(sys) {
     (safeExts.length > 0 ? safeExts.join(", ") : "cartridge");
   const meta = `Upstream: ${upstreamName} · Tier: ${tier} · Guest format: ${guestFormat}`;
   const rawScope = typeof compat?.scope === "string" ? compat.scope.trim() : "";
-  const nonPlatformNotice = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+  const nonPlatformNotice = "Not an ID app platform (promotion requires #21467 conformance).";
   let scope;
   if (rocAppPlatform) {
-    scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
+    scope = rawScope || "Verified ID app execution platform (#21467).";
   } else if (rawScope) {
     const trailingNoticeSuffixRe =
-      /not an ID\/Roc app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+      /not an ID(?:\/Roc)? app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
     let end = rawScope.length;
     const trimTrailingSep = () => {
       while (
@@ -4278,6 +4871,7 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   }
 
   updateSwitcherSelection(sys.systemId);
+  syncVmTelemetryCheckbox(sys, null);
   catalogDisplayLimit = CATALOG_PAGE_SIZE;
   controllerPad?.setSystem(sys);
   updateStepInstrButtonState(sys);
@@ -4302,6 +4896,9 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
     renderDiagnostics();
     refreshReplayAndWatchUi();
     refreshDebuggerPanel(true);
+  }
+  if (seq === switchSeq) {
+    void triggerFirstLoadNoticeForCurrentLoad();
   }
 }
 
@@ -4461,6 +5058,17 @@ function startRunLoop() {
       setStatus(`Execution halted on ${activeSystem?.displayName || "console"}.`, supportMode);
       renderDiagnostics();
       refreshDebuggerPanel(true);
+      const haltDiag =
+        typeof activeAdapter.getDiagnostics === "function"
+          ? activeAdapter.getDiagnostics() || {}
+          : {};
+      const haltFrames =
+        Number.isInteger(haltDiag.frameCount) && haltDiag.frameCount >= 0
+          ? haltDiag.frameCount
+          : 0;
+      if (isAutoSubmitReplayEnabled() && haltFrames >= 10) {
+        void submitCurrentReplay({ trigger: "vm_halt" });
+      }
       return;
     }
 
@@ -4615,6 +5223,9 @@ function wireControls() {
     if (res && res.ok === false) {
       setStatus(`Reset refused: ${res.reason || res.code}`, "degraded");
     } else {
+      lastAutoSubmittedReplayKey = null;
+      lastObservedWatchTerminal = false;
+      lastObservedWatchLevel = null;
       if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) {
         // Reset returns to the pinned image's entry point with timers stopped.
         clearConsoleKeys();
@@ -4871,102 +5482,22 @@ function wireControls() {
     setStatus(`Exported replay JSON (${json.length} bytes).`, supportMode);
   });
 
-  const bytesToBase64 = (bytes) => {
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return "";
-    if (typeof btoa === "function") {
-      const CHUNK = 8192;
-      let binary = "";
-      for (let i = 0; i < bytes.byteLength; i += CHUNK) {
-        const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.byteLength));
-        binary += String.fromCharCode.apply(null, slice);
-      }
-      return btoa(binary);
+  $("toggle-vm-telemetry")?.addEventListener("change", (ev) => {
+    const el = ev.target || $("toggle-vm-telemetry");
+    const sysKey =
+      normalizeTelemetrySystemKey(activeSystem) ||
+      normalizeTelemetrySystemKey($("system-select")?.value);
+    if (sysKey) {
+      vmTelemetryUserOverrides.set(sysKey, Boolean(el?.checked));
     }
-    if (typeof Buffer !== "undefined") {
-      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+    if (el?.dataset) {
+      el.dataset.userModified = "1";
+      delete el.dataset.autoSynced;
     }
-    return "";
-  };
+  });
 
-  $("btn-submit-replay")?.addEventListener("click", async () => {
-    if (!activeAdapter || typeof activeAdapter.getReplayRecording !== "function") {
-      setStatus("No active recorded replay to verify.", "degraded");
-      return;
-    }
-    const appScope = resolveSystemLeaderboardScope();
-    if (!appScope || isSystemPoolExcluded(appScope)) {
-      setStatus("Pool cartridges cannot submit leaderboard replays.", "degraded");
-      return;
-    }
-    try {
-      const recording = activeAdapter.getReplayRecording();
-      const boardId = activeReplayBoardId || "main";
-      const { header, frames } = encodeVmReplayToRunFrames(recording, {
-        appId: appScope,
-        modeRoot: "system",
-        boardId,
-        startedAt: Date.now(),
-        consent: { privateArchive: true, publicGraph: true },
-      });
-      setStatus("Uploading replay for server verification…", supportMode);
-      const startRes = await fetch("/try/runs/start", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ header }),
-      });
-      if (!startRes.ok) {
-        setStatus(`Replay start rejected (HTTP ${startRes.status}).`, "degraded");
-        return;
-      }
-      const FRAME_CHUNK_SIZE = 512;
-      for (let offset = 0; offset < frames.length; offset += FRAME_CHUNK_SIZE) {
-        const chunk = frames.slice(offset, offset + FRAME_CHUNK_SIZE);
-        const framesRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/frames`, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ frames: chunk }),
-        });
-        if (!framesRes.ok) {
-          setStatus(`Replay frames upload failed (HTTP ${framesRes.status}).`, "degraded");
-          return;
-        }
-      }
-      const verifyBodyPayload = {
-        boardId,
-        ...(activeCartBytes && activeCartBytes.byteLength > 0 && activeCartBytes.byteLength <= 4 * 1024 * 1024
-          ? { romBase64: bytesToBase64(activeCartBytes) }
-          : {}),
-      };
-      const verifyRes = await fetch(`/try/runs/${encodeURIComponent(header.runId)}/verify`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(verifyBodyPayload),
-      });
-      const verifyBody = await verifyRes.json().catch(() => ({}));
-      if (!verifyRes.ok || verifyBody.ok === false) {
-        setStatus(
-          `Replay verification failed: ${verifyBody.reason || verifyBody.error || `HTTP ${verifyRes.status}`}`,
-          "degraded",
-        );
-        return;
-      }
-      const tier = verifyBody.verificationTier || "verified_replay";
-      setStatus(
-        `Replay verified (${Object.hasOwn(SYSTEM_VERIFICATION_TIER_LABELS, tier) ? SYSTEM_VERIFICATION_TIER_LABELS[tier] : tier}${typeof verifyBody.score === "number" && Number.isFinite(verifyBody.score) ? ` · score ${verifyBody.score}` : ""}).`,
-        "supported",
-      );
-      if ($("leaderboard-panel")?.open) {
-        void refreshLeaderboardDrawer();
-      }
-    } catch (err) {
-      setStatus(
-        `Replay submission failed: ${err instanceof Error ? err.message : "network error"}`,
-        "degraded",
-      );
-    }
+  $("btn-submit-replay")?.addEventListener("click", () => {
+    void submitCurrentReplay({ trigger: "manual" });
   });
 
   // Leaderboard drawer controls (verified_tier default; opt-in self-reported toggle).
@@ -4979,37 +5510,67 @@ function wireControls() {
     void refreshLeaderboardDrawer();
   });
   $("leaderboard-show-self-reported")?.addEventListener("change", () => {
+    userToggledSelfReportedForScope = resolveSystemLeaderboardScope();
     void refreshLeaderboardDrawer();
   });
   $("btn-refresh-leaderboard")?.addEventListener("click", () => {
     void refreshLeaderboardDrawer();
   });
 
-  // Option 4: Local personal bests (isolated id.vm-pb/v1) + optional unverified board submit.
+  // Option 4: Local personal bests (isolated id.vm-pb/v1) + optional unverified board submit / record_match.
   const readPbFormRecord = () => {
     const boardId = $("pb-board-id")?.value || "main";
     const metric = $("pb-metric")?.value || "points";
-    const sort = metric === "timeMs" ? "asc" : "desc";
-    const value = Number($("pb-value")?.value);
-    if (!Number.isFinite(value)) return null;
+    const sort = metric === "timeMs" || metric === "bestLapMs" ? "asc" : "desc";
+    const rawValue = $("pb-value")?.value?.trim();
+    const value = rawValue !== undefined && rawValue !== "" ? Number(rawValue) : NaN;
+    const rawOutcome = $("pb-outcome")?.value?.trim()?.toLowerCase() || "";
+    const outcome =
+      rawOutcome === "win" || rawOutcome === "loss" || rawOutcome === "draw"
+        ? rawOutcome
+        : undefined;
+    if (!Number.isFinite(value) && !outcome) return null;
     const levelId = $("pb-level")?.value?.trim() || undefined;
-    const parseOptInt = (id) => {
+    const parseOptInt = (id, minVal = 0, maxVal = 1e8) => {
       const raw = $(id)?.value?.trim();
       if (!raw) return undefined;
       const n = Number(raw);
-      return Number.isInteger(n) && n >= 0 ? n : undefined;
+      return Number.isSafeInteger(n) && n >= minVal && n <= maxVal ? n : undefined;
     };
-    const wins = parseOptInt("pb-wins");
-    const losses = parseOptInt("pb-losses");
-    const kills = parseOptInt("pb-kills");
-    const deaths = parseOptInt("pb-deaths");
-    const assists = parseOptInt("pb-assists");
+    const parseOptPosNum = (id, maxVal = MAX_SPLIT_MS) => {
+      const raw = $(id)?.value?.trim();
+      if (!raw) return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 && n <= maxVal ? n : undefined;
+    };
+    const wins = parseOptInt("pb-wins", 0, 1e7);
+    const losses = parseOptInt("pb-losses", 0, 1e7);
+    const draws = parseOptInt("pb-draws", 0, 1e7);
+    const kills = parseOptInt("pb-kills", 0, 1e8);
+    const deaths = parseOptInt("pb-deaths", 0, 1e8);
+    const assists = parseOptInt("pb-assists", 0, 1e8);
+    const rawOppElo = $("pb-opponent-elo")?.value?.trim();
+    const parsedOppElo = rawOppElo ? Number(rawOppElo) : NaN;
+    const opponentElo =
+      Number.isFinite(parsedOppElo) && parsedOppElo >= 100 && parsedOppElo <= 4000
+        ? parsedOppElo
+        : undefined;
+    const opponentId = $("pb-opponent-id")?.value?.trim() || undefined;
+    const laps = parseOptInt("pb-laps", 1, 1000);
+    const bestLapMs = parseOptPosNum("pb-best-lap-ms", MAX_SPLIT_MS);
+    const splitsMs = parseSplitsMsInput($("pb-splits-ms")?.value);
     const hasCombat =
-      wins !== undefined || losses !== undefined || kills !== undefined || deaths !== undefined || assists !== undefined;
+      wins !== undefined ||
+      losses !== undefined ||
+      draws !== undefined ||
+      kills !== undefined ||
+      deaths !== undefined ||
+      assists !== undefined;
     const combat = hasCombat
       ? {
           ...(wins !== undefined ? { wins } : {}),
           ...(losses !== undefined ? { losses } : {}),
+          ...(draws !== undefined ? { draws } : {}),
           ...(kills !== undefined ? { kills } : {}),
           ...(deaths !== undefined ? { deaths } : {}),
           ...(assists !== undefined ? { assists } : {}),
@@ -5023,6 +5584,12 @@ function wireControls() {
       metric,
       sort,
       value,
+      ...(outcome ? { outcome } : {}),
+      ...(opponentElo !== undefined ? { opponentElo } : {}),
+      ...(opponentId ? { opponentId } : {}),
+      ...(laps !== undefined ? { laps } : {}),
+      ...(bestLapMs !== undefined ? { bestLapMs } : {}),
+      ...(splitsMs ? { splitsMs } : {}),
       ...(levelId ? { levelId } : {}),
       ...(combat ? { combat } : {}),
     };
@@ -5032,7 +5599,7 @@ function wireControls() {
     ev.preventDefault();
     const pbStatus = $("pb-status");
     const rec = readPbFormRecord();
-    if (!rec) {
+    if (!rec || !Number.isFinite(rec.value)) {
       if (pbStatus) pbStatus.textContent = "Enter a valid numeric value.";
       return;
     }
@@ -5058,10 +5625,55 @@ function wireControls() {
     }
     const rec = readPbFormRecord();
     if (!rec) {
-      if (pbStatus) pbStatus.textContent = "Enter a valid numeric value first.";
+      if (pbStatus) pbStatus.textContent = "Enter a valid numeric value or match outcome first.";
       return;
     }
     const registeredBoard = getBoardSpec(scope, rec.boardId, { systemId: activeSystem?.systemId });
+    const isCompetitiveMatch =
+      registeredBoard?.category === "match_competitive" &&
+      (rec.outcome === "win" || rec.outcome === "loss" || rec.outcome === "draw");
+
+    if (isCompetitiveMatch) {
+      try {
+        const resp = await fetch(`/try/league/api?scope=${encodeURIComponent(scope)}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            op: "record_match",
+            boardId: rec.boardId,
+            outcome: rec.outcome,
+            ...(rec.combat?.kills !== undefined ? { kills: rec.combat.kills } : {}),
+            ...(rec.combat?.deaths !== undefined ? { deaths: rec.combat.deaths } : {}),
+            ...(rec.combat?.assists !== undefined ? { assists: rec.combat.assists } : {}),
+            ...(rec.opponentElo !== undefined ? { opponentElo: rec.opponentElo } : {}),
+            ...(rec.opponentId ? { opponentId: rec.opponentId } : {}),
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok === false) {
+          if (pbStatus) {
+            pbStatus.textContent = `Match submit failed: ${data.error || `HTTP ${resp.status}`}`;
+          }
+          return;
+        }
+        const newElo = data?.matchStats?.elo;
+        if (pbStatus) {
+          pbStatus.textContent = `Recorded ${rec.outcome} on ${rec.boardId}${Number.isFinite(newElo) ? ` (Elo ${Math.round(newElo)})` : ""}.`;
+        }
+        if ($("leaderboard-panel")?.open) void refreshLeaderboardDrawer();
+      } catch (err) {
+        if (pbStatus) {
+          pbStatus.textContent = `Submit error: ${err instanceof Error ? err.message : "network error"}`;
+        }
+      }
+      return;
+    }
+
+    if (!Number.isFinite(rec.value)) {
+      if (pbStatus) pbStatus.textContent = "Enter a valid numeric value first.";
+      return;
+    }
     const normalizedMetric = !rec.metric || rec.metric === "score" ? "points" : rec.metric;
     const levelMetrics = {};
     if (rec.levelId) {
@@ -5084,6 +5696,9 @@ function wireControls() {
           ...(registeredBoard ? {} : { sortDirection: rec.sort }),
           metrics: {
             ...levelMetrics,
+            ...(rec.laps !== undefined ? { laps: rec.laps } : {}),
+            ...(rec.bestLapMs !== undefined ? { bestLapMs: rec.bestLapMs } : {}),
+            ...(Array.isArray(rec.splitsMs) && rec.splitsMs.length > 0 ? { splitsMs: rec.splitsMs } : {}),
             ...(rec.combat || {}),
           },
         }),
@@ -5252,14 +5867,7 @@ async function boot() {
   }
 
   await noticesPromise;
-  void maybeShowFirstLoadNotice({
-    container: $("first-load-notice-mount"),
-    sys: activeSystem,
-    cartEntry: activeCartEntry,
-    onOpenNotices: () => {
-      $("notices-mount")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    },
-  });
+  void triggerFirstLoadNoticeForCurrentLoad();
   document.body.dataset.state = "ready";
 
   window.addEventListener("popstate", () => {
@@ -5268,7 +5876,11 @@ async function boot() {
       const matchedRoc =
         activeCatalogState.rocApps.find((a) => a.appId === next.value.rocAppId) ||
         normalizeRocAppEntry({ id: next.value.rocAppId });
-      if (matchedRoc) void loadRocApp(matchedRoc, next.framingParams);
+      if (matchedRoc) {
+        void loadRocApp(matchedRoc, next.framingParams).then(() =>
+          triggerFirstLoadNoticeForCurrentLoad(),
+        );
+      }
     } else if (next.ok) {
       void activateSystem(
         next.value.systemId,
@@ -5276,11 +5888,28 @@ async function boot() {
         next.value.sha256Prefix,
         next.framingParams,
         next.value.appId,
-      );
+      ).then(() => triggerFirstLoadNoticeForCurrentLoad());
     }
   });
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  const sidebar = document.getElementById("system-inspector-sidebar");
+  if (sidebar) {
+    bindSidebarToggle({
+      sidebar,
+      closeButton: document.getElementById("system-sidebar-close"),
+      reopenButton: document.getElementById("system-sidebar-reopen"),
+      key: "system",
+    });
+  }
+  const initialRoute = resolveRouteFromLocation();
+  const presenceAppId =
+    initialRoute.ok && initialRoute.value?.rocAppId
+      ? initialRoute.value.rocAppId
+      : initialRoute.ok && initialRoute.value?.systemId
+        ? initialRoute.value.systemId
+        : "system";
+  startPlayerPresence({ appId: presenceAppId });
   void boot();
 }

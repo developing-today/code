@@ -690,7 +690,7 @@ test('Return authorization oracle • a revoked destination cannot turn into an 
   assert.equal(m.messages.at(-1),'NOT FOUND')
 })
 
-test('F8 oracle • super/play.mjs filters non-game platform/fixture/cartridge-machine entries and deduplicates chip-8 vs chip8',()=>{
+test('F8 oracle • super/play.mjs admits cartridge-machine VM hosts, filters non-game platform/fixture entries, and deduplicates chip-8 vs chip8',()=>{
   const listings=[
     {id:'chip8',title:'CHIP-8 VM',kind:'app',launch:'/try/player/?app=chip8'},
     {id:'chip-8',title:'CHIP-8',kind:'cartridge-machine',launch:'/try/platforms/?id=chip-8'},
@@ -705,7 +705,7 @@ test('F8 oracle • super/play.mjs filters non-game platform/fixture/cartridge-m
   const ids=new Set(out.map(x=>x.id))
   assert.equal(ids.has('chip8'),true,'canonical chip8 Roc app stays in catalog')
   assert.equal(ids.has('chip-8'),false,'semantic duplicate chip-8 is excluded')
-  assert.equal(ids.has('wasm-4'),false,'cartridge-machine showcase excluded')
+  assert.equal(ids.has('wasm-4'),true,'cartridge-machine VM host cabinet admitted')
   assert.equal(ids.has('web-wasm'),false,'platform showcase excluded')
   assert.equal(ids.has('pool-fixture'),false,'fixture-subset excluded')
   assert.equal(ids.has('cat-platform'),false,'category=platform excluded')

@@ -12,11 +12,35 @@
 //   on     chosen           off    not available now
 //   tone   colour class     name   spoken label, when t is only a symbol
 //   repeat send again every so many milliseconds while held
+//   repeatStart optional delay before first repeat (default keeps legacy cadence)
 //   loop   an on/off switch that sends its command every so many milliseconds
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
 import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "../club/cli-sprites.mjs";
-import { createVirtualStick, getPadStyle, setPadStyle } from "../virtual-stick.mjs";
+import {
+  DEFAULT_STICK_REPEAT,
+  computeRepeatMs,
+  createStickConfigControls,
+  createVirtualStick,
+  getPadStyle,
+  getStickRepeatConfig,
+  setPadStyle,
+} from "../virtual-stick.mjs";
+
+export const DEFAULT_TOUCH_STICK_REPEAT_MS = 140;
+
+/**
+ * Resolve repeat interval (ms) for a touch pad stick group.
+ * Defaults directional pads to continuous repeat unless explicitly opted out
+ * via `stickRelease: true` or `repeat: 0`.
+ */
+export function resolveTouchStickRepeat(grp) {
+  if (grp?.stickRelease) return 0;
+  if (typeof grp?.repeat === "number" && Number.isFinite(grp.repeat)) {
+    return grp.repeat > 0 ? grp.repeat : 0;
+  }
+  return DEFAULT_TOUCH_STICK_REPEAT_MS;
+}
 
 export const usesTouchScreen = id => Object.hasOwn(screens, id);
 
@@ -231,6 +255,34 @@ export function edgeAt(n, box, x, y) {
   ].sort((a, b) => a[0] - b[0]);
   return choices[0][0] <= 0.42 ? choices[0].slice(1) : null;
 }
+// Native disclosures keep a large loop navigable by row. Patch in place so
+// activating an edge preserves focus and the player's open rows.
+function loopControls({ clues, h, v, tap }) {
+  const states = { ".": "clear", "#": "drawn", x: "crossed" };
+  const rows = (kind, edges, direction) => edges.map((row, y) => {
+    const title = `${direction} edges, row ${y + 1}`;
+    return el("details", "loop-row", { part: kind + y, kids: [
+      el("summary", "", { text: title }),
+      el("div", "touch-items", { kids: [...row].map((value, x) => {
+        const command = tap(kind, y, x);
+        return button({
+          t: `Column ${x + 1}`, sub: states[value],
+          name: `${direction} edge, row ${y + 1}, column ${x + 1}, ${states[value]}`,
+          do: command, off: !command,
+        }, "", `${kind}-${y}-${x}`);
+      }) }),
+    ] });
+  });
+  return el("details", "loop-controls", { part: "loop-controls", kids: [
+    el("summary", "", { text: "Text board and edge controls" }),
+    el("p", "", { text: "Open a row and activate an edge to draw, cross, then clear it. Rows count from the top and columns from the left." }),
+    ...clues.map((row, y) => el("p", "", { text: `Clues, row ${y + 1}: ` +
+      [...row].map((value, x) => `column ${x + 1} = ${value === "." ? "blank" : value}`).join(", ") })),
+    ...rows("h", h, "Horizontal"),
+    ...rows("v", v, "Vertical"),
+  ] });
+}
+
 function drawLoop(canvas, { n, clues, h, v }) {
   const rawDpr = globalThis.devicePixelRatio;
   const scale = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.max(1, Math.min(3, rawDpr)) : 1;
@@ -272,6 +324,7 @@ export function createTouch(id, { send, active = () => true }) {
   const state = {};
   let screen = null, last = null, held = null, holdEpoch = 0, stopEpoch = 0, painted = "", looping = null, checking = null, refused = false;
   let padStyle = getPadStyle();
+  let cmdOpen = false;
   const sticks = new Map();
   let swallowedNodes = new WeakSet();
   let holdAbort = null;
@@ -403,19 +456,21 @@ export function createTouch(id, { send, active = () => true }) {
 
   function mountStick(slot, grp) {
     const map = buildStickMap(grp);
-    const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
+    const repeat = resolveTouchStickRepeat(grp);
     const stickRelease = Boolean(grp.stickRelease);
+    const hasExplicitRepeat = typeof grp?.repeat === "number" && Number.isFinite(grp.repeat) && grp.repeat > 0;
     const existing = sticks.get(slot);
     if (existing && existing.mode === grp.stick && existing.stickRelease === stickRelease) {
       existing.cfg.map = map;
       existing.cfg.repeat = repeat;
+      existing.cfg.hasExplicitRepeat = hasExplicitRepeat;
       existing.cfg.stickRelease = stickRelease;
       return;
     }
     if (existing) {
       destroyStick(slot, existing);
     }
-    const cfg = { map, repeat, stickRelease, lastSector: null };
+    const cfg = { map, repeat, hasExplicitRepeat, stickRelease, lastSector: null };
     const labels = grp.stick === "2way-x"
       ? { w: "◀", e: "▶" }
       : grp.stick === "2way-y"
@@ -426,8 +481,16 @@ export function createTouch(id, { send, active = () => true }) {
       mode: grp.stick,
       labels,
       active: () => isActive() && !getDoc()?.hidden,
-      initialDelayMs: 260,
-      repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
+      initialDelayMs: () => getStickRepeatConfig().initialDelayMs,
+      repeatMs: state => {
+        if (cfg.stickRelease || cfg.repeat <= 0) return 0;
+        const userCfg = getStickRepeatConfig();
+        const opts =
+          userCfg.baseMs === DEFAULT_STICK_REPEAT.baseMs && cfg.hasExplicitRepeat
+            ? { baseMs: cfg.repeat }
+            : {};
+        return computeRepeatMs(state, userCfg, opts);
+      },
       onChange: cfg.stickRelease
         ? next => {
             if (next.sector === cfg.lastSector) return;
@@ -468,6 +531,15 @@ export function createTouch(id, { send, active = () => true }) {
       if (epoch !== stopEpoch || root.isConnected === false || !last) return;
       padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
       redraw();
+      return;
+    }
+    if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__toggleCmdBar) {
+      cmdOpen = !cmdOpen;
+      redraw();
+      if (cmdOpen) {
+        const inp = root.querySelector?.(".touch-cmd-field input");
+        inp?.focus?.({ preventScroll: true });
+      }
       return;
     }
     if (item.loop) { toggleLoop(item); return; }
@@ -576,26 +648,30 @@ export function createTouch(id, { send, active = () => true }) {
           release();
           return;
         }
+        const tick = () => {
+          if (epoch !== holdEpoch || !held) return;
+          const cur = live.get(node);
+          if (!node?.isConnected || !(cur?.repeat > 0) || cur.off) {
+            release();
+            return;
+          }
+          if (isActive() && !getDoc()?.hidden) {
+            act(cur);
+            if (epoch === holdEpoch && held) {
+              const after = live.get(node);
+              if (!node?.isConnected || !(after?.repeat > 0) || after.off) release();
+            }
+          }
+        };
         try {
-          held.timer = setInterval(() => {
-            if (epoch !== holdEpoch || !held) return;
-            const cur = live.get(node);
-            if (!node?.isConnected || !(cur?.repeat > 0) || cur.off) {
-              release();
-              return;
-            }
-            if (isActive() && !getDoc()?.hidden) {
-              act(cur);
-              if (epoch === holdEpoch && held) {
-                const after = live.get(node);
-                if (!node?.isConnected || !(after?.repeat > 0) || after.off) release();
-              }
-            }
-          }, latest.repeat);
+          // An explicit DAS sends the first repeated command at this
+          // timeout, then ARR. Preserve the legacy schedule for all other pads.
+          if (Number.isFinite(now.repeatStart) && now.repeatStart > 0) tick();
+          if (epoch === holdEpoch && held) held.timer = setInterval(tick, latest.repeat);
         } catch {
           release();
         }
-      }, 260) };
+      }, Number.isFinite(now.repeatStart) && now.repeatStart > 0 ? now.repeatStart : 260) };
     } catch {
       release();
     }
@@ -620,9 +696,16 @@ export function createTouch(id, { send, active = () => true }) {
   });
   root.addEventListener("submit", event => {
     event.preventDefault();
-    const input = event.target.querySelector("input"), value = input.value.trim();
-    if (!value || !screen?.field) return;
-    const commands = screen.field.send(value);
+    const form = event.target;
+    const input = form.querySelector("input"), value = input?.value?.trim?.() ?? "";
+    if (!value) return;
+    if (form.classList?.contains?.("touch-cmd-field")) {
+      input.value = "";
+      send([value]);
+      return;
+    }
+    if (!screen?.field) return;
+    const commands = typeof screen.field.send === "function" ? screen.field.send(value) : value;
     input.value = "";
     if (commands) send([commands].flat());
   });
@@ -757,9 +840,10 @@ export function createTouch(id, { send, active = () => true }) {
     patch(root, [
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
       ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", Array.isArray(board.rows) && board.rows.length && typeof board.rows[0] === "string" && board.rows[0].length && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
-        part: `board${i}`, attributes: { role: "img", "aria-label": "Game board. Choose Text in Options to read it." },
+        part: `board${i}`, attributes: { role: "img", "aria-label": screen.loop ? "Loop board. Open Text board and edge controls for clues and moves." : "Game board. Choose Text in Options to read it." },
         ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board, id); else drawLoop(canvas, board); },
       })),
+      screen.loop && loopControls(screen.loop),
       cells && el("div", "touch-cells " + (cells.look ?? ""), {
         part: "cells", style: { "--side": String(cells.columns), "--ratio": String(cells.columns / Math.ceil(cells.items.length / cells.columns)) },
         kids: cells.items.map(item => button(item, "touch-cell")),
@@ -782,12 +866,35 @@ export function createTouch(id, { send, active = () => true }) {
           attributes: { type: "button", "aria-pressed": String(padStyle === "stick") },
           item: { do: { __togglePadStyle: true } },
         }),
+        el("div", "touch-stick-config-slot", {
+          part: "stickconfig",
+          ready: slot => {
+            if (slot.childNodes?.length) return;
+            const doc = getDoc();
+            if (typeof doc?.createElement !== "function") return;
+            const ctrl = createStickConfigControls(doc);
+            slot.replaceChildren?.(ctrl.wrap) ?? slot.append?.(ctrl.wrap);
+          },
+        }),
       ] }),
       refused && el("p", "touch-refused", { part: "refused", text: "Nothing changed.", attributes: { role: "status" } }),
       field && el("form", "touch-field", { part: "field", kids: [
         el("input", "", { attributes: { "aria-label": field.label, placeholder: field.hint ?? field.label, autocomplete: "off",
           autocapitalize: "off", spellcheck: "false", inputmode: field.mode, maxlength: field.max ?? 200 } }),
         el("button", "", { text: field.go ?? "Send", attributes: { type: "submit" } }),
+      ] }),
+      !field && el("div", "touch-cmd-wrap", { part: "cmdwrap", kids: [
+        el("button", "touch-cmd-toggle", {
+          part: "cmdtoggle",
+          text: cmdOpen ? "Hide Cmd" : "Cmd",
+          attributes: { type: "button", "aria-pressed": String(cmdOpen), "aria-label": "Toggle custom command input" },
+          item: { do: { __toggleCmdBar: true } },
+        }),
+        cmdOpen && el("form", "touch-field touch-cmd-field", { part: "cmdfield", kids: [
+          el("input", "", { attributes: { "aria-label": "Custom command", placeholder: "Type a command or word…", autocomplete: "off",
+            autocapitalize: "off", spellcheck: "false", maxlength: 200 } }),
+          el("button", "", { text: "Send", attributes: { type: "submit" } }),
+        ] }),
       ] }),
       guide && el("p", "puzzle-guide", { text: guide }),
     ]);

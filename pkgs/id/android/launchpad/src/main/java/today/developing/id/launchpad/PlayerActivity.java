@@ -156,7 +156,8 @@ public final class PlayerActivity extends Activity {
                 return null;
             return player.getUrl();
         }, session -> {
-            PermissionDialog dialog = new PermissionDialog(this, player, session);
+            PermissionDialog dialog = new PermissionDialog(this, player, session,
+                    () -> { if (viewer != null) viewer.exitForSystemPrompt(); });
             return () -> {
                 try { dialog.close(); }
                 finally { released.run(); }
@@ -646,18 +647,29 @@ public final class PlayerActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    static String appPageUrlForPath(String path) {
+        if (path == null || path.isEmpty()) return Catalog.STORE;
+        String fullUrl = Catalog.ORIGIN + path;
+        String appId = CatalogRouting.extractPlayerAppId(fullUrl);
+        if (appId == null) appId = CatalogRouting.extractListingId(fullUrl);
+        if (appId == null && CatalogRouting.isSuperUrl(fullUrl)) appId = CatalogRouting.SUPER_ID;
+        return appId != null ? Catalog.listingUrl(appId) : Catalog.STORE;
+    }
+
     private void more() {
         if (isFinishing() || isDestroyed() || player == null || history == null) return;
         String path = history.browserPath(player.getUrl());
         if (path == null) return;
+        final String appPageUrl = appPageUrlForPath(path);
         AlertDialog menu = new AlertDialog.Builder(this).setTitle("Offline · Cached locally")
-                .setItems(new String[]{"Open live in Launchpad", "Open in browser", "Sound & music",
+                .setItems(new String[]{"App page", "Open live in Launchpad", "Open in browser", "Sound & music",
                                 "View settings", "Appearance"},
                         (d, which) -> {
-                            if (which == 2 && viewer != null) viewer.audioSettings(audioBridge, audio);
-                            else if (which == 3 && viewer != null) viewer.settings();
-                            else if (which == 4) HostedActivity.open(this, HostedLinks.APPEARANCE);
-                            else if (which == 0 || which == 1) handoff(path, which == 0);
+                            if (which == 0) HostedActivity.open(this, appPageUrl);
+                            else if (which == 1 || which == 2) handoff(path, which == 1);
+                            else if (which == 3 && viewer != null) viewer.audioSettings(audioBridge, audio);
+                            else if (which == 4 && viewer != null) viewer.settings();
+                            else if (which == 5) HostedActivity.open(this, HostedLinks.APPEARANCE);
                         })
                 .setNegativeButton("Cancel", null).create();
         menu.show();
@@ -791,6 +803,7 @@ public final class PlayerActivity extends Activity {
             if (downloads != null) downloads.attach(view, url);
             if (audioBridge != null) audioBridge.attach(view, url);
             NativeAppearance.offline(player);
+            if (viewer != null) viewer.syncLayoutToWeb();
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

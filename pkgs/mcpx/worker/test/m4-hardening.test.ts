@@ -74,6 +74,7 @@ describe("M4 front-door hardening (#32388)", () => {
       "atlas.",
       "cf.",
       "git.",
+      "ai.",
     ]);
     const merged = mergeToolLists(
       [

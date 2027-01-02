@@ -2,9 +2,12 @@ import type { BrowserOAuthD1Database } from "./browser-oauth-storage.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
 import type { Catalog } from "./mcpx-client-policy.ts";
 import { McpxClientRegistry } from "./mcpx-client-registry.ts";
+import { createD1LivePrincipalResolver } from "./tenancy-principal.ts";
+import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 
 export interface McpxPmConfiguration {
   PM_AUTH_DB?: BrowserOAuthD1Database;
+  TENANCY_DB?: D1DatabaseLike;
   PM_OAUTH_ISSUER?: string;
   PM_BROWSER_BINDING_ID?: string;
   ACCESS_TEAM_DOMAIN?: string;
@@ -593,6 +596,21 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   ["pm.program.get", { scopes: ["pm:read"], params: ["tenant"], required: [] }],
   ["pm.overview.get", { scopes: ["pm:read"], params: ["tenant"], required: [] }],
   ["pm.queue.get", { scopes: ["pm:read"], params: ["tenant"], required: [] }],
+  // AI router (pkgs/mcpx/worker/src/ai-mcp.ts, #37170)
+  ["ai.rerank", { scopes: ["ai:rerank"], params: ["query", "documents", "top_k"], required: ["query", "documents"] }],
+  ["ai.embed", { scopes: ["ai:embed"], params: ["text", "texts", "space"], required: [] }],
+  [
+    "ai.decision",
+    { scopes: ["ai:decision"], params: ["state", "questions", "quality"], required: ["state", "questions"] },
+  ],
+  ["ai.batch_submit", { scopes: ["ai:batch"], params: ["items"], required: ["items"] }],
+  ["ai.batch_retrieve", { scopes: ["ai:batch"], params: ["job_id"], required: ["job_id"] }],
+  ["ai.usage", { scopes: ["ai:usage"], params: [], required: [] }],
+  ["ai.pool", { scopes: ["ai:usage"], params: [], required: [] }],
+  ["ai.pool_set", { scopes: ["ai:admin"], params: ["changes"], required: ["changes"] }],
+  ["ai.providers", { scopes: ["ai:usage"], params: [], required: [] }],
+  ["ai.queries", { scopes: ["ai:usage"], params: ["limit"], required: [] }],
+  ["ai.events", { scopes: ["ai:usage"], params: ["limit"], required: [] }],
   // Multi-host, pool, agent, and fleet parity tools (pkgs/fleet/hosted-worker/src/extended-mcp-tools.ts)
   ["host.list", { scopes: ["hosts:read"], params: [], required: [] }],
   ["host.get", { scopes: ["hosts:read"], params: ["host"], required: ["host"] }],
@@ -664,6 +682,36 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
       required: ["host", "capability"],
     },
   ],
+  [
+    "host.transport.set",
+    {
+      scopes: ["hosts:admin"],
+      params: [
+        "host",
+        "transports",
+        "transport",
+        "id",
+        "kind",
+        "enabled",
+        "priority",
+        "url",
+        "tunnel_id",
+        "relay_host_id",
+        "target_address",
+        "port",
+        "ssh_user",
+        "ssh_host",
+        "ssh_port",
+        "ssh_key_secret",
+        "pinned_host_key",
+        "access_client_id_secret",
+        "access_client_secret_secret",
+        "bearer_secret",
+        "remove",
+      ],
+      required: ["host"],
+    },
+  ],
   ["host.delete", { scopes: ["hosts:admin"], params: ["host"], required: ["host"] }],
   ["host.selftest", { scopes: ["hosts:exec"], params: ["host", "capability"], required: ["host"] }],
   [
@@ -716,6 +764,138 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
         "arguments",
       ],
       required: ["tool"],
+    },
+  ],
+  [
+    "host.commander.exec",
+    {
+      scopes: ["hosts:exec"],
+      params: [
+        "host",
+        "pool",
+        "session_id",
+        "max_session_age_sec",
+        "watched_pid",
+        "watched_pname",
+        "allow_new_host",
+        "allow_new",
+        "allow_stale_session",
+        "allow_invalidated_watch",
+        "transport_kind",
+        "command",
+        "timeout_ms",
+        "shell",
+      ],
+      required: ["command"],
+    },
+  ],
+  [
+    "host.commander.read_file",
+    {
+      scopes: ["hosts:exec"],
+      params: [
+        "host",
+        "pool",
+        "session_id",
+        "max_session_age_sec",
+        "watched_pid",
+        "watched_pname",
+        "allow_new_host",
+        "allow_new",
+        "allow_stale_session",
+        "allow_invalidated_watch",
+        "transport_kind",
+        "path",
+        "offset",
+        "length",
+      ],
+      required: ["path"],
+    },
+  ],
+  [
+    "host.commander.write_file",
+    {
+      scopes: ["hosts:exec"],
+      params: [
+        "host",
+        "pool",
+        "session_id",
+        "max_session_age_sec",
+        "watched_pid",
+        "watched_pname",
+        "allow_new_host",
+        "allow_new",
+        "allow_stale_session",
+        "allow_invalidated_watch",
+        "transport_kind",
+        "path",
+        "content",
+        "mode",
+      ],
+      required: ["path", "content"],
+    },
+  ],
+  [
+    "host.commander.list_dir",
+    {
+      scopes: ["hosts:exec"],
+      params: [
+        "host",
+        "pool",
+        "session_id",
+        "max_session_age_sec",
+        "watched_pid",
+        "watched_pname",
+        "allow_new_host",
+        "allow_new",
+        "allow_stale_session",
+        "allow_invalidated_watch",
+        "transport_kind",
+        "path",
+        "depth",
+      ],
+      required: ["path"],
+    },
+  ],
+  [
+    "host.commander.process_list",
+    {
+      scopes: ["hosts:exec"],
+      params: [
+        "host",
+        "pool",
+        "session_id",
+        "max_session_age_sec",
+        "watched_pid",
+        "watched_pname",
+        "allow_new_host",
+        "allow_new",
+        "allow_stale_session",
+        "allow_invalidated_watch",
+        "transport_kind",
+      ],
+      required: [],
+    },
+  ],
+  [
+    "host.commander.process_kill",
+    {
+      scopes: ["hosts:exec"],
+      params: [
+        "host",
+        "pool",
+        "session_id",
+        "max_session_age_sec",
+        "watched_pid",
+        "watched_pname",
+        "allow_new_host",
+        "allow_new",
+        "allow_stale_session",
+        "allow_invalidated_watch",
+        "transport_kind",
+        "pid",
+      ],
+      required: ["pid"],
     },
   ],
   [
@@ -804,12 +984,34 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
       required: ["name"],
     },
   ],
+  [
+    "pool.update",
+    {
+      scopes: ["pools:write"],
+      params: [
+        "pool_id",
+        "name",
+        "description",
+        "enabled",
+        "auto_enroll",
+        "max_session_age_sec",
+        "required_capabilities",
+        "wanted_capabilities",
+        "excluded_capabilities",
+      ],
+      required: ["pool_id"],
+    },
+  ],
   ["pool.delete", { scopes: ["pools:write"], params: ["pool_id"], required: ["pool_id"] }],
   [
     "pool.member.add",
     { scopes: ["pools:write"], params: ["pool_id", "host_id", "drained", "weight"], required: ["pool_id", "host_id"] },
   ],
   ["pool.member.remove", { scopes: ["pools:write"], params: ["pool_id", "host_id"], required: ["pool_id", "host_id"] }],
+  [
+    "pool.member.drain",
+    { scopes: ["pools:write"], params: ["pool_id", "host_id", "drained"], required: ["pool_id", "host_id"] },
+  ],
   ["pool.select_preview", { scopes: ["pools:read"], params: ["pool_id", "capability"], required: ["pool_id"] }],
   ["agent.models", { scopes: ["agents:read"], params: ["host", "pool", "session_id"], required: [] }],
   [
@@ -870,15 +1072,83 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   ["fleet.remote.list", { scopes: ["fleet:remote"], params: [], required: [] }],
   ["fleet.remote.show", { scopes: ["fleet:remote"], params: ["name"], required: ["name"] }],
   ["fleet.remote.stats", { scopes: ["fleet:remote"], params: [], required: [] }],
-  ["fleet.orgs.list", { scopes: ["fleet:orgs"], params: [], required: [] }],
+  [
+    "fleet.remote.add",
+    {
+      scopes: ["fleet:remote"],
+      params: ["name", "host_id", "hostname", "display_name", "transports", "capabilities", "tags"],
+      required: [],
+    },
+  ],
+  ["fleet.remote.remove", { scopes: ["fleet:remote"], params: ["name"], required: ["name"] }],
+  ["fleet.orgs.list", { scopes: ["fleet:orgs"], params: ["cached_only"], required: [] }],
+  ["fleet.orgs.sync", { scopes: ["fleet:orgs"], params: [], required: [] }],
   ["fleet.deploy.registry", { scopes: ["fleet:deploy"], params: [], required: [] }],
   ["fleet.deploy.plan", { scopes: ["fleet:deploy"], params: ["paths"], required: ["paths"] }],
   ["fleet.cert.algorithms", { scopes: ["fleet:cert"], params: [], required: [] }],
   ["fleet.cert.profile", { scopes: ["fleet:cert"], params: ["role"], required: [] }],
+  ["fleet.cert.inventory", { scopes: ["fleet:cert"], params: [], required: [] }],
+  [
+    "fleet.cert.explain",
+    { scopes: ["fleet:cert"], params: ["pem", "stamp_sig", "public_key_b64url", "key_id"], required: [] },
+  ],
+  [
+    "fleet.cert.verify",
+    {
+      scopes: ["fleet:cert"],
+      params: ["provenance", "message", "encoding", "signature_b64url", "public_key_b64url", "key_id"],
+      required: [],
+    },
+  ],
+  ["fleet.cert.doctor", { scopes: ["fleet:cert"], params: [], required: [] }],
   ["fleet.agent.kinds", { scopes: ["fleet:read"], params: [], required: [] }],
   ["fleet.agent.doctor", { scopes: ["fleet:read"], params: [], required: [] }],
+  ["fleet.agent.next", { scopes: ["fleet:read"], params: ["queue"], required: [] }],
+  ["fleet.agent.shortlist.list", { scopes: ["fleet:read"], params: [], required: [] }],
+  [
+    "fleet.agent.shortlist.add",
+    {
+      scopes: ["fleet:queue"],
+      params: ["id", "title", "repo", "issue_number", "task_id", "priority", "notes"],
+      required: ["title"],
+    },
+  ],
+  ["fleet.agent.shortlist.remove", { scopes: ["fleet:queue"], params: ["id"], required: ["id"] }],
   ["fleet.dispatch.status", { scopes: ["fleet:dispatch"], params: [], required: [] }],
+  [
+    "fleet.dispatch.launch",
+    {
+      scopes: ["fleet:dispatch"],
+      params: [
+        "repo",
+        "workflow_id",
+        "ref",
+        "inputs",
+        "host",
+        "pool",
+        "session_id",
+        "transport_kind",
+        "command",
+        "cwd",
+        "env",
+      ],
+      required: [],
+    },
+  ],
+  [
+    "fleet.dispatch.enqueue",
+    {
+      scopes: ["fleet:dispatch"],
+      params: ["queue", "repo", "title", "body", "priority", "dedupe_key", "platform", "payload"],
+      required: [],
+    },
+  ],
   ["fleet.dispatch_test.status", { scopes: ["fleet:dispatch"], params: [], required: [] }],
+  ["fleet.dispatch_test.scan", { scopes: ["fleet:dispatch"], params: ["repo", "workflow_id"], required: [] }],
+  [
+    "fleet.dispatch_test.submit",
+    { scopes: ["fleet:dispatch"], params: ["repo", "profile", "workflow_id", "ref", "inputs"], required: ["repo"] },
+  ],
 ]);
 export const PM_MCPX_ORIGIN = "https://pm.security.cab";
 
@@ -932,4 +1202,51 @@ export function configuredMcpxRegistryForPrincipal(
     },
     MCPX_ADMIN_CATALOG,
   );
+}
+
+/**
+ * Resolve the MCPX client registry for private service-binding authority RPCs
+ * (`exchange`, `discover`, `authorize`, `authenticateHostClient`).
+ *
+ * Preserves the explicit Google-owner pin when `PM_MCPX_OWNER_*` vars are set
+ * (and fails closed if partially set). When `PM_MCPX_OWNER_*` are unset, resolves
+ * the active owner account for `PM_BROWSER_BINDING_ID` from `TENANCY_DB` and
+ * verifies a live `"owner"` role grant. The returned fallback registry carries
+ * empty `providerSub` and `issuer` so `canManage()` always returns `false`
+ * (authority-only, never usable for browser management).
+ */
+export async function configuredMcpxAuthorityRegistry(env: McpxPmConfiguration): Promise<McpxClientRegistry | null> {
+  if (env.PM_MCPX_AUTHORITY !== "enabled" || !env.PM_AUTH_DB) return null;
+  const explicit = configuredMcpxRegistry(env);
+  if (explicit) return explicit;
+  const hasPartialOwner = Boolean(env.PM_MCPX_OWNER_ACCOUNT || env.PM_MCPX_OWNER_BINDING || env.PM_MCPX_OWNER_SUB);
+  if (hasPartialOwner) return null;
+  if (!env.TENANCY_DB) return null;
+  const pinnedBinding = typeof env.PM_BROWSER_BINDING_ID === "string" ? env.PM_BROWSER_BINDING_ID.trim() : "";
+  if (!pinnedBinding) return null;
+  try {
+    const bindingRow = await env.TENANCY_DB.prepare(
+      `SELECT binding.account_id AS account_id
+       FROM binding
+       JOIN account ON account.account_id = binding.account_id
+       WHERE binding.binding_id = ?
+         AND binding.status = 'active'
+         AND account.state = 'active'
+       LIMIT 1`,
+    )
+      .bind(pinnedBinding)
+      .all<{ account_id: string }>();
+    if (bindingRow.success !== true || !Array.isArray(bindingRow.results)) return null;
+    const accountId = bindingRow.results[0]?.account_id;
+    if (typeof accountId !== "string" || accountId.length === 0) return null;
+    const roles = await createD1LivePrincipalResolver(env.TENANCY_DB, "cf-access").loadRoles(accountId, pinnedBinding);
+    if (!roles.includes("owner")) return null;
+    return new McpxClientRegistry(
+      env.PM_AUTH_DB,
+      { accountId, bindingId: pinnedBinding, providerSub: "", issuer: "" },
+      MCPX_ADMIN_CATALOG,
+    );
+  } catch {
+    return null;
+  }
 }

@@ -27,7 +27,7 @@ companions = []
 upstream_name = "LowRes NX"
 tier = "clean-room-subset"
 guest_format = "LowRes NX structured BASIC program (.nx)"
-scope = "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID/Roc app platform."
+scope = "Clean-room sandboxed structured-BASIC subset interpreter (160x128 16-color, fixed_bytecode_vm = false, frame-yielding WAIT VBL, event-driven WebAudio tone synthesis, zero upstream C/ObjC code). Not an ID app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -85,3 +85,7 @@ optional = ["input.pointer", "input.keyboard"]
 class = "ecs-frame-locked"
 frame_rate_hz = 60
 iteration = "full-entity-set-per-frame"
+
+[leaderboard]
+canonical_board_id = "system:lowres-nx:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

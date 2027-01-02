@@ -1,3 +1,4 @@
+community/presence.mjs
 platforms/adapter-contract.mjs
 platforms/adapters/chip8.mjs
 platforms/adapters/dos.mjs
@@ -203,6 +204,7 @@ platforms/notices/wasm4.json
 platforms/notices/zmachine.json
 platforms/notices/zzt.json
 platforms/ram-watch/descriptors-fixtures.mjs
+platforms/ram-watch/descriptors-vendored-generated.mjs
 platforms/ram-watch/descriptors-vendored.mjs
 platforms/ram-watch/index.mjs
 platforms/ram-watch/patterns.mjs
@@ -214,6 +216,7 @@ platforms/vm-telemetry.mjs
 platforms/vm-watch.mjs
 platforms/wasm-interpreter.mjs
 src/board-specs.mjs
+src/ui-layout-prefs.mjs
 store/icon.svg
 system/controller-pad.mjs
 system/debugger-panel.mjs

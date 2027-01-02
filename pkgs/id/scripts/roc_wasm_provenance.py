@@ -18,7 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
-from shutil import rmtree, which
+from shutil import copyfile, rmtree, which
 import subprocess
 import sys
 
@@ -94,6 +94,55 @@ def build(compiler, pin, entry, bundle, memory=None):
             json.dump(data, stream, sort_keys=True, indent=2)
             stream.write("\n")
         return data
+    except BaseException:
+        rmtree(bundle)
+        raise
+
+
+def build_app(compiler, pin, web_dir, bundle):
+    """Wrap a reviewed app recipe, recording its fresh final shipped bytes.
+
+    Schema 2 here binds the configured compiler entrypoint and entry source
+    to the final recipe output, not an unobserved raw compiler artifact or
+    a complete source closure. Never issue a receipt for an existing output.
+    """
+    if web_dir.is_symlink() or not web_dir.is_dir() or web_dir.name != "web":
+        raise ValueError("app web directory must be a regular web directory")
+    web_dir = web_dir.resolve(strict=True)
+    app_id = web_dir.parent.name
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", app_id):
+        raise ValueError("invalid app directory name")
+    entry, recipe = web_dir / "main.roc", web_dir / "build.sh"
+    if any(p.is_symlink() or not p.is_file() for p in (entry, recipe)):
+        raise ValueError("app recipe and source must be regular files")
+    result = web_dir / f"{app_id}-web.wasm"
+    if result.exists() or result.is_symlink():
+        raise ValueError("existing app output: use a clean build directory")
+    source = source_identity(entry)
+    identity = compiler_identity(compiler, pin)
+    recipe_hash = digest(recipe)
+    bundle = bundle.absolute()
+    bundle.mkdir(mode=0o700)
+    try:
+        subprocess.run(["bash", "./build.sh"], cwd=web_dir,
+                       env={**os.environ, "ROC": str(compiler)},
+                       timeout=3600, check=True)
+        if compiler_identity(compiler, pin) != identity:
+            raise ValueError("Roc compiler changed during app build")
+        if (entry.is_symlink() or source_identity(entry) != source
+                or recipe.is_symlink() or digest(recipe) != recipe_hash):
+            raise ValueError("Roc app entry or recipe changed during build")
+        shipped = artifact_identity(result)
+        artifact = bundle / ARTIFACT
+        copyfile(result, artifact)
+        if artifact_identity(artifact) != shipped or artifact_identity(result) != shipped:
+            raise ValueError("Roc app output changed during staging")
+        record = {"schema": 2, "compiler": identity,
+                  "source": source, "artifact": shipped}
+        with (bundle / RECEIPT).open("x", encoding="utf-8") as stream:
+            json.dump(record, stream, sort_keys=True, indent=2)
+            stream.write("\n")
+        return record
     except BaseException:
         rmtree(bundle)
         raise
@@ -317,6 +366,9 @@ def parse_args(argv=None):
     compile_app.add_argument("entry", type=nonempty_path)
     compile_app.add_argument("bundle", type=nonempty_path, help="new directory for module and receipt")
     compile_app.add_argument("--wasm-memory", type=memory_value)
+    app_build = actions.add_parser("build-app", allow_abbrev=False)
+    app_build.add_argument("web_dir", type=nonempty_path, help="clean reviewed app web/ directory")
+    app_build.add_argument("bundle", type=nonempty_path, help="new directory for final module and receipt")
     verify = actions.add_parser("check", allow_abbrev=False)
     verify.add_argument("bundle", type=nonempty_path)
     verify.add_argument("--source", type=nonempty_path,
@@ -370,6 +422,9 @@ def main(argv=None):
         if args.action == "build":
             record = build(roc, pin, args.entry, args.bundle, args.wasm_memory)
             print(f"Built {args.bundle / ARTIFACT} with Roc {record['compiler']['version']}")
+        elif args.action == "build-app":
+            record = build_app(roc, pin, args.web_dir, args.bundle)
+            print(f"Built app recipe output {args.bundle / ARTIFACT} with Roc {record['compiler']['version']}")
         else:
             record = check(roc, pin, args.bundle, source=args.source)
             if args.json:

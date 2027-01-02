@@ -52,6 +52,12 @@ export interface HostedEnv {
    * this Worker was deployed from. Absent -> /version answers
    * "unknown", never a guessed value. */
   VERSION?: string;
+  /** Atlas loop scheduler kill switch (#37326/#37340): the
+   * fleet-hosted cron dispatches due atlas workflows because
+   * GitHub schedule events shed repo-wide. Plain var, not a
+   * secret; absent or anything but "0" leaves it enabled in the
+   * production binding shape. */
+  ATLAS_SCHEDULER_ENABLED?: string;
   RP_ISSUER?: string;
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
@@ -329,6 +335,12 @@ export interface HostedEnv {
    * referenced by name only; never logged. Absent or short → the
    * bridge door fails closed (503). */
   BRIDGE_PM_TOKEN?: string;
+  /** Optional fleet-scoped or inbox-scoped bridge credential for agent
+   * hello/inbox/ack/claim parity endpoints. Never logged. */
+  BRIDGE_FLEET_TOKEN?: string;
+  /** Optional note-identity Bearer token for POST /notes/send & GET /notes/inbox
+   * parity endpoints. Never logged. */
+  BRIDGE_NOTES_TOKEN?: string;
   /** Base URL for #32234 git.security.cab replica freshness API (IC-1).
    * Defaults to https://git.security.cab when unset. */
   REHOST_BASE_URL?: string;
@@ -465,7 +477,7 @@ export interface HostedConfig {
    * value is held only to be presented to the bridge; it is never
    * logged or reported. Independent of auth, like the webhook
    * secret. */
-  bridge: { token: string } | null;
+  bridge: { token: string; fleetToken?: string; notesToken?: string } | null;
   /** True when the QUEUE_D1 binding is present (#16096, #15456,
    * #14866): buildDeps then resolves D1MetadataStore (and the D1
    * queue/session/backfill stores) instead of the module-scope
@@ -479,6 +491,10 @@ export interface HostedConfig {
    * reports it so the live readback gate can check one public
    * flag instead of reading code. */
   feedKvBound: boolean;
+  /** Atlas scheduler kill switch state (#37326/#37340): false only
+   * when ATLAS_SCHEDULER_ENABLED="0". Reported as a health boolean
+   * so a silent scheduler is diagnosable without log access. */
+  atlasSchedulerEnabled: boolean;
   /** Base URL for #32234 replica freshness reader (defaults to https://git.security.cab). */
   rehostBaseUrl: string;
   /** Optional owner/name allowlist ceiling for fleet.* MCP tools (null = not restricted globally). */
@@ -755,6 +771,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
     feedKvBound: env.FEED_KV != null,
+    atlasSchedulerEnabled: env.ATLAS_SCHEDULER_ENABLED !== "0",
     rehostBaseUrl: parseRehostBaseUrl(env.REHOST_BASE_URL),
     mcpAllowedRepos: parseMcpAllowedRepos(env.MCP_ALLOWED_REPOS),
     mcpServicePolicies: parseMcpServicePolicies(env.MCP_SERVICE_POLICIES_JSON),
@@ -827,9 +844,16 @@ function parseKvGroupLibsql(
  * is set and long enough to be a bridge credential (the bridge's own
  * minimum is 32 characters); anything shorter is treated as unset,
  * so a truncated paste fails closed instead of sending garbage. */
-function parseBridgeConfig(env: HostedEnv): { token: string } | null {
+function parseBridgeConfig(env: HostedEnv): { token: string; fleetToken?: string; notesToken?: string } | null {
   const token = env.BRIDGE_PM_TOKEN?.trim();
-  return token && token.length >= 32 ? { token } : null;
+  if (!token || token.length < 32) return null;
+  const fleetToken = env.BRIDGE_FLEET_TOKEN?.trim();
+  const notesToken = env.BRIDGE_NOTES_TOKEN?.trim();
+  return {
+    token,
+    ...(fleetToken && fleetToken.length >= 32 ? { fleetToken } : {}),
+    ...(notesToken && notesToken.length >= 32 ? { notesToken } : {}),
+  };
 }
 
 /** The sweeper's repo scope: comma-separated owner/name entries.

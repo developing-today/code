@@ -2456,13 +2456,12 @@ export function resolveEffectiveCaller(
     if (policy) {
       base = policy;
       if (ctx.serviceLabel === "mcpx-broker") {
-        // #36394: the deployed policy ceiling predates the host/pool/agent
-        // tool surface, so consent-granted host.exec (hosts:exec scope +
-        // host.exec capability, checked by mcpx before this call) was
-        // intersected away here and tools/list came back empty. Union the
-        // host/pool/agent scopes and capability prefixes into the ceiling;
-        // mcpx's per-token scope+capability gate remains the grant check,
-        // and the fleet.* ceiling from the policy secret is unchanged.
+        // #36394 + P1-5 (#36064): the deployed policy ceiling predates the
+        // host/pool/agent and fleet parity tool surfaces, so consent-granted
+        // scopes (checked by mcpx before this call) would be intersected away
+        // here. Union the host/pool/agent and fleet parity scopes and capability
+        // prefixes into the ceiling; mcpx's per-token scope+capability gate
+        // remains the grant check.
         base = {
           scopes: [
             ...new Set([
@@ -2475,10 +2474,29 @@ export function resolveEffectiveCaller(
               "pools:write",
               "agents:read",
               "agents:run",
+              "fleet:dispatch",
+              "fleet:orgs",
+              "fleet:deploy",
+              "fleet:cert",
+              "fleet:remote",
             ]),
           ],
           repos: policy.repos,
-          capabilities: [...new Set([...policy.capabilities, "host.*", "pool.*", "agent.*"])],
+          capabilities: [
+            ...new Set([
+              ...policy.capabilities,
+              "host.*",
+              "pool.*",
+              "agent.*",
+              "fleet.dispatch.*",
+              "fleet.dispatch_test.*",
+              "fleet.orgs.*",
+              "fleet.deploy.*",
+              "fleet.cert.*",
+              "fleet.agent.*",
+              "fleet.remote.*",
+            ]),
+          ],
         };
       }
     } else if (bodyCaller !== undefined) {

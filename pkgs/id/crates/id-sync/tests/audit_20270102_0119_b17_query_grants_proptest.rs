@@ -76,6 +76,12 @@ fn b17_domains_and_completeness_labels_are_stable() {
     assert!(!Completeness::Unstated.is_complete());
     assert!(!Completeness::Partial.is_complete());
     assert!(Completeness::Complete.is_complete());
-    assert_ne!(Completeness::Unstated.as_str(), Completeness::Partial.as_str());
-    assert_ne!(Completeness::Partial.as_str(), Completeness::Complete.as_str());
+    assert_ne!(
+        Completeness::Unstated.as_str(),
+        Completeness::Partial.as_str()
+    );
+    assert_ne!(
+        Completeness::Partial.as_str(),
+        Completeness::Complete.as_str()
+    );
 }

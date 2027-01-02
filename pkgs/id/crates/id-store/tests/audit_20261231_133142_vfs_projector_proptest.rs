@@ -14,8 +14,8 @@ use id_store::location_index::TombstoneKind;
 use id_store::vfs_manifest::{EpochKey, Layout, Manifest};
 use id_store::vfs_projector::{
     Fold, FoldRecord, MaterializedRows, MemoryStore, ProjectError, REFERENCE_FORMAT,
-    ReferenceSignal, RowChange, ScopeState, ScopeStore, SignalKind, audit, folded_records,
-    publish, run, seal_scope,
+    ReferenceSignal, RowChange, ScopeState, ScopeStore, SignalKind, audit, folded_records, publish,
+    run, seal_scope,
 };
 use proptest::prelude::*;
 
@@ -35,10 +35,8 @@ fn step_strategy() -> impl Strategy<Value = EventStep> {
     prop_oneof![
         proptest::collection::vec((0usize..5usize, 0usize..3usize, any::<bool>()), 1..=3)
             .prop_map(EventStep::Snapshot),
-        (0usize..5usize, any::<bool>()).prop_map(|(slot, is_delete)| EventStep::Tombstone {
-            slot,
-            is_delete,
-        }),
+        (0usize..5usize, any::<bool>())
+            .prop_map(|(slot, is_delete)| EventStep::Tombstone { slot, is_delete }),
     ]
 }
 

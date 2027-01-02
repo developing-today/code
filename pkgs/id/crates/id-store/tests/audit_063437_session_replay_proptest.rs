@@ -29,10 +29,7 @@ fn make_header(session_tag: u8, purpose: &str) -> SessionHeader {
     }
 }
 
-fn build_chain(
-    specs: &[(u64, u64, u64, bool)],
-    session_tag: u8,
-) -> Vec<CheckpointEvent> {
+fn build_chain(specs: &[(u64, u64, u64, bool)], session_tag: u8) -> Vec<CheckpointEvent> {
     let header = make_header(session_tag, "audit-session");
     let owner = vk(1);
     let mut out = Vec::with_capacity(specs.len());
@@ -46,8 +43,8 @@ fn build_chain(
         cursor_ms = end_ms;
 
         let event_id = Hash::digest(format!("evt-{session_tag}-{seq}").as_bytes());
-        let audit_blob = has_audit
-            .then(|| Hash::digest(format!("audit-{session_tag}-{seq}").as_bytes()));
+        let audit_blob =
+            has_audit.then(|| Hash::digest(format!("audit-{session_tag}-{seq}").as_bytes()));
 
         out.push(CheckpointEvent {
             event_id,
@@ -74,7 +71,9 @@ fn shuffle_events(events: &[CheckpointEvent], seed: u64) -> Vec<CheckpointEvent>
     let mut out = events.to_vec();
     let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
     for i in (1..out.len()).rev() {
-        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
         let j = usize::try_from(state % u64::try_from(i + 1).unwrap()).unwrap();
         out.swap(i, j);
     }

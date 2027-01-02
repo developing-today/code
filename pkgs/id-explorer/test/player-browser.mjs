@@ -323,6 +323,26 @@ async function exercise() {
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
     assert.ok(await page.locator(["dockyard-dash","ice-crown","lantern-karts"].includes(id) ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    if (id==="honey-run") {
+      // The first direction above activates the guest's clock.
+      const tick = page.locator('#keys [data-key="tick"]');
+      const hint = page.locator('#keys [data-key="h"]');
+      assert.ok(await tick.isDisabled());
+      assert.match(await hint.innerText(), /−10 pts/);
+      await page.tap("#pause");
+      const beforeHint = await records();
+      await hint.tap();
+      assert.equal((await records()).hints, beforeHint.hints + 1);
+      assert.equal((await records()).ticks, beforeHint.ticks);
+      await tick.tap();
+      assert.equal((await records()).ticks, beforeHint.ticks + 1);
+      assert.equal(await page.textContent("#pause"), "Resume");
+      await surface.focus();
+      await page.keyboard.press("h");
+      assert.equal((await records()).hints, beforeHint.hints + 2);
+      await page.tap("#pause");
+      assert.ok(await tick.isDisabled());
+    }
     if (id==="window-tax") {
       const level=page.locator('#keys button[data-key="v"]');
       assert.equal(await level.count(),1);

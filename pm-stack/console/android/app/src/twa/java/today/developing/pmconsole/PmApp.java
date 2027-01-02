@@ -9,6 +9,7 @@ public class PmApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        MarkColor.heal(this);
         registerActivityLifecycleCallbacks(
                 new ActivityLifecycleCallbacks() {
                     @Override

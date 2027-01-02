@@ -25,14 +25,22 @@ fn subscription_parse_spec_and_cap_match_section_1() {
     assert_eq!(tick.spec(), "time.tick:500");
 
     let loc_default = Subscription::parse("loc.watch");
-    assert_eq!(loc_default, Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS));
+    assert_eq!(
+        loc_default,
+        Subscription::LocWatch(MIN_LOC_WATCH_INTERVAL_MS)
+    );
     assert_eq!(loc_default.cap(), "loc.watch");
     assert_eq!(
         loc_default.spec(),
         format!("loc.watch:{MIN_LOC_WATCH_INTERVAL_MS}")
     );
 
-    for fallback in ["time.tick:0", "time.tick:abc", "loc.watch:1000", "custom.ev"] {
+    for fallback in [
+        "time.tick:0",
+        "time.tick:abc",
+        "loc.watch:1000",
+        "custom.ev",
+    ] {
         let sub = Subscription::parse(fallback);
         assert_eq!(sub, Subscription::Unknown(fallback.to_owned()));
         assert_eq!(sub.cap(), fallback);

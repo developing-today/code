@@ -1672,3 +1672,59 @@ test("oracle: Defect #3 regression — Roc buildProof Ed25519 signature cryptogr
   assert.equal(admitted.proofVerified, true);
   assert.equal(admitted.admission?.isolate, isoA);
 });
+
+test("oracle: wrangler.launchpad.jsonc provisions live createLiveCompileService with valid 64-hex Ed25519 builder key while empty/malformed envs fail closed", async () => {
+  const rawJsonc = readFileSync(path.join(EXPLORER_DIR, "wrangler.launchpad.jsonc"), "utf8");
+  // Strip single-line // comments outside strings so standard JSON.parse handles JSONC cleanly.
+  const stripped = rawJsonc.replace(/(^|\s)\/\/.*$/gm, "");
+  const config = JSON.parse(stripped);
+  const prodEnv = config.vars;
+  assert.ok(prodEnv && typeof prodEnv === "object", "wrangler.launchpad.jsonc must define vars");
+
+  const liveService = createLiveCompileService(prodEnv);
+  assert.ok(liveService !== null, "createLiveCompileService(prodEnv) must return a non-null live compileService");
+  assert.equal(isHex64(liveService.builder), true, "liveService.builder must be a valid 64-hex lowercase Ed25519 public key");
+  assert.match(liveService.builder, /^[0-9a-f]{64}$/);
+
+  // Verify the provisioned builder key imports cleanly as a real WebCrypto Ed25519 public key.
+  const keyBytes = Uint8Array.from(Buffer.from(liveService.builder, "hex"));
+  assert.equal(keyBytes.byteLength, 32);
+  const importedKey = await crypto.subtle.importKey("raw", keyBytes, "Ed25519", false, ["verify"]);
+  assert.equal(importedKey.type, "public");
+
+  // Verify isolated-builder cartridge planning binds the live builder key in the build plan.
+  const planRes = await compileSource({
+    targetKind: "cartridge",
+    systemId: "wasm4",
+    files: [{ path: "src/main.zig", content: "export fn update() void {}\n" }],
+    spdx: "MIT",
+    service: liveService,
+  });
+  assert.equal(planRes.ok, false);
+  assert.equal(planRes.status, "isolated-build-required");
+  assert.equal(planRes.buildPlan?.isolation?.builder, liveService.builder);
+
+  // Fail-closed checks: empty, undefined, and malformed keys MUST still yield null and refuse untrusted proofs.
+  assert.equal(createLiveCompileService({}), null);
+  assert.equal(createLiveCompileService(undefined), null);
+  assert.equal(createLiveCompileService({ COMPILE_BUILDER_PUBLIC_KEY: "" }), null);
+  assert.equal(createLiveCompileService({ COMPILE_BUILDER_PUBLIC_KEY: "not-a-valid-key" }), null);
+  assert.equal(createLiveCompileService({ COMPILE_BUILDER_PUBLIC_KEY: "z".repeat(64) }), null);
+
+  await assert.rejects(
+    () => compileSource({
+      targetKind: "cartridge",
+      systemId: "wasm4",
+      files: [{ path: "src/main.zig", content: "export fn update() void {}\n" }],
+      spdx: "MIT",
+      service: createLiveCompileService({}),
+      buildProof: {
+        record: "{}",
+        signature: "00".repeat(64),
+        bytes: new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+      },
+    }),
+    (err) => err && err.status === 400,
+  );
+});
+

@@ -7,12 +7,15 @@
  *
  * Runs on the existing 5-minute cron beside the C2 age sweep:
  *
- *   1. Due rows (status `pending`, or `retry` whose next_retry_at
- *      has passed) for the rehost allowlist are dispatched to
+ *   1. Due rows (status `pending`, `retry` whose next_retry_at
+ *      has passed, or `dead_letter` whose recovery cooldown since
+ *      `last_dispatched_at` — falling back to `updated_at` when null —
+ *      has elapsed) for the rehost allowlist are dispatched to
  *      .github/workflows/github-backup-rehost-sync.yml in
- *      developing-today/code (ref main) with the pilot-proven
- *      inputs — incremental stays "false" (Drew's kept-open hold
- *      until the Gen-N fallback policy exists) — the row is marked
+ *      developing-today/code (ref main) with `incremental: "true"`
+ *      (M3 conjunctive delta selection with bounded full-pack fallback
+ *      is live on git.security.cab; manual `incremental: false` remains
+ *      available for explicit full-pack rollback). The row is marked
  *      `running` and a dispatch record (github_rehost_sync_dispatch)
  *      pins the generation that was dispatched.
  *   2. `running` rows are reconciled against the Actions runs API:
@@ -23,7 +26,9 @@
  *      and a failed/cancelled run, a run that never appears within
  *      the discovery grace, or a run still incomplete past the
  *      timeout fails the row through the queue's bounded-backoff
- *      transition (retry, then dead_letter at max_attempts).
+ *      transition (retry, then dead_letter at max_attempts, stamping
+ *      `last_dispatched_at` so dead-letter cooldown is immune to
+ *      incoming push webhooks bumping `updated_at`).
  *
  * Auth is the fleet GitHub App (5612056) installation-token route,
  * configured by the same secret names fleet-hosted uses
@@ -68,6 +73,10 @@ export const RUN_DISCOVERY_GRACE_MS = 15 * 60_000;
 /** The workflow's own timeout is 60 minutes; a run still incomplete
  * this long after dispatch is treated as timed out. */
 export const RUN_TIMEOUT_MS = 75 * 60_000;
+/** Bounded auto-recovery cooldown for `dead_letter` rows (6 hours).
+ * Measured against `last_dispatched_at` (not `updated_at`, which is
+ * bumped on every incoming push webhook and would starve busy repos). */
+export const DEAD_LETTER_RECOVERY_COOLDOWN_MS = 6 * 3600_000;
 
 export interface SyncDispatchEnv extends SinkEnv {
   GITHUB_APP_ID?: string;
@@ -94,6 +103,7 @@ export interface DispatchRecord {
 export interface DispatchSummary {
   configured: boolean;
   dispatched: number;
+  revivedDeadLetter: number;
   reconciledSynced: number;
   failed: number;
   waiting: number;
@@ -350,12 +360,43 @@ function deleteDispatchRecordStmt(repo: string): Stmt {
   return { sql: `DELETE FROM github_rehost_sync_dispatch WHERE repo = ?`, args: [tArg(repo)] };
 }
 
+function stampLastDispatchedAtStmt(repo: string, nowIso: string): Stmt {
+  return {
+    sql: `UPDATE github_rehost_sync_queue SET last_dispatched_at = ? WHERE repo = ?`,
+    args: [tArg(nowIso), tArg(repo)],
+  };
+}
+
+/**
+ * Return true when a `dead_letter` row is eligible for a bounded
+ * auto-recovery probe. Anchored on `last_dispatched_at` (falling back
+ * to `updated_at` only if `last_dispatched_at` is null/empty) so
+ * frequent push webhooks bumping `updated_at` cannot starve recovery.
+ * Fails safe (returns false) on missing, malformed, or future timestamps.
+ */
+export function isDeadLetterRecoveryDue(row: SyncQueueRow, nowMs: number): boolean {
+  if (row.status !== "dead_letter") return false;
+  const anchorRaw =
+    typeof row.last_dispatched_at === "string" && row.last_dispatched_at.trim() !== ""
+      ? row.last_dispatched_at
+      : row.updated_at;
+  const anchorMs = Date.parse(anchorRaw);
+  if (!Number.isFinite(anchorMs)) return false;
+  return nowMs - anchorMs >= DEAD_LETTER_RECOVERY_COOLDOWN_MS;
+}
+
 /** Fail a queue row through the bounded-backoff transition and drop
- * its dispatch record, as one batch. */
+ * its dispatch record, as one batch. When transitioning into (or
+ * remaining in) `dead_letter`, also stamp `last_dispatched_at` so a
+ * dispatch-time failure refreshes the recovery cooldown immediately. */
 async function failRow(env: SyncDispatchEnv, row: SyncQueueRow, message: string, nowIso: string): Promise<void> {
   const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
   const transition = nextSyncStateOnFailure({ attempts: row.attempts, maxAttempts: row.max_attempts }, message, nowIso);
-  await q.batch([markSyncFailureStmt(row.repo, transition, nowIso), deleteDispatchRecordStmt(row.repo)]);
+  const stmts: Stmt[] = [markSyncFailureStmt(row.repo, transition, nowIso), deleteDispatchRecordStmt(row.repo)];
+  if (transition.status === "dead_letter") {
+    stmts.push(stampLastDispatchedAtStmt(row.repo, nowIso));
+  }
+  await q.batch(stmts);
 }
 
 /**
@@ -371,6 +412,7 @@ export async function runSyncDispatch(
   const summary: DispatchSummary = {
     configured: false,
     dispatched: 0,
+    revivedDeadLetter: 0,
     reconciledSynced: 0,
     failed: 0,
     waiting: 0,
@@ -526,14 +568,19 @@ export async function runSyncDispatch(
         continue;
       }
 
+      const isDeadLetterRecovery = isDeadLetterRecoveryDue(row, nowMs);
       const due =
         row.status === "pending" ||
-        (row.status === "retry" && (!row.next_retry_at || Date.parse(row.next_retry_at) <= nowMs));
+        (row.status === "retry" && (!row.next_retry_at || Date.parse(row.next_retry_at) <= nowMs)) ||
+        isDeadLetterRecovery;
       if (!due) {
         summary.skipped++;
         continue;
       }
 
+      const reason = isDeadLetterRecovery
+        ? `dispatcher:dead-letter-recovery:gen-${row.generation_seq}`
+        : `dispatcher:gen-${row.generation_seq}`;
       const { status } = await ghJson(
         workflowToken,
         `https://api.github.com/repos/${REHOST_SYNC_WORKFLOW_REPO}/actions/workflows/${REHOST_SYNC_WORKFLOW_FILE}/dispatches`,
@@ -544,9 +591,9 @@ export async function runSyncDispatch(
             ref: REHOST_SYNC_WORKFLOW_REF,
             inputs: {
               repo: row.repo,
-              incremental: "false",
+              incremental: "true",
               include_pull_refs: "true",
-              reason: `dispatcher:gen-${row.generation_seq}`,
+              reason,
             },
           }),
         },
@@ -561,6 +608,7 @@ export async function runSyncDispatch(
           ),
         ]);
         summary.dispatched++;
+        if (isDeadLetterRecovery) summary.revivedDeadLetter++;
       } else {
         await failRow(env, row, `dispatcher: workflow_dispatch refused: HTTP ${status}`, nowIso);
         summary.failed++;

@@ -7,7 +7,7 @@ Pure civil-date calculation, local event data, and a pinned current-rule timezon
 | `Recurrence`             | Validate civil dates and preview weekly or monthly occurrences.                                                                                                                         |
 | `Daily`                  | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics.                                                                     |
 | `Weekly`                 | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md).                                                                             |
-| `Monthly`                | Preview intervals anchored to the start day, with explicit short-month handling; select weekday positions in a single civil month. See [Weekly and monthly intervals](INTERVALS.md).                                                      |
+| `Monthly`                | Preview intervals anchored to the start day, with explicit short-month handling; select weekday positions in a single civil month. See [Weekly and monthly intervals](INTERVALS.md).    |
 | `Yearly`                 | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md).                                                                                                |
 | `DateSet`                | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied.                                                       |
 | `CivilDay`               | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999.                                                                      |
@@ -36,7 +36,6 @@ RFC 5545 interpretation of spring gaps, first repeated-hour occurrences and
 its legacy UTC fallback. Unknown zones and pre-rule named inputs are refused
 by the checked parser. The shared calendar stores UTC instants, while personal
 stores wall-clock minutes and refuses an unrepresentable second fold.
-
 
 ## Consumer example
 
@@ -194,12 +193,34 @@ through]` window, and `AgendaText.render(page)` (`Str`) formats an
 - **Exposed package modules (`package.roc`)**: `package [Recurrence, Daily, Yearly, Monthly, Weekly, Journal, Agenda, AgendaText, EditText, Anniversary, Icalendar, Merge, BatchMerge, Portable, ImportPreview, ImportAccept, DateSet, CivilDay] {}` (`Ordinal.roc` remains unexported on disk).
 - [Consumer tests](tests/package.roc) include `CivilDayBoundary1820z`, `DateSet2320z` and `Ordinal0808z`. The latter checks Gregorian cycles through `CivilDay` and `Recurrence`. Direct checks of private ordinal helpers live in `Ordinal.roc`.
 
-
 `Monthly.weekday_positions` selects one-based positive and negative-from-end positions in the chronologically ordered weekday set for a single civil month. It deduplicates overlapping selections, skips positions outside the candidate set, and rejects zero or absolute positions above 366, empty weekdays/positions and invalid months. This is a pure BYSETPOS building block, not complete RRULE parsing, COUNT/UNTIL, time-zone, import/export or calendar-app support.
-
 
 `OccurrenceOverride.apply` takes one bounded, already materialized, exclusion-resolved series and explicit single-instance replacements or cancellations. Moving an instance retains its original recurrence ID even if its new start coincides with another occurrence. Unknown or duplicate identities and invalid ranges fail without returning a partial result. It does not itself parse RECURRENCE-ID, expand RRULE/RDATE/EXDATE, implement THISANDFUTURE, or persist exception records.
 
 ### Finite UTC-minute series
 
 `FixedSeries` projects a checked, finite UTC minute-index series (1–366 occurrences, 1–366 day interval, duration up to 14 days) into full overlapping occurrences of a half-open window. DTSTART counts; original start is the stable instance ID; callers can apply `OccurrenceOverride` to the full base before projection. No civil timezone or CRDT persistence is implied by this helper; native shared-calendar series register integration remains tracked in #36924.
+
+For finite fixed UTC series, `FixedSeries.window_with_changes` composes
+authorized detached changes against the complete bounded original series
+before selecting half-open window overlaps. Moved-in and moved-out entries
+therefore behave correctly; start-time collisions preserve original IDs.
+Replacement durations use the same 1–20160 minute bound as the base.
+Unknown and duplicate identities, invalid windows and invalid changes
+are explicit failures, not dropped exceptions. Binding a change to a
+specific CRDT time-head, permissions, and rebasing remain caller concerns.
+
+### Finite pinned wall-minute series
+
+`WallSeries.occurrences` and `WallSeries.window` use the pinned 2025b current-rule subset with an explicit version and named zone. A valid finite interval rule includes explicit DTSTART, skips generated nonexistent minutes before COUNT, selects the first fold, and emits stable UTC starts/identities. Unknown rules, pre-rule or out-of-range minutes and exhausted bounded candidate searches fail without partial results. This is not a complete RFC recurrence parser or historical IANA TZDB. The bounded profile includes Australia/Lord_Howe from 2008: 30-minute spring gaps and autumn folds are covered by fixed vectors using the pinned [IANA 2025b Australasia rules](https://data.iana.org/time-zones/tzdb-2025b/australasia).
+
+`WallSeries.date_set(rule, rdates, exdates)` composes explicit local minute
+lists in the rule's **same pinned zone**, including multi-value additions
+and removals. Explicit gap minutes use the pre-transition offset, and fold
+minutes choose the first occurrence. Generated gap minutes remain skipped.
+The sorted UTC union is deduplicated before EXDATE subtraction (including
+DTSTART), bounded to 366 distinct identities with at most 366 inputs per
+list. Invalid/pre-profile local minutes fail the entire operation. The
+result provides original identities for `OccurrenceOverride.apply`.
+This is a pure minute-profile composition, not imported iCalendar syntax,
+mixed-TZID dates, PERIOD RDATE, app persistence or complete TZDB support.

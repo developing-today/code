@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import sys
 import unittest
@@ -104,6 +106,60 @@ class FieldFormTest(unittest.TestCase):
                 self.assertEqual(
                     json.loads(r.export_json()), [{kind: note}, {kind: allowed}]
                 )
+
+    def test_unknown_answers_and_migrations_are_refused_without_receipts(self):
+        extra = {**self.answers, "undeclared": "fixture"}
+        bad = self.r.submit("d1", 2, extra, "k1")
+        self.assertEqual(bad["errors"], ["unknown-field:undeclared"])
+        self.assertFalse(self.r.responses)
+        bad = self.r.submit(
+            "d1", 1, self.answers, "k1", migrations={1: lambda a: extra}
+        )
+        self.assertEqual(bad["errors"], ["unknown-field:undeclared"])
+        self.assertFalse(self.r.responses)
+        bad = self.r.submit("d1", 1, self.answers, "k1", migrations={1: lambda a: []})
+        self.assertEqual(bad["errors"], ["invalid-answer-map"])
+        self.assertFalse(self.r.responses)
+        bad = self.r.submit("d1", 2, {**self.answers, "site": float("nan")}, "k1")
+        self.assertEqual(bad["errors"], ["invalid-json-answer"])
+        self.assertFalse(self.r.responses)
+        bad = self.r.submit("d1", 2, {**self.answers, "site": {1: "coerced"}}, "k1")
+        self.assertEqual(bad["errors"], ["invalid-json-answer"])
+        self.assertFalse(self.r.responses)
+        bad = self.r.submit("d1", 1, [], "k1", migrations={1: lambda a: a})
+        self.assertEqual(bad["errors"], ["invalid-answer-map"])
+        self.assertFalse(self.r.responses)
+        self.assertTrue(self.r.submit("d1", 2, self.answers, "k1")["ok"])
+        self.assertEqual(len(self.r.responses), 1)
+
+    def test_csv_keeps_attachment_notes_without_exporting_payloads(self):
+        form = ff.Form(
+            "inspection",
+            2,
+            [
+                {"name": "photo", "kind": "camera"},
+                {"name": "position", "kind": "location"},
+            ],
+        )
+        r = ff.Reconciler(form)
+        answers = {
+            "photo": {"note": "café, 雨"},
+            "position": {
+                "opt_in": True,
+                "note": 'line "one"\nline two',
+                "point": [1, 2],
+            },
+        }
+        self.assertTrue(r.submit("d", 2, answers, "k")["ok"])
+        exported = r.export_csv()
+        self.assertEqual(
+            list(csv.DictReader(io.StringIO(exported))),
+            [
+                {"photo": "café, 雨", "position": 'line "one"\nline two'},
+            ],
+        )
+        self.assertNotIn("[1, 2]", exported)
+        self.assertEqual(json.loads(r.export_json()), [answers])
 
     def test_bounded_storage(self):
         small = ff.Reconciler(ff._demo_form(), max_bytes=10)

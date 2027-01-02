@@ -21,7 +21,11 @@ use id_core::layout::{SessionDescriptor, SessionStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::graph::{D5FrameRequest, compute_d5_frame};
+#[cfg(test)]
+use super::stream_ui_graph::graph_full_href;
+use super::stream_ui_graph::{
+    compute_graph_frame, graph_full_style, parse_graph_view_params, render_graph_panel,
+};
 use super::{
     DefaultHomeState, RecommendationEdge, StreamEntry, blake3_bytes, blake3_hex,
     escape_json_for_script, persistence_error_response, truncate_ellipsis,
@@ -43,6 +47,15 @@ pub struct DefaultHomeQuery {
     /// Optional document identifier for the `#17070` offline draft editor panel.
     #[serde(rename = "docId", alias = "doc_id")]
     pub doc_id: Option<String>,
+    /// Set to `full` for the expanded graph (`?graph=full&focus=<id>&radius=<1..4>`);
+    /// any other value keeps the quick-navigation graph panel.
+    pub graph: Option<String>,
+    /// Focus node id for the expanded graph; unknown/private ids fall back to
+    /// the first public node without revealing whether the id exists.
+    pub focus: Option<String>,
+    /// Expanded-graph radius, parsed leniently and clamped to `1..=4`
+    /// (kept as text so a malformed value cannot fail the whole page query).
+    pub radius: Option<String>,
 }
 
 /// Normalize a requested `view` query parameter to one of [`VALID_DEFAULT_VIEWS`].
@@ -93,28 +106,36 @@ pub fn render_default_home_html_with_doc(
     zero_js_only: bool,
     doc_id: Option<&str>,
 ) -> String {
-    let normalized_view = normalize_default_view(Some(active_view));
+    render_default_home_html_with_graph(state, active_view, zero_js_only, doc_id, None, None, None)
+}
+
+/// Render the Default `id` Layout View with graph query state applied:
+/// `graph=full&focus=<id>&radius=<1..4>` swaps the quick-navigation graph
+/// panel for the expanded graph; anything else keeps the quick panel.
+#[allow(clippy::too_many_arguments)]
+pub fn render_default_home_html_with_graph(
+    state: &DefaultHomeState,
+    active_view: &str,
+    zero_js_only: bool,
+    doc_id: Option<&str>,
+    graph: Option<&str>,
+    focus: Option<&str>,
+    radius: Option<&str>,
+) -> String {
+    let graph_params = parse_graph_view_params(graph, focus, radius);
+    let graph_mode = if graph_params.full { "full" } else { "quick" };
+    let graph_full_css = graph_full_style(graph_params.full);
+    let normalized_view = if graph_params.full {
+        "explore_graph"
+    } else {
+        normalize_default_view(Some(active_view))
+    };
     let safe_doc_id = sanitize_doc_id(doc_id);
     let qotd = select_daily_qotd(state, "2026-11-30", false, false);
     let stream_entries = state.snapshot_stream();
     let public_d5 = state.snapshot_d5_graph().public_only();
-    let d5_frame = public_d5.first_readable_focus("anon").map(|focus_id| {
-        compute_d5_frame(
-            &D5FrameRequest {
-                viewer: Some("anon".to_owned()),
-                focus: Some(focus_id),
-                radius: Some(2),
-                budget: Some(50),
-                verbs: None,
-                authors: None,
-                since: None,
-                until: None,
-                within: None,
-                dataset: None,
-            },
-            &public_d5,
-        )
-    });
+    let d5_frame = compute_graph_frame(&public_d5, &graph_params);
+    let graph_panel_html = render_graph_panel(d5_frame.as_ref(), &graph_params, zero_js_only);
 
     let mut stream_html = String::new();
     for entry in &stream_entries {
@@ -147,45 +168,6 @@ pub fn render_default_home_html_with_doc(
             extra,
             html_escape(&entry.body),
         );
-    }
-
-    let mut graph_nodes_html = String::new();
-    let mut graph_svg_parts = String::new();
-    if let Some(nodes) = d5_frame
-        .as_ref()
-        .and_then(|f| f.get("nodes"))
-        .and_then(Value::as_array)
-    {
-        for n in nodes {
-            let id = n.get("id").and_then(Value::as_str).unwrap_or("");
-            let label = n.get("label").and_then(Value::as_str).unwrap_or("");
-            let kind = n.get("kind").and_then(Value::as_str).unwrap_or("note");
-            let ring = n.get("ring").and_then(Value::as_u64).unwrap_or(0);
-            let angle = n.get("angle").and_then(Value::as_u64).unwrap_or(0);
-            let _ = writeln!(
-                graph_nodes_html,
-                "<li data-node-id=\"{}\" data-ring=\"{}\" data-angle=\"{}\">{} [{}]</li>",
-                html_escape(id),
-                ring,
-                angle,
-                html_escape(label),
-                html_escape(kind),
-            );
-            let rad =
-                (f64::from(u32::try_from(angle).unwrap_or(0)) / 65536.0) * std::f64::consts::TAU;
-            let dist = f64::from(u32::try_from(ring).unwrap_or(0)) * 52.0;
-            let cx = dist.mul_add(rad.cos(), 140.0);
-            let cy = dist.mul_add(rad.sin(), 90.0);
-            let fill = if ring == 0 { "#2563eb" } else { "#475569" };
-            let _ = write!(
-                graph_svg_parts,
-                "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"6\" fill=\"{fill}\"><title>{}</title></circle>",
-                html_escape(label),
-            );
-        }
-    }
-    if graph_nodes_html.is_empty() {
-        graph_nodes_html.push_str("<li class=\"empty-state\">No graph nodes yet.</li>\n");
     }
 
     let qotd_banner = qotd
@@ -762,7 +744,8 @@ window.__idWasmHost = Object.freeze({
     .stream-form input, .stream-form select, .stream-form button, #editor-container textarea {{ max-width: 100%; width: 100%; }}
     .stream-entry {{ border-bottom: 1px solid #e2e8f0; padding: 6px 0; }}
     .polar-svg {{ width: 100%; max-width: 280px; height: auto; border: 1px solid #e2e8f0; background: #f8fafc; }}
-    @media (min-width: 1024px) and (max-width: 1279px) {{
+    .graph-panel-nav {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }}
+{graph_full_css}    @media (min-width: 1024px) and (max-width: 1279px) {{
       #lg-drawer-bar {{ display: block; }}
       .workspace-grid {{ grid-template-columns: minmax(220px, 1fr) minmax(420px, 2fr); }}
       #region-discover {{ display: none; }}
@@ -790,7 +773,7 @@ window.__idWasmHost = Object.freeze({
     }}
   </style>
 </head>
-<body data-active-page="{view}" data-drawer-open="false">
+<body data-active-page="{view}" data-graph-mode="{graph_mode}" data-drawer-open="false">
   <div class="shell">
     <header id="region-qotd" class="region-pane" data-region="qotd" data-page="qotd">
       <strong>QOTD:</strong> <span id="qotd-banner-text">{qotd}</span>
@@ -830,8 +813,8 @@ window.__idWasmHost = Object.freeze({
           <label for="stream-kind">Kind</label>
           <select id="stream-kind" name="kind">
             <option value="chat">chat</option>
-            <option value="phpbb">phpbb</option>
-            <option value="tweet">tweet</option>
+            <option value="forums">forums</option>
+            <option value="microblog">microblog</option>
             <option value="app_result">app_result</option>
           </select>
           <label for="stream-author">Author</label>
@@ -848,15 +831,7 @@ window.__idWasmHost = Object.freeze({
 
       <main id="region-center" class="region-pane" data-region="center-explorer-graph" data-page="explore_graph" aria-label="Explorer and Graph">
         <h1>Explorer &amp; Graph</h1>
-        <section id="graph-panel">
-          <h2>D5 Polar Graph</h2>
-          <svg class="polar-svg" viewBox="0 0 280 180" role="img" aria-label="D5 Polar Radial Graph">
-            <circle cx="140" cy="90" r="52" fill="none" stroke="#cbd5e1" stroke-dasharray="3 3"/>
-            <circle cx="140" cy="90" r="84" fill="none" stroke="#e2e8f0" stroke-dasharray="3 3"/>
-            {graph_svg_parts}
-          </svg>
-          <ul id="graph-nodes-list">{graph_nodes_html}</ul>
-        </section>
+        {graph_panel_html}
         <section id="editor-container" data-doc-id="{doc_id}" data-hash="draft-hash-v1">
           <h2>Offline Draft Editor</h2>
           <label for="editor-textarea">Draft note</label>
@@ -901,8 +876,8 @@ window.__idWasmHost = Object.freeze({
         <a href="/apps/docs-viewer">Docs</a>
         <a href="/apps/image-viewer">Images</a>
         <a href="/apps/decks">Decks</a>
-        <a href="/obsidian/editor">Notes</a>
-        <a href="/phpbb/board/general">Forum</a>
+        <a href="/vault/editor">Notes</a>
+        <a href="/forums/board/general">Forum</a>
         <a href="/hosting-console" id="link-hosting-console">LAN &amp; Persistence</a>
       </nav>
       <ul id="open-tabs-list">
@@ -931,11 +906,14 @@ pub async fn default_home_page_handler(
 ) -> impl IntoResponse {
     let view = normalize_default_view(query.view.as_deref());
     let zero_js_only = query.mode.as_deref() == Some("zero-js") || query.view.is_some();
-    Html(render_default_home_html_with_doc(
+    Html(render_default_home_html_with_graph(
         &state.default_home,
         view,
         zero_js_only,
         query.doc_id.as_deref(),
+        query.graph.as_deref(),
+        query.focus.as_deref(),
+        query.radius.as_deref(),
     ))
 }
 
@@ -1189,9 +1167,17 @@ async fn api_stream_post(
         "app_result".to_owned()
     } else {
         match parsed.kind.as_deref() {
-            Some("chat" | "phpbb" | "tweet" | "app_result") => {
-                parsed.kind.unwrap_or_else(|| "chat".to_owned())
-            }
+            Some(
+                "chat"
+                | "forums"
+                | "microblog"
+                | "vault"
+                | "photo-feed"
+                | "issue-board"
+                | "phpbb"
+                | "tweet"
+                | "app_result",
+            ) => parsed.kind.unwrap_or_else(|| "chat".to_owned()),
             _ => "chat".to_owned(),
         }
     };
@@ -2387,5 +2373,208 @@ mod tests {
 
         assert!(html.contains(r#"<label for="editor-textarea">Draft note</label>"#));
         assert!(html.contains(r#"<span id="draft-status" role="status">clean</span>"#));
+    }
+
+    // Oracle: the seeded chain a-b-c-d-e puts obj-e at hop 4 from obj-a, so
+    // radius is the only thing that can include/exclude it; obj-f is a second
+    // direct neighbour, and obj-a-head superseding obj-a forces the
+    // `edited` badge with `shows=obj-a-head` on the focus node.
+    fn graph_state() -> DefaultHomeState {
+        use super::super::graph::{D5Link, D5Object};
+        let obj = |id: &str, kind: &str, label: &str, author: &str| D5Object {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            label: label.to_owned(),
+            author: author.to_owned(),
+            created_claim: "2026-11-01T10:00:00Z".to_owned(),
+            readable_by: None,
+        };
+        let link = |id: &str, verb: &str, source: &str, target: &str, author: &str| D5Link {
+            id: id.to_owned(),
+            verb: verb.to_owned(),
+            source: source.to_owned(),
+            target: target.to_owned(),
+            author: author.to_owned(),
+            created_claim: "2026-11-02T10:00:00Z".to_owned(),
+            readable_by: None,
+        };
+        let mut private = obj("obj-private", "note", "Secret Private Label", "alice");
+        private.readable_by = Some(vec!["alice".to_owned()]);
+        let home = DefaultHomeState::new();
+        home.upsert_d5_graph(
+            vec![
+                obj("obj-a", "note", "Root Original", "alice"),
+                obj("obj-a-head", "note", "Root Head", "alice"),
+                obj("obj-b", "note", "Bee <script>alert(1)</script>", "bob"),
+                obj("obj-c", "doc", "Cee", "carol"),
+                obj("obj-d", "note", "Dee", "dave"),
+                obj("obj-e", "note", "Ee", "erin"),
+                obj("obj-f", "note", "Eff", "frank"),
+                private,
+            ],
+            vec![
+                link("lnk-sup", "supersede", "obj-a-head", "obj-a", "alice"),
+                link("lnk-b", "reply", "obj-b", "obj-a", "bob"),
+                link("lnk-c", "quote", "obj-c", "obj-b", "carol"),
+                link("lnk-d", "mention", "obj-d", "obj-c", "dave"),
+                link("lnk-e", "attach", "obj-e", "obj-d", "erin"),
+                link("lnk-f", "nest", "obj-f", "obj-a", "frank"),
+            ],
+            true,
+        )
+        .unwrap();
+        home
+    }
+
+    fn render_graph(
+        home: &DefaultHomeState,
+        graph: Option<&str>,
+        focus: Option<&str>,
+        radius: Option<&str>,
+    ) -> String {
+        super::render_default_home_html_with_graph(
+            home,
+            "explore_graph",
+            true,
+            None,
+            graph,
+            focus,
+            radius,
+        )
+    }
+
+    #[test]
+    fn graph_params_clamp_radius_and_ignore_focus_when_quick() {
+        // Oracle: the query contract itself — full radius clamps to 1..=4,
+        // malformed/missing radius defaults to 3, quick mode is radius 2
+        // with no focus override.
+        assert_eq!(
+            super::parse_graph_view_params(Some("full"), None, Some("99")).radius,
+            4
+        );
+        assert_eq!(
+            super::parse_graph_view_params(Some("full"), None, Some("0")).radius,
+            1
+        );
+        assert_eq!(
+            super::parse_graph_view_params(Some("full"), None, Some("-3")).radius,
+            1
+        );
+        assert_eq!(
+            super::parse_graph_view_params(Some("full"), None, Some("bogus")).radius,
+            3
+        );
+        assert_eq!(
+            super::parse_graph_view_params(Some("full"), None, None).radius,
+            3
+        );
+        let quick = super::parse_graph_view_params(None, Some("obj-e"), Some("4"));
+        assert!(!quick.full && quick.focus.is_none() && quick.radius == 2);
+        assert_eq!(
+            super::graph_full_href(Some("a b&c"), 9, true),
+            "/?graph=full&focus=a%20b%26c&radius=4&mode=zero-js"
+        );
+    }
+
+    #[test]
+    fn quick_panel_is_kept_with_expand_link_and_no_detail_rail() {
+        // Oracle: seeded chain at quick radius 2 reaches obj-c, not obj-e.
+        let html = render_graph(&graph_state(), None, None, None);
+        assert!(html.contains(r#"data-graph-mode="quick""#));
+        assert!(html.contains("Expand graph"));
+        assert!(html.contains("graph=full&amp;focus=obj-a&amp;radius=3&amp;mode=zero-js"));
+        assert!(html.contains(r#"data-node-id="obj-c""#));
+        assert!(!html.contains(r#"data-node-id="obj-e""#));
+        assert!(!html.contains("graph-detail-rail"));
+        assert!(!html.contains("graph-edge"));
+    }
+
+    #[test]
+    fn full_graph_radius4_draws_edges_labels_refocus_and_detail_rail() {
+        // Oracle: five drawn links among the six visible nodes at radius 4;
+        // focus detail comes from the supersede head (edited/shows).
+        let html = render_graph(&graph_state(), Some("full"), Some("obj-a"), Some("4"));
+        assert!(html.contains(r#"data-graph-mode="full" data-focus="obj-a" data-radius="4""#));
+        assert!(html.contains("Back to quick graph"));
+        assert!(html.contains(r#"viewBox="0 0 720 520""#));
+        assert_eq!(html.matches("class=\"graph-edge\"").count(), 5);
+        for verb in ["reply", "quote", "mention", "attach", "nest"] {
+            assert!(
+                html.contains(&format!(r#"data-verb="{verb}""#)),
+                "missing {verb} edge"
+            );
+        }
+        // Labels are rendered as SVG text, nodes are refocus anchors.
+        assert!(html.contains(">Ee</text>"));
+        assert!(html.contains("focus=obj-e&amp;radius=4&amp;mode=zero-js"));
+        for candidate in 1..=4 {
+            assert!(html.contains(&format!(r#"data-radius="{candidate}""#)));
+        }
+        // Detail rail and full-graph stylesheet rules: focus kind/author/badges/more/cuts/treeFloor.
+        assert!(html.contains(".graph-detail-rail {"));
+        assert!(html.contains(".graph-edge {"));
+        assert!(html.contains("graph-detail-rail"));
+        assert!(html.contains("<dt>Kind</dt><dd>note</dd>"));
+        assert!(html.contains("<dt>Author</dt><dd>alice</dd>"));
+        assert!(html.contains("<dt>Badges</dt><dd>edited</dd>"));
+        assert!(html.contains("<dt>Shows</dt><dd>obj-a-head</dd>"));
+        assert!(html.contains("<dt>More</dt><dd>+0 more</dd>"));
+        assert!(html.contains("Budget cut: no; Radius cut: no"));
+        assert!(html.contains("graph-tree-floor"));
+        assert!(html.contains("Root Head [note] (edited)"));
+        // Zero-JS compatible and XSS-safe: no script element, label escaped.
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("Secret Private Label"));
+    }
+
+    #[test]
+    fn full_graph_radius1_cuts_and_reports_more() {
+        // Oracle: radius 1 keeps only direct neighbours obj-b/obj-f; obj-c
+        // beyond obj-b makes the radius cut and obj-b's `more` count 1.
+        let html = render_graph(&graph_state(), Some("full"), Some("obj-a"), Some("1"));
+        assert!(html.contains(r#"data-radius="1""#));
+        assert!(html.contains(r#"data-node-id="obj-b""#));
+        assert!(!html.contains(r#"data-node-id="obj-c""#));
+        assert!(html.contains("Radius cut: yes"));
+        assert!(html.contains("(+1 more)"));
+    }
+
+    #[test]
+    fn full_graph_clamped_and_default_radius_in_render() {
+        // Oracle: 99 clamps to 4 (obj-e visible); bogus defaults to 3
+        // (obj-d visible, obj-e not).
+        let home = graph_state();
+        let clamped = render_graph(&home, Some("full"), Some("obj-a"), Some("99"));
+        assert!(clamped.contains(r#"data-radius="4""#));
+        assert!(clamped.contains(r#"data-node-id="obj-e""#));
+        let defaulted = render_graph(&home, Some("full"), Some("obj-a"), Some("bogus"));
+        assert!(defaulted.contains(r#"data-radius="3""#));
+        assert!(defaulted.contains(r#"data-node-id="obj-d""#));
+        assert!(!defaulted.contains(r#"data-node-id="obj-e""#));
+    }
+
+    #[test]
+    fn full_graph_unknown_or_private_focus_falls_back_without_leaking() {
+        // Oracle: private/unknown focus must be indistinguishable — both
+        // fall back to the first public node and echo neither id nor label.
+        let home = graph_state();
+        for focus in ["obj-private", "obj-does-not-exist"] {
+            let html = render_graph(&home, Some("full"), Some(focus), Some("2"));
+            assert!(html.contains(r#"data-focus="obj-a""#), "focus {focus}");
+            assert!(!html.contains(focus), "focus {focus} leaked");
+            assert!(!html.contains("Secret Private Label"));
+        }
+    }
+
+    #[test]
+    fn full_graph_empty_dataset_still_renders_back_and_rail() {
+        let html = render_graph(&DefaultHomeState::new(), Some("full"), None, None);
+        assert!(html.contains(r#"data-graph-mode="full""#));
+        assert!(html.contains("No graph nodes yet."));
+        assert!(html.contains("Back to quick graph"));
+        assert!(html.contains("graph-detail-rail"));
+        assert!(!html.contains("<script"));
     }
 }

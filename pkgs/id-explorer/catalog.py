@@ -104,6 +104,10 @@ METADATA_FIELDS = (
     "qualityScore",
     "cabinetIcon",
     "screenshot",
+    "demoGif",
+    "demoMp4",
+    "demoFrames",
+    "mediaTiers",
 )
 
 
@@ -1085,6 +1089,12 @@ def validate_vendored_cartridges_index(
             raise ValueError(
                 f"vendored-cartridges.json {cid}: ext {ext!r} != expected {expected_ext!r}"
             )
+        expected_kind = classify_cartridge_artifact_kind(system_id, rel_path, ext)
+        artifact_kind = row.get("artifactKind")
+        if artifact_kind not in VALID_ARTIFACT_KINDS or artifact_kind != expected_kind:
+            raise ValueError(
+                f"vendored-cartridges.json {cid}: artifactKind {artifact_kind!r} != expected {expected_kind!r}"
+            )
 
     expected_counts = dict(sorted(computed_counts.items()))
     if counts_by_system != expected_counts:
@@ -1095,6 +1105,113 @@ def validate_vendored_cartridges_index(
         raise ValueError(
             f"vendored-cartridges.json vmCount ({doc['vmCount']}) != {len(expected_counts)}"
         )
+
+
+VALID_ARTIFACT_KINDS = frozenset(
+    {
+        "playable-binary",
+        "playable-source",
+        "non-rom-build-or-doc",
+    }
+)
+
+PLAYABLE_BINARY_EXTS: dict[str, frozenset[str]] = {
+    "chip8": frozenset({".ch8"}),
+    "superchip": frozenset({".ch8"}),
+    "xochip": frozenset({".ch8"}),
+    "gb": frozenset({".gb"}),
+    "gbc": frozenset({".gb", ".gbc"}),
+    "gba": frozenset({".gba"}),
+    "nes": frozenset({".nes"}),
+    "snes": frozenset({".sfc", ".smc"}),
+    "genesis": frozenset({".bin", ".md", ".gen", ".smd"}),
+    "n64": frozenset({".z64", ".n64", ".v64"}),
+    "psx": frozenset({".exe", ".ps-exe", ".cue", ".bin"}),
+    "dos": frozenset({".com", ".exe"}),
+    "wasm4": frozenset({".wasm"}),
+    "pico8": frozenset({".p8", ".p8.png"}),
+    "liko12": frozenset({".lk12"}),
+    "lowres-nx": frozenset({".nx"}),
+    "uxn": frozenset({".rom"}),
+    "tic80": frozenset({".tic"}),
+    "pyxel": frozenset({".pyxapp"}),
+    "glulx": frozenset({".ulx", ".gblorb"}),
+    "zmachine": frozenset({".z3", ".z4", ".z5", ".z8", ".zblorb"}),
+    "zzt": frozenset({".zzt"}),
+    "vircon32": frozenset({".v32"}),
+    "microw8": frozenset({".uw8"}),
+    "makecode-arcade": frozenset({".mkcd", ".uf2", ".png"}),
+}
+
+PLAYABLE_SOURCE_EXTS: dict[str, frozenset[str]] = {
+    "pyxel": frozenset({".py"}),
+    "tic80": frozenset({".lua"}),
+}
+
+
+_MARKDOWN_DOC_DIRS = frozenset(
+    {
+        "doc",
+        "docs",
+        "documentation",
+        ".github",
+    }
+)
+
+_MARKDOWN_DOC_STEMS = frozenset(
+    {
+        "readme",
+        "changelog",
+        "changes",
+        "contributing",
+        "license",
+        "copying",
+        "notes",
+        "build",
+        "todo",
+        "history",
+        "authors",
+        "credits",
+        "install",
+        "usage",
+        "guide",
+        "manual",
+        "faq",
+        "security",
+        "code_of_conduct",
+    }
+)
+
+
+def _is_markdown_doc_path(rel_path: str) -> bool:
+    p = PurePosixPath(rel_path)
+    if p.suffix.lower() != ".md":
+        return False
+    # Any .md inside a docs/documentation/.github directory is documentation, not a Mega Drive ROM.
+    if any(part.lower() in _MARKDOWN_DOC_DIRS for part in p.parts[:-1]):
+        return True
+    stem = p.stem
+    if stem.lower() in _MARKDOWN_DOC_STEMS:
+        return True
+    # All-uppercase ASCII stems like BUILD.md, NOTES.md, ARCHITECTURE.md are Markdown docs.
+    if any(ch.isalpha() for ch in stem) and stem == stem.upper():
+        return True
+    return False
+
+
+def classify_cartridge_artifact_kind(system_id: str, rel_path: str, ext: str) -> str:
+    """Classify a vendored cartridge entry honestly without counting build/doc files as ROMs."""
+    base = PurePosixPath(rel_path).name.lower()
+    if base in ("makefile", "cmakelists.txt", "readme", "readme.md", "license"):
+        return "non-rom-build-or-doc"
+    ext_l = ext.lower()
+    if system_id == "genesis" and ext_l == ".md" and _is_markdown_doc_path(rel_path):
+        return "non-rom-build-or-doc"
+    if ext_l in PLAYABLE_BINARY_EXTS.get(system_id, frozenset()):
+        return "playable-binary"
+    if ext_l in PLAYABLE_SOURCE_EXTS.get(system_id, frozenset()):
+        return "playable-source"
+    return "non-rom-build-or-doc"
 
 
 def _extract_github_owner_repo(
@@ -1218,6 +1335,7 @@ def build_vendored_cartridges_index(
                 "sha256": c["sha256"],
                 "relPath": rel_path,
                 "ext": ext,
+                "artifactKind": classify_cartridge_artifact_kind(sys_id, rel_path, ext),
             }
             raw_cartridges.append(row)
 
@@ -1296,6 +1414,9 @@ def build_vendored_cartridges_index(
                         "sizeBytes": len(raw_bytes),
                         "relPath": rel_path,
                         "ext": PurePosixPath(rel_path).suffix.lower(),
+                        "artifactKind": classify_cartridge_artifact_kind(
+                            sys_id, rel_path, PurePosixPath(rel_path).suffix.lower()
+                        ),
                     }
                 )
             source_count += len(starter_source_ids)

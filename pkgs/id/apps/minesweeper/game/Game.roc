@@ -19,6 +19,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import lib.RocText
+import primitives.Cohort
 
 Model : {
     seed : U64, difficulty : U64, field : List(U64), shown : List(U64),
@@ -502,7 +503,10 @@ layout = |m, _width, _height| view(m)
 
 ## Counts only: no record shows where an unopened mine is.
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     total = points(m).to_str()
     result = "{\"app_id\":\"minesweeper\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${total},\"outcome\":\"${m.phase}\",\"summary\":\"Mine Sweep ${m.phase} on ${level_name(m)}, grade ${grade(m)}, ${total} points\"}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${total},\"p1\":${total},\"opened\":${opened_safe(m).to_str()},\"flags\":${flags(m).to_str()},\"mines_left\":${mines_left(m).to_str()},\"turns\":${m.turns.to_str()},\"hints\":${m.hints.to_str()},\"grade\":\"${grade(m)}\",\"app_result\":${result}}"
@@ -615,4 +619,21 @@ expect play(init(0), "ddv").difficulty == 3 and play(init(0), "fv").difficulty =
 expect {
     corner = play(init(0), "vvaaaawwwwx")
     corner.cursor == 0 and corner.phase == "in_progress" and value_at(corner, 0) == 0
+}
+
+# Oracle (R4.16): minesweeper records() emits real selected difficulty cohort rather than overwriting with normal.
+expect {
+    m0 = init(1)
+    m1 = update(m0, 1, "v")
+    m2 = update(m1, 1, "v")
+    m_easy = { ..m0, difficulty: 1 }
+    m_norm = { ..m0, difficulty: 2 }
+    m_hard = { ..m0, difficulty: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and records(m1) != records(m0)
+        and records(m2) != records(m1)
 }

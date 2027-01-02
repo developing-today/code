@@ -71,11 +71,11 @@ Multicast routers maintain per-interface, per-multicast-address state in one of 
 
 ## Fleet Schedule Registry & CI Cross-Reference
 
-Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `5a4e70340ce2`: `Verification` L66–L297 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules `L732–L843` 98/98 active cron workflows matched across 193 `.github/workflows/*.yml` files; `.github/workflows/id-mark-assets.yml` registered at `L843`).
+Recurring documentation, drift, and verification cadences governing this repository are tracked in [`doc/fleet-schedule-registry.md`](../../../fleet-schedule-registry.md) (verified at `fa7052e9f50c`: `Verification` L66–L355 5/5 cited in-repo paths present and `Surface 4` GitHub Actions schedules `L792–L912` 106/107 top-level `on.schedule` workflows matched across 202 `.github/workflows/*.yml` files; `.github/workflows/tofu-cloudflare.yml` unregistered).
 
 Relevant scheduled workflows:
 
 - [`drift-census.yml`](../../../../.github/workflows/drift-census.yml) (`name: drift census`, cron `17 8 * * *`, `workflow_dispatch`)
-- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, cron `17 7 * * *`, `workflow_dispatch`)
-- [`fleet-docs.yml`](../../../../.github/workflows/fleet-docs.yml) (`name: fleet docs`, cron `17 7 * * *`, `workflow_dispatch`)
-- [`id-docs.yml`](../../../../.github/workflows/id-docs.yml) (`name: id docs`, `pull_request`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`code-book-docs.yml`](../../../../.github/workflows/code-book-docs.yml) (`name: code book docs`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`fleet-docs.yml`](../../../../.github/workflows/fleet-docs.yml) (`name: fleet docs`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)
+- [`id-docs.yml`](../../../../.github/workflows/id-docs.yml) (`name: id docs`, `workflow_call`, `push` to `main`, cron `17 7 * * *`, `workflow_dispatch`)

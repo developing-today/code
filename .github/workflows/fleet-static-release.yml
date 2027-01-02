@@ -13,12 +13,17 @@ name: fleet static release
 #
 # - daily on the schedule below, and on workflow_dispatch (optional rev
 #   input; default is current origin/main);
-# - a pre-check resolves the target revision and skips the build
-#   entirely when fleet-static-<short> already exists with both assets,
-#   so a day main does not move costs one release read, not a build;
-# - the publish step retries once: publish-fleet.sh is idempotent, and
-#   a fresh attempt re-queries the Nix cache substituter after the
-#   transient rate-limit window of #14859.
+# - the read-only `build` job resolves the target revision, skips the
+#   build entirely when fleet-static-<short> already exists with both
+#   assets, otherwise runs `publish-fleet.sh --build-only` (with a
+#   bounded retry for transient Nix substituter rate limits of #14859)
+#   and uploads `fleet-static-release-assets`;
+# - the separate `publish` job (`needs: build`) receives a fresh
+#   job-scoped GITHUB_TOKEN with `contents: write`, `attestations: write`,
+#   and `id-token: write` (avoiding token expiration after long Nix
+#   builds), verifies the downloaded `.sha256`, runs `attest-and-sbom`
+#   (CycloneDX SBOM + Sigstore attestations), and publishes via
+#   `publish-fleet.sh --from-dir` plus the SBOM asset with bounded retry.
 #
 # Publishing a release does not move the bootstrap pin in
 # scripts/muse/bootstrap.sh; the pin still moves by hand per the fleet
@@ -38,23 +43,30 @@ on:
     - cron: "41 5 * * *"
 
 permissions:
-  contents: write
-  attestations: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: fleet-static-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: "full (main tier): publish fleet-static release from main"
+  build:
+    name: "full (main tier): build fleet-static binary from main"
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.current.outputs.publish }}
+      rev: ${{ steps.current.outputs.rev }}
+      short_sha: ${{ steps.current.outputs.short_sha }}
+      tag: ${{ steps.current.outputs.tag }}
+      sha256: ${{ steps.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Contract — wiring matches registry and policy (#14999)
         run: |
@@ -67,12 +79,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_REV: ${{ inputs.rev }}
         run: |
+          set -euo pipefail
           git fetch -q origin main
           rev="$(git rev-parse "${INPUT_REV:-origin/main}")"
           short="${rev:0:7}"
           tag="fleet-static-$short"
           {
             echo "rev=$rev"
+            echo "short_sha=$short"
             echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
           assets="$(gh release view "$tag" -R developing-today/code \
@@ -82,79 +96,132 @@ jobs:
             echo "$tag already published with both assets for $rev; nothing to do." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "$tag not yet published for $rev; publishing." >> "$GITHUB_STEP_SUMMARY"
+            echo "$tag not yet published for $rev; building and publishing." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         if: steps.current.outputs.publish == 'true'
-
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        if: steps.current.outputs.publish == 'true'
-        continue-on-error: true
         with:
-          # FlakeHub Cache off (#2120), matching fleet-smoke: the GitHub
-          # Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
+          extra-conf: |
+            fallback = true
 
-      - name: Publish the fleet-static release
+      - name: Build fleet-static binary
+        id: build
         if: steps.current.outputs.publish == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          TARGET_REV: ${{ steps.current.outputs.rev }}
         run: |
-          # Bounded retry (#14859): publish-fleet.sh is idempotent, and
-          # a fresh attempt reuses whatever the failed attempt already
-          # fetched or built into the local Nix store.
+          # Bounded retry (#14859): a fresh attempt reuses whatever the
+          # failed attempt already fetched or built into the local Nix store.
           #
           # pipefail: without it the `| tee` below makes every attempt
-          # report tee's status, so a failed build counted as a publish.
-          # The job went green daily from at least 2026-11-26 while no
-          # fleet-static release was published after 74eee89 (#5760).
-          set -o pipefail
+          # report tee's status, so a failed build counted as a success.
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/fleet-static-assets"
+          mkdir -p "$OUT_DIR"
           for attempt in 1 2; do
-            if bash scripts/muse/publish-fleet.sh "${{ steps.current.outputs.rev }}" | tee publish.out; then
+            if bash scripts/muse/publish-fleet.sh --build-only "$OUT_DIR" "$TARGET_REV" | tee build.out; then
               break
             fi
             if [ "$attempt" -eq 2 ]; then
-              echo "::error::publish-fleet.sh failed on both attempts"
+              echo "::error::publish-fleet.sh --build-only failed on both attempts"
               exit 1
             fi
-            echo "::warning::publish attempt ${attempt} failed; retrying in 60s"
+            echo "::warning::build attempt ${attempt} failed; retrying in 60s"
             sleep 60
           done
+          sha256="$(awk -F= '/^sha256=/{print $2; exit}' build.out)"
+          if ! [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::missing or invalid sha256 output from publish-fleet.sh --build-only"
+            exit 1
+          fi
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           {
-            echo "Published from ${{ steps.current.outputs.rev }}:"
+            echo "Built from $TARGET_REV:"
             echo '```'
-            grep -E '^(tag|sha256)=' publish.out || true
+            grep -E '^(rev|short|tag|sha256)=' build.out || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Download published fleet-static binary for attestation
+      - name: Upload fleet-static release assets
         if: steps.current.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-static-release-assets
+          path: |
+            ${{ runner.temp }}/fleet-static-assets/fleet-x86_64-linux-musl
+            ${{ runner.temp }}/fleet-static-assets/fleet-x86_64-linux-musl.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: "full (main tier): publish fleet-static release from main"
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download fleet-static release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fleet-static-release-assets
+          path: ${{ runner.temp }}/fleet-static
+
+      - name: Verify downloaded artifact SHA-256
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.current.outputs.tag }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/fleet-static"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --dir "$RUNNER_TEMP/fleet-static" \
-            --pattern fleet-x86_64-linux-musl --clobber
+          cd "$RUNNER_TEMP/fleet-static"
+          sha256sum -c fleet-x86_64-linux-musl.sha256
+          actual_sha="$(sha256sum fleet-x86_64-linux-musl | awk '{print $1}')"
+          if [[ "${actual_sha,,}" != "${EXPECTED_SHA256,,}" ]]; then
+            echo "::error::downloaded binary sha256 ($actual_sha) does not match build job output ($EXPECTED_SHA256)"
+            exit 1
+          fi
 
       - name: Attest and generate SBOM for fleet-x86_64-linux-musl
-        if: steps.current.outputs.publish == 'true'
         uses: ./.github/actions/attest-and-sbom
         with:
           subject-path: ${{ runner.temp }}/fleet-static/fleet-x86_64-linux-musl
           sbom-format: cyclonedx-json
           sbom-output-dir: ${{ runner.temp }}/fleet-static/sboms
 
-      - name: Upload SBOM asset to fleet-static release
-        if: steps.current.outputs.publish == 'true'
+      - name: Publish the fleet-static release and SBOM
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.current.outputs.tag }}
+          TARGET_REV: ${{ needs.build.outputs.rev }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --clobber "$RUNNER_TEMP/fleet-static/sboms/fleet-x86_64-linux-musl.cdx.json"
+          bash scripts/muse/publish-fleet.sh --from-dir "$RUNNER_TEMP/fleet-static" "$TARGET_REV" | tee publish.out
+          sbom="$RUNNER_TEMP/fleet-static/sboms/fleet-x86_64-linux-musl.cdx.json"
+          if [[ ! -f "$sbom" ]]; then
+            echo "::error::expected SBOM file not found: $sbom"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$sbom"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::gh release upload of SBOM failed on all 3 attempts"
+              exit 1
+            fi
+            echo "::warning::SBOM upload attempt ${attempt}/3 failed; retrying in 15s"
+            sleep 15
+          done
+          {
+            echo "Published from $TARGET_REV:"
+            echo '```'
+            grep -E '^(tag|sha256)=' publish.out || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -65,6 +65,12 @@ Verified CC0-1.0 CHIP-8, Super-CHIP and XO-CHIP ROMs from `JohnEarnest/chip8Arch
 - `cartridges/manifest.json`: M1-compliant `id.cartridge-manifest/v1` entries with lowercase kebab-case `cartridgeId`/`deepLink` slugs and original short descriptions (no copied `chip-8-database` prose); the exact upstream `.ch8` filename is preserved in `upstreamUrl` (and mapped back to `inventory.json` via `extract_upstream_id()`). The 18 normalized slugs retain the upstream filename in `upstreamUrl`. For example, `RPS.ch8` becomes `chip8/rps`.
 - `cartridges/THIRD_PARTY_NOTICES.md` and `pkgs/id-explorer/platforms/notices/chip8-archive.json`: M1 `id.license-notice/v1`-compliant notice fragment (validated by `pkgs/id/scripts/check_licenses.py --check`) plus per-ROM attribution table, verbatim `Readme.md` grant, and CC0-1.0 Universal legal code. Strictly no NC and no GPL/AGPL/LGPL content.
 
+## Host-side cartridge overlays
+
+`overlays/host-overlay.schema.json` defines the separate `id.chip8.host-overlay/v1` envelope for host-only controls, AutoHints, graph links, achievements, and save annotations. It does not extend `cartridges/manifest.json` or `id.cartridge-manifest/v1`. Each overlay entry names a manifest `cartridgeId`, matches its `profileId`, and binds both SHA-256 and Git blob SHA-1 to the actual `.ch8` bytes. `scripts/host_overlay.py` validates that binding and the host metadata shape. Achievement and hint predicates are declarative and limited to host-visible emulator state (frame count, PC, V registers, memory bytes, and sound state), so they do not require guest cooperation; runtime UI, predicate evaluation, and graph resolution belong to a consuming host.
+
+The overlay stays outside the ROM archive. It cannot alter ROM bytes or relax the archive importer’s `--verify` checks.
+
 The importer retains the `--fetch-base` spelling for compatibility. It fetches all three approved profiles from the pinned revision. The historical `ALLOW_AFTER_31680_*` verdicts are now eligible. The 12 held entries and 16 excluded entries remain outside the manifest. Generation and verification are offline.
 
 ```bash

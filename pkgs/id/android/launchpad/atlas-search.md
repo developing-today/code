@@ -1,8 +1,10 @@
 # Signed-in Atlas search on Android
 
-Android releases default to Atlas disabled. The release workflow reads the
-non-secret repository variable `LAUNCHPAD_ATLAS_SEARCH_ENABLED`. Only the
-literal value `true` selects the reader. `build-release.sh` always passes an
+Android releases default to Atlas enabled. The release workflow reads the
+non-secret repository variable `LAUNCHPAD_ATLAS_SEARCH_ENABLED` and defaults
+to `true` when it is unset; set the variable to `false` to disable the reader
+for a release build. Only the literal value `true` reaching
+`build-release.sh` selects the reader. `build-release.sh` always passes an
 explicit boolean to Gradle, so legacy settings cannot enable a release.
 The APK contains no search door address or credential.
 
@@ -43,8 +45,8 @@ Atlas search unit suites (`AtlasSearch*Test`, `AtlasSearchScreen*Test`, `AtlasSe
 
 ## Living Roc Host ABI Cross-Reference
 
-Launchpad Android search surfaces discover worlds and apps backed by `pkgs/id/` runtimes implementing the living Roc host ABI contracts audited at `82fc60566434`:
+Launchpad Android search surfaces discover worlds and apps backed by `pkgs/id/` runtimes implementing the living Roc host ABI contracts audited at `64f4ac2d7a05`:
 
-- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **World sandbox (`roc-world`):** [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` Wasm exports + linear `memory` + optional Roc Wasm32 linker stack globals trio `__stack_pointer`/`__stack_low`/`__stack_high`; `plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1` for `roc-v1`, `plaza_state_codec_version() -> 1` for `utf8-text-v1`; 8 `roc_*` callbacks in `platform.roc`), matching [`pkgs/id/crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - **Browser Wasm (`roc-web-wasm`):** [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` Wasm exports + linear `memory`; `web_abi_version() -> 1`; 8 `roc_*` callbacks in `platform.roc`).
 - **Stdio host (`roc-stdio`):** [`pkgs/id/examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`).

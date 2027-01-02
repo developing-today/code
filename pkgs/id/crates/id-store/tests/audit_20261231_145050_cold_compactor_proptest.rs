@@ -51,20 +51,22 @@ fn arb_event() -> impl Strategy<Value = ColdEvent> {
         0u64..=1200u64,
         any::<u8>(),
     )
-        .prop_map(|(tenant, graph, predicate, subject, seq, encoded_bytes, tag)| {
-            let mut hash = [0u8; 32];
-            hash[0] = tag;
-            hash[1] = (seq & 0xff) as u8;
-            ColdEvent {
-                tenant,
-                graph,
-                predicate,
-                subject,
-                seq,
-                encoded_bytes,
-                hash,
-            }
-        })
+        .prop_map(
+            |(tenant, graph, predicate, subject, seq, encoded_bytes, tag)| {
+                let mut hash = [0u8; 32];
+                hash[0] = tag;
+                hash[1] = (seq & 0xff) as u8;
+                ColdEvent {
+                    tenant,
+                    graph,
+                    predicate,
+                    subject,
+                    seq,
+                    encoded_bytes,
+                    hash,
+                }
+            },
+        )
 }
 
 proptest! {
@@ -318,4 +320,39 @@ proptest! {
         prop_assert_eq!(outcome.total_events(), 0);
         prop_assert_eq!(outcome.total_bytes(), 0);
     }
+}
+
+#[test]
+fn plan_tiebreaks_same_key_and_hash_deterministically_across_permutations() {
+    let mut hash = [0u8; 32];
+    hash[0] = 95;
+    hash[1] = 9;
+
+    let small = ColdEvent {
+        tenant: "t0".to_owned(),
+        graph: "g0".to_owned(),
+        predicate: "p1".to_owned(),
+        subject: "s1".to_owned(),
+        seq: 9,
+        encoded_bytes: 0,
+        hash,
+    };
+    let large = ColdEvent {
+        encoded_bytes: 1,
+        ..small.clone()
+    };
+    let config = CompactionConfig {
+        min_bytes: 1,
+        target_bytes: 1,
+        max_bytes: 1,
+    };
+
+    let forward = plan(&[small.clone(), large.clone()], &config);
+    let reversed = plan(&[large, small], &config);
+
+    assert_eq!(forward.manifest_digest(), reversed.manifest_digest());
+    assert_eq!(forward, reversed);
+    assert_eq!(forward.duplicates_dropped, 1);
+    assert_eq!(forward.total_events(), 1);
+    assert_eq!(forward.total_bytes(), 0);
 }

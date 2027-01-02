@@ -17,10 +17,7 @@ use id_sync::federation::slices::b24_topology_probe::{
 use proptest::prelude::*;
 
 fn arb_link_status() -> impl Strategy<Value = LinkStatus> {
-    prop_oneof![
-        Just(LinkStatus::Reachable),
-        Just(LinkStatus::Unreachable),
-    ]
+    prop_oneof![Just(LinkStatus::Reachable), Just(LinkStatus::Unreachable),]
 }
 
 #[test]

@@ -27,13 +27,15 @@
 //! - `8` (`OP_LAYOUT`): 8-byte `u64` width + 8-byte `u64` height (big-endian).
 //! - `9` (`OP_GRAPH_RESULT`): one private participant-zero result event.
 //!   Returns its transient view while committing the usual snapshot.
+//! - `10` (`OP_STARTUP_PROFILE`): empty request; returns three big-endian
+//!   `u32` values for the Plaza ABI, compiler dialect, and state codec.
 //!
 //! Reply payloads are capped at [`crate::world_session::MAX_FRAME_BYTES`]
-//! (1 MiB, excluding the `ok` byte). Because native workers are compiled
-//! directly against `examples/roc-world/host/src/native_worker.zig`, they do
-//! not run the Wasm startup getters (`plaza_abi_version`,
-//! `plaza_compiler_dialect_version`, `plaza_state_codec_version`) documented
-//! in `examples/roc-world/ABI.md`.
+//! (1 MiB, excluding the `ok` byte). New native workers answer opcode 10
+//! before init; the host refuses a profile mismatch before init, update, or
+//! restore. An empty unsupported reply selects an explicit unverified legacy
+//! v1 fallback: the host drops that process, respawns it, and uses only its
+//! established opcodes. See `examples/roc-world/ABI.md` for the wire values.
 //!
 //! Unlike Wasm, the guarantee is the OS sandbox, not an import-free format:
 //! native modules are admin-installed and opt-in (`--world-native`).
@@ -51,11 +53,15 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::program_bundle::{
+    PLAZA_ABI_VERSION, PLAZA_COMPILER_DIALECT_VERSION, PLAZA_STATE_CODEC_VERSION,
+};
 use crate::world::WorldEvent;
 
 pub mod graph_dispatch;
 pub mod graph_pages;
 pub mod graph_reads;
+pub mod graph_services;
 
 /// Resource bounds for one native worker.
 ///
@@ -72,6 +78,86 @@ const OP_SNAPSHOT: u8 = 6;
 const OP_RESTORE: u8 = 7;
 const OP_LAYOUT: u8 = 8;
 const OP_GRAPH_RESULT: u8 = 9;
+/// Optional, pre-init capability/profile query. Older ABI-v1 workers reply
+/// with the ordinary empty unsupported response and are restarted in legacy
+/// mode by the host.
+const OP_STARTUP_PROFILE: u8 = 10;
+
+const NATIVE_STARTUP_PROFILE_LEN: usize = 3 * std::mem::size_of::<u32>();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NativeStartupProfile {
+    abi_version: u32,
+    compiler_dialect_version: u32,
+    state_codec_version: u32,
+}
+
+impl NativeStartupProfile {
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        ensure!(
+            bytes.len() == NATIVE_STARTUP_PROFILE_LEN,
+            "native worker startup profile must be {NATIVE_STARTUP_PROFILE_LEN} bytes, got {}",
+            bytes.len()
+        );
+        let read = |offset| {
+            u32::from_be_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])
+        };
+        Ok(Self {
+            abi_version: read(0),
+            compiler_dialect_version: read(4),
+            state_codec_version: read(8),
+        })
+    }
+
+    fn verify(self) -> Result<()> {
+        for (name, expected, actual) in [
+            ("Plaza ABI", PLAZA_ABI_VERSION, self.abi_version),
+            (
+                "compiler dialect",
+                PLAZA_COMPILER_DIALECT_VERSION,
+                self.compiler_dialect_version,
+            ),
+            (
+                "state codec",
+                PLAZA_STATE_CODEC_VERSION,
+                self.state_codec_version,
+            ),
+        ] {
+            ensure!(
+                actual == expected,
+                "native worker {name} version mismatch: expected {expected}, got {actual}"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkerReply {
+    ok: bool,
+    payload: Vec<u8>,
+}
+
+/// `None` means the worker explicitly answered the optional profile request
+/// with an empty unsupported reply. It is admitted under the documented
+/// unverified legacy-v1 policy; malformed or version-mismatched replies fail.
+fn verify_startup_profile_reply(reply: WorkerReply) -> Result<Option<NativeStartupProfile>> {
+    if !reply.ok {
+        ensure!(
+            reply.payload.is_empty(),
+            "unsupported native worker startup profile reply must be empty"
+        );
+        return Ok(None);
+    }
+    let profile = NativeStartupProfile::decode(&reply.payload)?;
+    profile.verify()?;
+    Ok(Some(profile))
+}
 
 /// Whether `bytes` is a native module (a statically linked ELF) rather than
 /// a Wasm module.
@@ -88,13 +174,40 @@ enum Request {
 /// One running worker process plus its driver thread.
 struct Worker {
     sender: mpsc::Sender<Request>,
-    replies: mpsc::Receiver<Result<Vec<u8>, String>>,
+    replies: mpsc::Receiver<Result<WorkerReply, String>>,
     child: Child,
 }
 
 impl Worker {
-    /// Spawn `path` hardened, then run its `init(seed)`.
+    /// Spawn and validate a native worker's profile before running `init`.
     fn new(path: &Path, seed: u64, limits: &NativeLimits) -> Result<Self> {
+        Self::initialize_with(seed, limits, || Self::spawn(path, limits))
+    }
+
+    fn initialize_with(
+        seed: u64,
+        limits: &NativeLimits,
+        mut spawn: impl FnMut() -> Result<Self>,
+    ) -> Result<Self> {
+        let worker = spawn()?;
+        let reply = worker.call_raw(OP_STARTUP_PROFILE, Vec::new(), limits)?;
+        let profile = verify_startup_profile_reply(reply)?;
+        let worker = if profile.is_some() {
+            worker
+        } else {
+            // ABI-v1 workers predating opcode 10 terminate after returning
+            // their unsupported reply. Restart them and use only opcodes
+            // 1..=9; the profile is explicitly unverified in this mode.
+            drop(worker);
+            spawn()?
+        };
+        worker
+            .call(OP_INIT, seed.to_be_bytes().to_vec(), limits)
+            .context("worker init failed")?;
+        Ok(worker)
+    }
+
+    fn spawn(path: &Path, limits: &NativeLimits) -> Result<Self> {
         let mut command = Command::new(path);
         command
             .stdin(Stdio::piped())
@@ -107,22 +220,24 @@ impl Worker {
         let stdin = child.stdin.take().context("worker stdin")?;
         let stdout = child.stdout.take().context("worker stdout")?;
         let (sender, requests) = mpsc::channel::<Request>();
-        let (reply_sender, replies) = mpsc::channel::<Result<Vec<u8>, String>>();
+        let (reply_sender, replies) = mpsc::channel::<Result<WorkerReply, String>>();
         std::thread::spawn(move || {
             drive_worker(stdin, stdout, &requests, &reply_sender);
         });
-        let worker = Self {
+        Ok(Self {
             sender,
             replies,
             child,
-        };
-        worker
-            .call(OP_INIT, seed.to_be_bytes().to_vec(), limits)
-            .context("worker init failed")?;
-        Ok(worker)
+        })
     }
 
     fn call(&self, op: u8, payload: Vec<u8>, limits: &NativeLimits) -> Result<Vec<u8>> {
+        let reply = self.call_raw(op, payload, limits)?;
+        ensure!(reply.ok, "native worker refused opcode {op}");
+        Ok(reply.payload)
+    }
+
+    fn call_raw(&self, op: u8, payload: Vec<u8>, limits: &NativeLimits) -> Result<WorkerReply> {
         let payload_len = payload.len();
         self.sender
             .send(Request::Call(op, payload))
@@ -133,7 +248,7 @@ impl Worker {
         {
             Ok(Ok(bytes)) => {
                 ensure!(
-                    bytes.len() <= crate::world_session::MAX_FRAME_BYTES,
+                    bytes.payload.len() <= crate::world_session::MAX_FRAME_BYTES,
                     "worker reply exceeds the frame limit"
                 );
                 Ok(bytes)
@@ -157,7 +272,7 @@ fn drive_worker(
     mut stdin: ChildStdin,
     mut stdout: ChildStdout,
     requests: &mpsc::Receiver<Request>,
-    replies: &mpsc::Sender<Result<Vec<u8>, String>>,
+    replies: &mpsc::Sender<Result<WorkerReply, String>>,
 ) {
     let fail = |message: String| {
         let _ = replies.send(Err(message));
@@ -190,12 +305,15 @@ fn drive_worker(
             fail("native worker exited mid-reply".to_owned());
             return;
         }
-        let (ok, payload) = (body[0], &body[1..]);
-        let _ = replies.send(if ok == 1 {
-            Ok(payload.to_vec())
-        } else {
-            Err("native worker refused the call".to_owned())
-        });
+        let ok = body[0];
+        if ok > 1 {
+            fail("native worker sent an invalid reply status".to_owned());
+            return;
+        }
+        let _ = replies.send(Ok(WorkerReply {
+            ok: ok == 1,
+            payload: body[1..].to_vec(),
+        }));
     }
 }
 
@@ -812,6 +930,7 @@ fn native_seccomp_filter() -> (usize, [libc::sock_filter; 64]) {
 mod tests {
     use super::*;
     use crate::world::{WorldEvent, WorldEventKind};
+    use proptest::prelude::*;
     use std::path::PathBuf;
 
     fn counter_path() -> Option<PathBuf> {
@@ -828,6 +947,127 @@ mod tests {
             participant_id: participant,
             kind: WorldEventKind::Input(text.as_bytes().to_vec()),
         }
+    }
+
+    fn encode_startup_profile(profile: NativeStartupProfile) -> Vec<u8> {
+        [
+            profile.abi_version,
+            profile.compiler_dialect_version,
+            profile.state_codec_version,
+        ]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect()
+    }
+
+    proptest! {
+        #[test]
+        fn test_startup_profile_codec_round_trips_all_u32_values(
+            abi_version in any::<u32>(),
+            compiler_dialect_version in any::<u32>(),
+            state_codec_version in any::<u32>(),
+        ) {
+            let profile = NativeStartupProfile {
+                abi_version,
+                compiler_dialect_version,
+                state_codec_version,
+            };
+            prop_assert_eq!(
+                NativeStartupProfile::decode(&encode_startup_profile(profile)).ok(),
+                Some(profile),
+            );
+        }
+
+        #[test]
+        fn test_startup_profile_decoder_accepts_only_the_exact_frame_length(
+            bytes in prop::collection::vec(any::<u8>(), 0..64),
+        ) {
+            prop_assert_eq!(
+                NativeStartupProfile::decode(&bytes).is_ok(),
+                bytes.len() == NATIVE_STARTUP_PROFILE_LEN,
+            );
+        }
+    }
+
+    #[test]
+    fn test_startup_profile_reply_accepts_the_pinned_versions() {
+        let profile = NativeStartupProfile {
+            abi_version: PLAZA_ABI_VERSION,
+            compiler_dialect_version: PLAZA_COMPILER_DIALECT_VERSION,
+            state_codec_version: PLAZA_STATE_CODEC_VERSION,
+        };
+        assert_eq!(
+            verify_startup_profile_reply(WorkerReply {
+                ok: true,
+                payload: encode_startup_profile(profile),
+            })
+            .unwrap(),
+            Some(profile)
+        );
+    }
+
+    #[test]
+    fn test_each_startup_profile_mismatch_names_expected_and_actual_versions() {
+        let cases = [
+            (
+                "Plaza ABI",
+                NativeStartupProfile {
+                    abi_version: PLAZA_ABI_VERSION + 1,
+                    compiler_dialect_version: PLAZA_COMPILER_DIALECT_VERSION,
+                    state_codec_version: PLAZA_STATE_CODEC_VERSION,
+                },
+            ),
+            (
+                "compiler dialect",
+                NativeStartupProfile {
+                    abi_version: PLAZA_ABI_VERSION,
+                    compiler_dialect_version: PLAZA_COMPILER_DIALECT_VERSION + 1,
+                    state_codec_version: PLAZA_STATE_CODEC_VERSION,
+                },
+            ),
+            (
+                "state codec",
+                NativeStartupProfile {
+                    abi_version: PLAZA_ABI_VERSION,
+                    compiler_dialect_version: PLAZA_COMPILER_DIALECT_VERSION,
+                    state_codec_version: PLAZA_STATE_CODEC_VERSION + 1,
+                },
+            ),
+        ];
+        for (name, profile) in cases {
+            let error = verify_startup_profile_reply(WorkerReply {
+                ok: true,
+                payload: encode_startup_profile(profile),
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains("expected 1"), "{error}");
+            assert!(error.contains("got 2"), "{error}");
+        }
+    }
+
+    #[test]
+    fn test_empty_unsupported_profile_reply_selects_explicit_legacy_mode() {
+        assert_eq!(
+            verify_startup_profile_reply(WorkerReply {
+                ok: false,
+                payload: Vec::new(),
+            })
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn test_malformed_unsupported_profile_reply_is_not_legacy_mode() {
+        let error = verify_startup_profile_reply(WorkerReply {
+            ok: false,
+            payload: vec![1],
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("unsupported native worker startup profile reply must be empty"));
     }
 
     #[test]
@@ -1011,9 +1251,202 @@ int main() {
     }
 
     #[cfg(target_os = "linux")]
+    fn build_startup_profile_worker(zig: &str, dir: &Path, profile: Option<[u32; 3]>) -> PathBuf {
+        const SOURCE: &str = r#"
+#include <stddef.h>
+#include <stdint.h>
+#include <unistd.h>
+
+#ifndef PROFILE_ABI
+#define PROFILE_ABI 1
+#endif
+#ifndef PROFILE_DIALECT
+#define PROFILE_DIALECT 1
+#endif
+#ifndef PROFILE_CODEC
+#define PROFILE_CODEC 1
+#endif
+
+static uint8_t request[1024 * 1024];
+
+static int read_exact(uint8_t *buffer, size_t length) {
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t count = read(0, buffer + offset, length - offset);
+        if (count <= 0) return 0;
+        offset += (size_t)count;
+    }
+    return 1;
+}
+
+static int write_all(const uint8_t *buffer, size_t length) {
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t count = write(1, buffer + offset, length - offset);
+        if (count <= 0) return 0;
+        offset += (size_t)count;
+    }
+    return 1;
+}
+
+static int reply(uint8_t ok, const uint8_t *payload, uint32_t payload_len) {
+    uint32_t total = payload_len + 1;
+    uint8_t frame[4] = {
+        (uint8_t)(total >> 24), (uint8_t)(total >> 16),
+        (uint8_t)(total >> 8), (uint8_t)total
+    };
+    if (!write_all(frame, sizeof(frame)) || !write_all(&ok, 1)) return 0;
+    return payload_len == 0 || write_all(payload, payload_len);
+}
+
+static void write_u32_be(uint8_t *target, uint32_t value) {
+    target[0] = (uint8_t)(value >> 24);
+    target[1] = (uint8_t)(value >> 16);
+    target[2] = (uint8_t)(value >> 8);
+    target[3] = (uint8_t)value;
+}
+
+int main(void) {
+    uint8_t length_bytes[4];
+    for (;;) {
+        if (!read_exact(length_bytes, sizeof(length_bytes))) return 0;
+        uint32_t length = ((uint32_t)length_bytes[0] << 24) |
+                          ((uint32_t)length_bytes[1] << 16) |
+                          ((uint32_t)length_bytes[2] << 8) | length_bytes[3];
+        if (length == 0 || length > sizeof(request)) return 2;
+        if (!read_exact(request, length)) return 2;
+        uint8_t op = request[0];
+        if (op == 10) {
+#ifdef LEGACY_WORKER
+            (void)reply(0, NULL, 0);
+            return 1;
+#else
+            if (length != 1) {
+                if (!reply(0, NULL, 0)) return 2;
+                continue;
+            }
+            uint8_t profile[12];
+            write_u32_be(profile, PROFILE_ABI);
+            write_u32_be(profile + 4, PROFILE_DIALECT);
+            write_u32_be(profile + 8, PROFILE_CODEC);
+            if (!reply(1, profile, sizeof(profile))) return 2;
+            continue;
+#endif
+        }
+        if (op == 1) {
+            if (!reply(1, NULL, 0)) return 2;
+            continue;
+        }
+        if (op == 6) {
+#ifdef LEGACY_WORKER
+            static const uint8_t snapshot[] = "legacy";
+#else
+            static const uint8_t snapshot[] = "verified";
+#endif
+            if (!reply(1, snapshot, sizeof(snapshot) - 1)) return 2;
+            continue;
+        }
+        if (!reply(0, NULL, 0)) return 2;
+    }
+}
+"#;
+        let source = dir.join("startup_profile_worker.c");
+        let worker = dir.join("startup_profile_worker");
+        std::fs::write(&source, SOURCE).unwrap();
+        let mut command = Command::new(zig);
+        command.args(["cc", "-target", "x86_64-linux-musl", "-static"]);
+        if let Some([abi, dialect, codec]) = profile {
+            command.args([
+                format!("-DPROFILE_ABI={abi}"),
+                format!("-DPROFILE_DIALECT={dialect}"),
+                format!("-DPROFILE_CODEC={codec}"),
+            ]);
+        } else {
+            command.arg("-DLEGACY_WORKER=1");
+        }
+        let status = command.arg(source).arg("-o").arg(&worker).status().unwrap();
+        assert!(
+            status.success(),
+            "zig cc failed to build startup-profile worker"
+        );
+        worker
+    }
+
+    #[cfg(target_os = "linux")]
+    fn new_unhardened_test_program(path: &Path) -> Result<NativeProgram> {
+        let limits = NativeLimits::default();
+        let worker =
+            Worker::initialize_with(7, &limits, || Worker::spawn_unhardened_for_test(path))?;
+        Ok(NativeProgram {
+            worker: Some(worker),
+            limits,
+            dead: None,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_native_startup_profile_handshake_succeeds_before_init() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let worker = build_startup_profile_worker(&zig, dir.path(), Some([1, 1, 1]));
+        let mut program = new_unhardened_test_program(&worker).unwrap();
+        assert_eq!(
+            crate::world::WorldProgram::snapshot(&mut program)
+                .unwrap()
+                .unwrap(),
+            "verified"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_native_startup_profile_refuses_each_mismatched_version_before_init() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+        let cases = [
+            ([2, 1, 1], "Plaza ABI"),
+            ([1, 2, 1], "compiler dialect"),
+            ([1, 1, 2], "state codec"),
+        ];
+        for (versions, field) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let worker = build_startup_profile_worker(&zig, dir.path(), Some(versions));
+            let error = new_unhardened_test_program(&worker)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(field), "{error}");
+            assert!(error.contains("expected 1"), "{error}");
+            assert!(error.contains("got 2"), "{error}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_legacy_native_worker_is_restarted_after_empty_unsupported_profile_reply() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let worker = build_startup_profile_worker(&zig, dir.path(), None);
+        let mut program = new_unhardened_test_program(&worker).unwrap();
+        assert_eq!(
+            crate::world::WorldProgram::snapshot(&mut program)
+                .unwrap()
+                .unwrap(),
+            "legacy"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     impl Worker {
         fn spawn_for_test(path: &Path, limits: &NativeLimits) -> Self {
-            // The test path spawns without an INIT handshake.
             let mut command = Command::new(path);
             command
                 .stdin(Stdio::piped())
@@ -1024,7 +1457,7 @@ int main() {
             let stdin = child.stdin.take().unwrap();
             let stdout = child.stdout.take().unwrap();
             let (sender, requests) = mpsc::channel::<Request>();
-            let (reply_sender, replies) = mpsc::channel::<Result<Vec<u8>, String>>();
+            let (reply_sender, replies) = mpsc::channel::<Result<WorkerReply, String>>();
             std::thread::spawn(move || {
                 drive_worker(stdin, stdout, &requests, &reply_sender);
             });
@@ -1035,13 +1468,40 @@ int main() {
             }
         }
 
+        fn spawn_unhardened_for_test(path: &Path) -> Result<Self> {
+            let mut child = Command::new(path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .with_context(|| format!("spawn test worker {}", path.display()))?;
+            let stdin = child.stdin.take().context("test worker stdin")?;
+            let stdout = child.stdout.take().context("test worker stdout")?;
+            let (sender, requests) = mpsc::channel::<Request>();
+            let (reply_sender, replies) = mpsc::channel::<Result<WorkerReply, String>>();
+            std::thread::spawn(move || {
+                drive_worker(stdin, stdout, &requests, &reply_sender);
+            });
+            Ok(Self {
+                sender,
+                replies,
+                child,
+            })
+        }
+
         fn call_for_test(&self) -> Result<Vec<u8>, String> {
             self.sender
                 .send(Request::Call(2, Vec::new()))
                 .map_err(|_| "worker gone".to_owned())?;
-            self.replies
+            let reply = self
+                .replies
                 .recv_timeout(Duration::from_secs(2))
-                .map_err(|error| format!("timeout: {error}"))?
+                .map_err(|error| format!("timeout: {error}"))??;
+            if reply.ok {
+                Ok(reply.payload)
+            } else {
+                Err("native worker refused the test call".to_owned())
+            }
         }
     }
 
@@ -1070,27 +1530,8 @@ int main() {
         if has_landlock {
             return NativeProgram::new(path, seed, limits, None);
         }
-        let mut child = Command::new(path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .with_context(|| format!("spawn test worker {}", path.display()))?;
-        let stdin = child.stdin.take().context("test worker stdin")?;
-        let stdout = child.stdout.take().context("test worker stdout")?;
-        let (sender, requests) = mpsc::channel::<Request>();
-        let (reply_sender, replies) = mpsc::channel::<Result<Vec<u8>, String>>();
-        std::thread::spawn(move || {
-            drive_worker(stdin, stdout, &requests, &reply_sender);
-        });
-        let worker = Worker {
-            sender,
-            replies,
-            child,
-        };
-        worker
-            .call(OP_INIT, seed.to_be_bytes().to_vec(), &limits)
-            .context("test worker init failed")?;
+        let worker =
+            Worker::initialize_with(seed, &limits, || Worker::spawn_unhardened_for_test(path))?;
         Ok(NativeProgram {
             worker: Some(worker),
             limits,

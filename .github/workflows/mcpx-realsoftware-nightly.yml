@@ -53,13 +53,6 @@ jobs:
             # no accept-flake-config (root flake nixConfig needs cgroups).
             fallback = true
 
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          # FlakeHub Cache off (#2120), same as the other nightly legs.
-          use-flakehub: false
-          use-gha-cache: true
-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
@@ -107,11 +100,6 @@ jobs:
         with:
           extra-conf: |
             fallback = true
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod

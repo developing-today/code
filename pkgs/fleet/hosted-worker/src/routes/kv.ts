@@ -1,25 +1,37 @@
 // Kv door (#13316; design doc/2026-11-23T12-45-00Z_design_fleet_kv §4,
-// §9). The fleet-kv client's central plane: a host's `fleet kv` posts
-// its Hrana v2 pipeline here (FLEET_KV_URL = https://<door>/v1/kv), and
-// src/kv-door.ts checks every statement against the catalogue and the
-// caller before forwarding it to the shared primary. Granted group
-// databases sit behind /v1/kv/groups/<database>/v2/pipeline with the
-// same checks plus the grant check. Service tokens need the `kv` door
-// in their route scope; admin statements also need `kv-admin` (or the
-// kv-admin role for a person or agent caller).
+// §9; P1-5 ergonomic CRUD parity).
+// Raw Hrana v2 pipeline + group pipeline + blob upload/capability/purge +
+// ergonomic catalogued CRUD routes (/v1/kv/{get,set,list,delete,namespaces,grants}).
 
 import type { AuthDeps, CallerContext } from "../auth.ts";
+import { readJsonBody } from "../body.ts";
 import { FailClosed } from "../errors.ts";
 import { handleKvBlobCapability, handleKvBlobPurge, handleKvBlobPut, handleKvBlobRead } from "../kv-blobs.ts";
 import { handleKvGroupPipeline, handleKvPipeline } from "../kv-door.ts";
+import { kvDelete, kvGet, kvGrants, kvList, kvNamespaces, kvSet } from "../kv-ergonomic.ts";
 import { handleMembershipMutation, handleNamespaceOwnershipMutation } from "../membership-door.ts";
 import type { RouteDef } from "../router.ts";
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
 
 function caller(ctx: CallerContext | null): CallerContext {
   if (!ctx) {
     throw new FailClosed(401, "missing_token", "the kv door requires an authenticated caller");
   }
   return ctx;
+}
+
+async function jsonObjectBody(req: Request): Promise<Record<string, unknown>> {
+  const parsed: unknown = await readJsonBody(req);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
 }
 
 /** The group door's path shape: the database name is the one
@@ -61,6 +73,53 @@ export const routes: RouteDef[] = [
     door: "kv",
     handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
       handleKvGroupPipeline(req, caller(ctx), deps, groupDatabase(req)),
+  },
+  // P1-5 ergonomic catalogued KV routes:
+  {
+    method: "POST",
+    path: "/v1/kv/get",
+    door: "kv",
+    handler: async (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      json(await kvGet(deps, caller(ctx), await jsonObjectBody(req))),
+  },
+  {
+    method: "POST",
+    path: "/v1/kv/set",
+    door: "kv",
+    handler: async (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      json(await kvSet(deps, caller(ctx), await jsonObjectBody(req))),
+  },
+  {
+    method: "POST",
+    path: "/v1/kv/list",
+    door: "kv",
+    handler: async (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      json(await kvList(deps, caller(ctx), await jsonObjectBody(req))),
+  },
+  {
+    method: "POST",
+    path: "/v1/kv/delete",
+    door: "kv",
+    handler: async (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      json(await kvDelete(deps, caller(ctx), await jsonObjectBody(req))),
+  },
+  {
+    method: "GET",
+    path: "/v1/kv/namespaces",
+    door: "kv",
+    handler: async (req: Request, ctx: CallerContext | null, deps: AuthDeps) => {
+      const registry = new URL(req.url).searchParams.get("registry") ?? undefined;
+      return json(await kvNamespaces(deps, caller(ctx), registry ? { registry } : {}));
+    },
+  },
+  {
+    method: "GET",
+    path: "/v1/kv/grants",
+    door: "kv",
+    handler: async (req: Request, ctx: CallerContext | null, deps: AuthDeps) => {
+      const groupId = new URL(req.url).searchParams.get("group_id") ?? "";
+      return json(await kvGrants(deps, caller(ctx), { group_id: groupId }));
+    },
   },
   // The blob upload door (#13318, src/kv-blobs.ts): service tokens need
   // the `kv-upload` door in their route scope.

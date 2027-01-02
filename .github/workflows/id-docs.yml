@@ -17,18 +17,13 @@ name: id docs
 # pkgs/id/book/operations/deploying-this-book.md.
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/id-docs.yml"
-      - "pkgs/id/apps/**/app.toml"
-      - "pkgs/id/apps/**/web/build.sh"
-      - "pkgs/id/examples/tutorials/notes-wall/app.toml"
-      - "pkgs/id/examples/tutorials/notes-wall/web/build.sh"
-      - "pkgs/id-explorer/catalog.py"
-      - "pkgs/id-explorer/services/**/index.html"
-      - "pkgs/id/book/reference/app-roster.md"
-      - "pkgs/id/scripts/app_roster.py"
-      - "pkgs/id/scripts/test_app_roster.py"
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref or commit SHA to check out"
+        type: string
+        required: false
+        default: ""
   push:
     branches: [main]
     paths:
@@ -77,6 +72,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Run docs-check unit tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s scripts/docs-check -p "test_*.py"
@@ -97,14 +94,9 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B pkgs/id-explorer/catalog.py --write
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
         with:
-          # Same cache posture as mcpx-docs.yml: no FlakeHub, the
-          # GitHub Actions cache is the cache.
-          use-flakehub: false
-          use-gha-cache: true
+          extra-conf: |
+            fallback = true
 
       - name: Nix build
         run: nix build .#id-docs --print-build-logs

@@ -22,6 +22,8 @@ import {
   deepFreeze,
   defaultRegistry,
   resolveSingleSystemAdapterDescriptor,
+  formatCanonicalBoardId,
+  createReplayMetadata,
 } from "../system-registry.mjs";
 
 export const DOS_WIDTH = 320;
@@ -57,9 +59,9 @@ export const DOS_SYSTEM_DESCRIPTOR = deepFreeze({
   compatibility: {
     upstreamName: "DOS (8086 Real-Mode)",
     tier: "homebrew-subset",
-    guestFormat: "DOS 8086 .COM / MZ .EXE executable (.com, .exe)",
+    guestFormat: "DOS 8086 flat .COM & MZ .EXE executable (.com, .exe)",
     scope:
-      "Clean-room Zig WASM Intel 8086 Real-Mode .COM/.EXE homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID/Roc app platform.",
+      "Clean-room Zig WASM Intel 8086 Real-Mode .COM & MZ .EXE core (relocations, 320x200 VGA Modes 03h/04h/05h/0Dh/13h, INT 10h text/video, INT 16h keyboard, sandboxed INT 21h virtual FS & MCB allocator, zero SeaBIOS/FreeDOS, PIT 8253 PC Speaker + OPL2 YM3812 FM 44.1 kHz stereo PCM). Not an ID app platform.",
   },
   declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
@@ -946,6 +948,12 @@ export function createDosAdapter(arg = DOS_SYSTEM_DESCRIPTOR) {
   return Object.freeze({
     describe() {
       return descriptor;
+    },
+    getCanonicalBoardId(cartSlug) {
+      return formatCanonicalBoardId(descriptor.systemId, cartSlug);
+    },
+    getReplayMetadata() {
+      return createReplayMetadata(descriptor);
     },
 
     validate(bytes) {

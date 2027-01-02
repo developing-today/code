@@ -1,0 +1,35 @@
+# pki-ocsp Worker — pre-signed OCSP responses only, no signing key online.
+# Config file name is the cf CLI's project format; deploys run through
+# `cf deploy` (wrangler is banned, #35124). The route is also declared in
+# infra/cloudflare/pki.tf (cloudflare_workers_route) so IaC owns it; the
+# two declarations must name the same pattern and script.
+name = "pki-ocsp"
+main = "src/index.js"
+compatibility_date = "2025-09-15"
+workers_dev = false
+
+routes = [
+  { pattern = "pki.developing.today/ocsp", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/ocsp/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/ca/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/crl/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/roots/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cross/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/bundles/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps.txt", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/cps/*", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/manifest.json", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/manifest.json.sig", zone_name = "developing.today" },
+  { pattern = "pki.developing.today/index.json", zone_name = "developing.today" },
+]
+
+# Pre-signed OCSP responses published offline (fleet cert ocsp sign).
+# Bucket is declared in infra/cloudflare/pki.tf; this binding is read-only
+# in effect — the Worker never writes.
+[[r2_buckets]]
+binding = "PKI_ARTIFACTS"
+bucket_name = "pki-artifacts"
+
+[observability]
+enabled = true

@@ -115,3 +115,65 @@ owned by [`.github/workflows/fleet-delivery.yml`](../../.github/workflows/fleet-
   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   and `R2_SECRET_ACCESS_KEY`. Only the resolution mode is logged; values
   are masked and never printed.
+
+## Porkbun migration + GHA delivery (2027-01-02)
+
+`domains.tf` is the migration registry: all 47 Porkbun-registered
+domains (39 LLC + 8 personal), with `var.cloudflare_managed_domains`
+naming those whose DNS this root manages. `security.tf` applies the baseline zone
+security settings to every managed zone. A domain migrates in one
+PR: zone + records (import blocks for live resources) + managed-list
+entry, then the Porkbun nameserver flip; DNSSEC DS at Porkbun after
+the zone is active. No manual-only Cloudflare changes: anything
+done live during migration is encoded here in the same pass.
+
+Delivery is `.github/workflows/tofu-cloudflare.yml`: PRs touching
+this root run validate; push to main applies against R2 remote
+state (zero-destroy guard, post-apply empty-plan check); a daily
+schedule runs drift detection (import-check). Credentials on
+main-ref events come from the Secrets Door over Actions OIDC
+(grant in `pkgs/fleet/hosted-worker/src/secrets-door.ts`); PR jobs
+never receive production credentials.
+
+## Personal-domain split (2027-01-02, #37263)
+
+Drew: "do personal too" — DNS only, registrar stays Porkbun. The
+8 personal domains (`dezren39.com/.dev`, `drewpope.com/.dev`,
+`drewry.dev`, `drewrypope.com/.dev/.net`) are active zones in the
+LLC account with records, MX/SPF/DMARC/CAA, and DNSSEC DS live.
+Splitting them into Drew's personal Cloudflare account is blocked
+on access: no `cloudflare.personal-*` token/account-id exists in
+Bitwarden or 1Password, and both held Cloudflare tokens list only
+the LLC account. Unblock: file `cloudflare.personal-api-token`
+(scoped: Zone Edit, DNS Edit, Zone Settings Edit, SSL and
+Certificates Edit, Account Settings Read) and
+`cloudflare.personal-account-id` in the vault, then per domain:
+create personal zone, copy records + settings, enable DNSSEC,
+flip Porkbun nameservers + DS, verify MX/SPF/DMARC/DS, and only
+then remove the LLC zone.
+
+## DNS security completeness (2027-01-02)
+
+`security.tf` now also carries, per managed zone: HSTS
+(`security_header`, max-age 31536000, nosniff; includeSubDomains on
+developing-today.com only — pki.developing.today is plain HTTP by
+design; preload off everywhere until verified live, it is
+near-irreversible), DNSSEC signing (`cloudflare_zone_dnssec`,
+DS output for the Porkbun registrar step), DMARC monitoring
+(`p=none`, strict alignment, aggregate reports to
+dmarc@developing.today; ramp only after reports + DKIM), and
+explicit CAA (issue/issuewild for the Cloudflare Universal SSL CAs
+
+- iodef). Always-use-HTTPS and automatic HTTPS rewrites are on;
+  the developing.today redirect target is HTTPS. Deliberately not
+  here: TLSA/DANE (belongs in the MX host's zone, MXroute's),
+  MTA-STS (needs a policy host first), HTTPS/SVCB records
+  (Cloudflare generates them for proxied names).
+
+## Dual accounts (#37268)
+
+Both Cloudflare accounts set up, switchover by DNS delegation —
+design, partition, state constraints, and runbook in
+[`DUAL-ACCOUNT.md`](DUAL-ACCOUNT.md); IaC in `dual_account.tf`,
+automation in `switchover.py`. Gated no-op until the personal
+token lands (#37263).

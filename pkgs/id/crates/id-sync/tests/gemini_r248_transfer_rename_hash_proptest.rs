@@ -29,9 +29,7 @@ fn transfer_outcome_hash_set_and_snake_case_labels() {
         let label = v.as_str();
         assert!(!label.is_empty());
         assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_'),
+            label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
             "expected lowercase snake_case label, got {label:?}"
         );
     }

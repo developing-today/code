@@ -60,8 +60,6 @@ fails without executing the artifact. For wrapped HTML/ZIP the final bytes
 are checked; the raw guest digest remains recorded evidence, not a second
 independent check of the embedded guest. This is not a signed attestation.
 
-
-
 To rebuild all three adapters after editing the core, run
 `python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
 The kit tests the core once and stages the HTML, Linux executable and world

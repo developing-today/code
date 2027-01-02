@@ -16,6 +16,7 @@ interface VendoredCartridgeRecord {
 }
 
 const vendoredCartridgesById = new Map<string, VendoredCartridgeRecord>();
+const vendoredCartridgesBySha256 = new Map<string, VendoredCartridgeRecord>();
 {
   const rawList = Array.isArray((vendoredCartridgesIndex as { cartridges?: unknown })?.cartridges)
     ? (vendoredCartridgesIndex as { cartridges: VendoredCartridgeRecord[] }).cartridges
@@ -25,6 +26,10 @@ const vendoredCartridgesById = new Map<string, VendoredCartridgeRecord>();
   for (const item of rawList) {
     if (item && typeof item.cartridgeId === "string" && item.cartridgeId.trim()) {
       vendoredCartridgesById.set(item.cartridgeId.trim(), item);
+    }
+    const sha = typeof item?.sha256 === "string" ? item.sha256.trim().toLowerCase() : "";
+    if (sha && /^[0-9a-f]{64}$/.test(sha) && !vendoredCartridgesBySha256.has(sha)) {
+      vendoredCartridgesBySha256.set(sha, item);
     }
   }
 }
@@ -107,6 +112,7 @@ async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export const MAX_VERIFIED_ROM_BYTES = 16 * 1024 * 1024;
 export const MAX_ROM_PROXY_BYTES = 32 * 1024 * 1024;
 
 async function readBoundedBodyBytes(
@@ -170,6 +176,148 @@ async function readBoundedBodyBytes(
   return { ok: true, bytes: new Uint8Array(ab) };
 }
 
+async function fetchPinnedEntryBytes(
+  entry: VendoredCartridgeRecord,
+  expectedSha: string,
+  maxBytes: number,
+  fetchImpl: typeof fetch,
+): Promise<
+  | { ok: true; bytes: Uint8Array; sha256: string }
+  | { ok: false; noUrl?: boolean; shaMismatch?: boolean; oversized?: boolean }
+> {
+  const primaryRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.vendorUrl : entry.upstreamUrl);
+  const fallbackRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.upstreamUrl : entry.vendorUrl);
+  const candidates: string[] = [];
+  if (primaryRaw) candidates.push(primaryRaw);
+  if (fallbackRaw && fallbackRaw !== primaryRaw) candidates.push(fallbackRaw);
+
+  if (candidates.length === 0) {
+    return { ok: false, noUrl: true };
+  }
+
+  let sawShaMismatch = false;
+  let sawOversized = false;
+  for (const candidateUrl of candidates) {
+    try {
+      const upstream = await fetchImpl(candidateUrl, { method: "GET", redirect: "follow" });
+      if (!upstream || !upstream.ok) {
+        continue;
+      }
+      const readRes = await readBoundedBodyBytes(upstream, maxBytes);
+      if (!readRes.ok) {
+        if (readRes.oversized) sawOversized = true;
+        continue;
+      }
+      const candidateSha = await sha256HexBytes(readRes.bytes);
+      if (candidateSha !== expectedSha) {
+        sawShaMismatch = true;
+        continue;
+      }
+      return { ok: true, bytes: readRes.bytes, sha256: candidateSha };
+    } catch {
+      // Try next commit-pinned candidate if available.
+    }
+  }
+
+  return { ok: false, shaMismatch: sawShaMismatch, oversized: sawOversized };
+}
+
+export async function fetchPinnedVendoredRomBytes(
+  request: {
+    cartridgeId?: string | null;
+    cartridgeSha256?: string | null;
+    appId?: string | null;
+    systemId?: string | null;
+    maxBytes?: number;
+  },
+  env?: { PACKAGES?: { get?: R2Bucket["get"]; put?: R2Bucket["put"] } | null } | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Uint8Array | null> {
+  if (!request || typeof request !== "object") return null;
+  const maxBytes = request.maxBytes === undefined ? MAX_VERIFIED_ROM_BYTES : request.maxBytes;
+  if (
+    typeof maxBytes !== "number" ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes <= 0 ||
+    maxBytes > MAX_ROM_PROXY_BYTES
+  ) {
+    return null;
+  }
+
+  const rawSha = typeof request.cartridgeSha256 === "string" ? request.cartridgeSha256.trim().toLowerCase() : "";
+  if (rawSha && !ROM_SHA256_RE.test(rawSha)) {
+    return null;
+  }
+
+  const rawCartId = typeof request.cartridgeId === "string" ? request.cartridgeId.trim() : "";
+  const rawAppId = typeof request.appId === "string" ? request.appId.trim() : "";
+  if (
+    (rawCartId && (rawCartId.length > 256 || ROM_CONTROL_RE.test(rawCartId))) ||
+    (rawAppId && (rawAppId.length > 256 || ROM_CONTROL_RE.test(rawAppId)))
+  ) {
+    return null;
+  }
+
+  let entry: VendoredCartridgeRecord | undefined;
+  if (rawCartId) entry = vendoredCartridgesById.get(rawCartId);
+  if (!entry && rawAppId) entry = vendoredCartridgesById.get(rawAppId);
+  if (!entry && rawSha) entry = vendoredCartridgesBySha256.get(rawSha);
+
+  let pinnedSha = rawSha;
+  if (entry) {
+    const entrySha = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
+    if (!ROM_SHA256_RE.test(entrySha)) return null;
+    if (pinnedSha && pinnedSha !== entrySha) {
+      return null;
+    }
+    pinnedSha = entrySha;
+  }
+
+  if (!pinnedSha) return null;
+
+  const cacheKey = `cartridges/sha256/${pinnedSha}`;
+  if (env?.PACKAGES && typeof env.PACKAGES.get === "function") {
+    try {
+      const cached = await env.PACKAGES.get(cacheKey);
+      if (cached) {
+        if (!Number.isSafeInteger(cached.size) || (cached.size > 0 && cached.size <= maxBytes)) {
+          const ab = await cached.arrayBuffer();
+          if (ab.byteLength > 0 && ab.byteLength <= maxBytes) {
+            const cachedBytes = new Uint8Array(ab);
+            const cachedSha = await sha256HexBytes(cachedBytes);
+            if (cachedSha === pinnedSha) {
+              return cachedBytes;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to commit-pinned upstream fetch.
+    }
+  }
+
+  if (!entry) return null;
+
+  const fetched = await fetchPinnedEntryBytes(entry, pinnedSha, maxBytes, fetchImpl);
+  if (!fetched.ok) return null;
+
+  if (env?.PACKAGES && typeof env.PACKAGES.put === "function") {
+    try {
+      await env.PACKAGES.put(cacheKey, fetched.bytes, {
+        httpMetadata: { contentType: "application/octet-stream" },
+        customMetadata: {
+          sha256: pinnedSha,
+          ...(typeof entry.cartridgeId === "string" ? { cartridgeId: entry.cartridgeId } : {}),
+        },
+      });
+    } catch {
+      // Best-effort cache write; verified bytes are still returned.
+    }
+  }
+
+  return fetched.bytes;
+}
+
 export async function handleSystemRomProxy(request: Request, fetchImpl: typeof fetch = fetch): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
@@ -200,53 +348,15 @@ export async function handleSystemRomProxy(request: Request, fetchImpl: typeof f
     });
   }
 
-  const primaryRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.vendorUrl : entry.upstreamUrl);
-  const fallbackRaw = derivePinnedRawRomUrl(entry.mirrored === true ? entry.upstreamUrl : entry.vendorUrl);
-  const candidates: string[] = [];
-  if (primaryRaw) candidates.push(primaryRaw);
-  if (fallbackRaw && fallbackRaw !== primaryRaw) candidates.push(fallbackRaw);
-
-  if (candidates.length === 0) {
-    return new Response("Cartridge entry has no valid commit-pinned raw URL", {
-      status: 502,
-      headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
-    });
-  }
-
-  let bytes: Uint8Array | null = null;
-  let actualSha = "";
-  let sawShaMismatch = false;
-  let sawOversized = false;
-  for (const candidateUrl of candidates) {
-    try {
-      const upstream = await fetchImpl(candidateUrl, { method: "GET", redirect: "follow" });
-      if (!upstream || !upstream.ok) {
-        continue;
-      }
-      const readRes = await readBoundedBodyBytes(upstream, MAX_ROM_PROXY_BYTES);
-      if (!readRes.ok) {
-        if (readRes.oversized) sawOversized = true;
-        continue;
-      }
-      const candidateSha = await sha256HexBytes(readRes.bytes);
-      if (candidateSha !== expectedSha) {
-        sawShaMismatch = true;
-        continue;
-      }
-      bytes = readRes.bytes;
-      actualSha = candidateSha;
-      break;
-    } catch {
-      // Try next commit-pinned candidate if available.
-    }
-  }
-
-  if (!bytes) {
-    const errMsg = sawShaMismatch
-      ? "ROM SHA-256 integrity mismatch"
-      : sawOversized
-        ? "Upstream ROM exceeds maximum allowed size"
-        : "Upstream ROM fetch failed";
+  const fetched = await fetchPinnedEntryBytes(entry, expectedSha, MAX_ROM_PROXY_BYTES, fetchImpl);
+  if (!fetched.ok) {
+    const errMsg = fetched.noUrl
+      ? "Cartridge entry has no valid commit-pinned raw URL"
+      : fetched.shaMismatch
+        ? "ROM SHA-256 integrity mismatch"
+        : fetched.oversized
+          ? "Upstream ROM exceeds maximum allowed size"
+          : "Upstream ROM fetch failed";
     return new Response(errMsg, {
       status: 502,
       headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" },
@@ -256,11 +366,11 @@ export async function handleSystemRomProxy(request: Request, fetchImpl: typeof f
   const headers = new Headers({
     "Content-Type": "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
-    "X-Rom-Sha256": actualSha,
+    "X-Rom-Sha256": fetched.sha256,
     "Cache-Control": "public, max-age=86400",
     "Referrer-Policy": "no-referrer",
   });
-  return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+  return new Response(request.method === "HEAD" ? null : fetched.bytes, { status: 200, headers });
 }
 
 // This route runs only after the Worker's Access checks. Send no
@@ -283,6 +393,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
 
   if (url.pathname === "/try/system/rom") {
     return handleSystemRomProxy(request);
+  }
+
+  if (url.pathname === "/try/media/resize" || url.pathname.startsWith("/try/store/media/")) {
+    return handleMediaResize(request, assets);
   }
 
   if (url.pathname === "/try/super/index.html" || url.pathname === "/try/player/index.html") {
@@ -309,6 +423,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/tables",
       "/try/realms",
       "/try/platforms",
+      "/try/leaderboards",
       "/try/runtimes/v1",
       "/try/system",
       "/try/warehouse-sim",
@@ -344,6 +459,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/community/",
       "/try/player/",
       "/try/player/replays/",
+      "/try/leaderboards/",
       "/try/tables/",
       "/try/realms/",
       "/try/warehouse-sim/",
@@ -407,6 +523,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
         : superPage || url.pathname.startsWith("/try/pages/")
           ? "img-src 'self' data:"
           : "img-src 'self'",
+      ...(store || superPage ? ["media-src 'self'"] : []),
       "form-action 'none'",
       "base-uri 'none'",
       store || superPage ? "frame-src 'self'" : "frame-src 'none'",
@@ -481,4 +598,126 @@ export function linkStarter(request: Request, response: Response): Response {
     });
   }
   return rewriter.transform(response);
+}
+
+const SAFE_MEDIA_SRC_RE = /^\/try\/store\/(?:screenshots|demos|cabinet-icons)\/[a-zA-Z0-9][a-zA-Z0-9._/-]{0,191}$/;
+const SAFE_MEDIA_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const RASTER_EXT_RE = /\.(png|webp|jpe?g|gif)$/i;
+
+export function snapMediaTier(
+  rawWidth: string | number | null,
+  rawHeight: string | number | null = null,
+): 32 | 64 | 128 | 256 {
+  const w = Number(rawWidth);
+  const h = Number(rawHeight);
+  const target =
+    Number.isFinite(w) && w > 0
+      ? Number.isFinite(h) && h > 0
+        ? Math.max(w, h)
+        : w
+      : Number.isFinite(h) && h > 0
+        ? h
+        : 128;
+  if (target <= 32) return 32;
+  if (target <= 64) return 64;
+  if (target <= 128) return 128;
+  return 256;
+}
+
+export function isSafeMediaResizeSrc(src: unknown): src is string {
+  if (typeof src !== "string" || !src) return false;
+  if (
+    src.includes("..") ||
+    src.includes("//") ||
+    src.includes("\\") ||
+    src.includes("%") ||
+    src.includes("?") ||
+    src.includes("#")
+  ) {
+    return false;
+  }
+  return SAFE_MEDIA_SRC_RE.test(src);
+}
+
+export async function handleMediaResize(request: Request, assets: Fetcher): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+  }
+  const url = new URL(request.url);
+  const tier = snapMediaTier(url.searchParams.get("w"), url.searchParams.get("h"));
+  const candidates: Array<{ path: string; preSized: boolean }> = [];
+  const seenCandidates = new Set<string>();
+
+  const pushCandidate = (candidate: string, preSized: boolean) => {
+    if (candidate && !seenCandidates.has(candidate)) {
+      seenCandidates.add(candidate);
+      candidates.push({ path: candidate, preSized });
+    }
+  };
+
+  if (url.pathname.startsWith("/try/store/media/")) {
+    const id = url.pathname.slice("/try/store/media/".length).replace(/\/+$/, "");
+    if (!SAFE_MEDIA_ID_RE.test(id)) {
+      return Response.json({ error: "Invalid media app id." }, { status: 400 });
+    }
+    pushCandidate(`/try/store/cabinet-icons/${id}-${tier}.png`, true);
+    pushCandidate(`/try/store/screenshots/${id}-${tier}.png`, true);
+    pushCandidate(`/try/store/screenshots/${id}-${tier}.webp`, true);
+    pushCandidate(`/try/store/screenshots/${id}.png`, false);
+    pushCandidate(`/try/store/cabinet-icons/${id}.svg`, true);
+  } else {
+    const src = url.searchParams.get("src") ?? "";
+    if (!isSafeMediaResizeSrc(src)) {
+      return Response.json({ error: "Invalid media resize source path." }, { status: 400 });
+    }
+    const dot = src.lastIndexOf(".");
+    const stem = dot > 0 ? src.slice(0, dot) : src;
+    const ext = dot > 0 ? src.slice(dot) : "";
+    const screenshotPrefix = "/try/store/screenshots/";
+    const cabinetIconPrefix = "/try/store/cabinet-icons/";
+    if (src.startsWith(screenshotPrefix)) {
+      const stemId = stem.slice(screenshotPrefix.length);
+      if (SAFE_MEDIA_ID_RE.test(stemId)) {
+        pushCandidate(`/try/store/cabinet-icons/${stemId}-${tier}.png`, true);
+      }
+    } else if (src.startsWith(cabinetIconPrefix)) {
+      const stemId = stem.slice(cabinetIconPrefix.length);
+      if (SAFE_MEDIA_ID_RE.test(stemId)) {
+        pushCandidate(`/try/store/cabinet-icons/${stemId}-${tier}.png`, true);
+      }
+    }
+    if (RASTER_EXT_RE.test(src)) {
+      pushCandidate(`${stem}-${tier}${ext}`, true);
+      if (ext.toLowerCase() !== ".webp") pushCandidate(`${stem}-${tier}.webp`, true);
+    }
+    pushCandidate(src, false);
+  }
+
+  for (const { path, preSized } of candidates) {
+    const targetUrl = new URL(path, url.origin);
+    const isRaster = RASTER_EXT_RE.test(path);
+    const reqInit: RequestInit & { cf?: Record<string, unknown> } = { method: request.method };
+    if (isRaster && !preSized) {
+      reqInit.cf = { image: { width: tier, height: tier, fit: "cover" } };
+    }
+    const res = await assets.fetch(new Request(targetUrl, reqInit));
+    if (res.ok) {
+      const headers = new Headers(res.headers);
+      headers.set("Cache-Control", "public, max-age=86400, immutable");
+      headers.set("X-Content-Type-Options", "nosniff");
+      headers.set("Referrer-Policy", "no-referrer");
+      headers.set("X-Media-Tier", String(tier));
+      if (path.toLowerCase().endsWith(".svg") || headers.get("content-type")?.toLowerCase().includes("svg")) {
+        headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+      }
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    }
+    try {
+      await res.body?.cancel();
+    } catch {}
+  }
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" },
+  });
 }

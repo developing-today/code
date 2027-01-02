@@ -369,6 +369,54 @@ async function inspectVersion(baseUrl, timeoutMs, expectedSha) {
   return { url, status: resp.status, version: verifyVersion(version, expectedSha) };
 }
 
+// Preview readiness is the rendered guidance or matching guest marker,
+// independent of unrelated requests that may still be in flight.
+async function navigatePreview(page, url, timeoutMs) {
+  const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  assertCondition(response && response.status() === 200, `${url}: HTTP ${response?.status()}`);
+  return response;
+}
+
+// Preview readiness/source pin does not imply that asynchronously imported
+// community modules and stylesheets have finished. Wait for their bodies
+// before navigating. Background fetches can legitimately stay open.
+export function trackPreviewResources(page) {
+  const pending = new Set();
+  const failures = [];
+  let changed = Date.now();
+  const relevant = request => request.resourceType() === "script" ||
+    request.resourceType() === "stylesheet" ||
+    /\.mjs(?:[?#]|$)/.test(request.url());
+  page.on("request", request => {
+    if (relevant(request)) { pending.add(request); changed = Date.now(); }
+  });
+  page.on("response", response => {
+    if (relevant(response.request()) && response.status() >= 400) {
+      failures.push(`HTTP ${response.status()} ${response.url()}`);
+    }
+  });
+  const settled = request => {
+    if (pending.delete(request)) changed = Date.now();
+  };
+  page.on("requestfinished", settled);
+  page.on("requestfailed", request => {
+    if (relevant(request)) failures.push(`${request.url()} (${request.failure()?.errorText || "unknown"})`);
+    settled(request);
+  });
+  return async function drain(timeoutMs, quietMs = 200) {
+    const deadline = Date.now() + timeoutMs;
+    changed = Math.max(changed, Date.now());
+    while (true) {
+      assertCondition(failures.length === 0, "Preview resource request failed: " + failures.join("; "));
+      const now = Date.now();
+      if (pending.size === 0 && now - changed >= quietMs) return;
+      assertCondition(now < deadline, "Preview resource settlement timed out: " +
+        [...pending].map(request => request.url()).join("; "));
+      await new Promise(resolve => setTimeout(resolve, Math.min(50, deadline - now)));
+    }
+  };
+}
+
 // A runtime preview pins its source link with an asynchronous /version
 // fetch. Browser networkidle and the guest ready marker are not a barrier
 // for that request: a later navigation can abort it. Observe the exact GET
@@ -395,7 +443,7 @@ export async function openRuntimePreview(page, url, baseUrl, timeoutMs, expected
   try {
     const [, navigation] = await Promise.all([
       Promise.race([revision, deadline]),
-      page.goto(url, { waitUntil: "networkidle", timeout: timeoutMs }),
+      navigatePreview(page, url, timeoutMs),
     ]);
     return navigation;
   } finally {
@@ -695,31 +743,27 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
         const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         const page = await context.newPage();
         const mon = attachPageMonitors(page);
+        const drainResources = trackPreviewResources(page);
         try {
           const routes = ["/try/runtimes/v1/", "/try/platforms/"];
           for (const route of routes) {
             // 3a. Bare preview
             const bareUrl = `${baseUrl}${route}`;
-            const bareResp = await page.goto(bareUrl, {
-              waitUntil: "networkidle",
-              timeout: timeoutMs,
-            });
-            assertCondition(bareResp && bareResp.status() === 200, `${bareUrl}: HTTP ${bareResp?.status()}`);
-            const bareErrorText = ((await page.textContent("#error")) || "").trim();
-            assertCondition(
-              bareErrorText.includes("Choose a runtime preview in Launchpad"),
-              `${bareUrl}: expected guidance text in #error, got '${bareErrorText}'`,
-            );
+            await navigatePreview(page, bareUrl, timeoutMs);
+            await page.locator("#error").filter({
+              hasText: /Choose a runtime preview in Launchpad/,
+            }).waitFor({ state: "visible", timeout: timeoutMs });
             assertCondition(
               !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
               `${bareUrl}: forbidden generic platform wording`,
             );
+            await drainResources(timeoutMs);
+            mon.assertClean(bareUrl);
 
             // 3b. Cartridge machine previews: chip-8 & wasm-4
             for (const machineId of ["chip-8", "wasm-4"]) {
               const url = `${baseUrl}${route}?id=${machineId}`;
-              const resp = await openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha || liveVersion);
-              assertCondition(resp && resp.status() === 200, `${url}: HTTP ${resp?.status()}`);
+              await openRuntimePreview(page, url, baseUrl, timeoutMs, expectedSha || liveVersion);
               await page.waitForSelector(`body[data-ready="${machineId}"]`, { timeout: timeoutMs });
               const cls = await page.$eval("#classification", (el) => ({
                 kind: el.dataset.runtimeKind ?? null,
@@ -735,19 +779,20 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
                 `${url}: expected rocAppPlatform='false', got '${cls.roc}'`,
               );
               assertCondition(
-                /Not an ID\/Roc app platform/i.test(cls.text),
-                `${url}: missing 'Not an ID/Roc app platform' disclosure in '${cls.text}'`,
+                /Not an ID(?:\/Roc)? app platform/i.test(cls.text),
+                `${url}: missing 'Not an ID app platform' disclosure in '${cls.text}'`,
               );
               assertCondition(
                 !FORBIDDEN_GENERIC_BADGE_RE.test(await page.innerText("body")),
                 `${url}: forbidden generic platform wording`,
               );
+              await drainResources(timeoutMs);
+              mon.assertClean(url);
             }
 
             // 3c. Genuine ID/Roc app platform negative control: roc-world
             const rocUrl = `${baseUrl}${route}?id=roc-world`;
-            const rocResp = await openRuntimePreview(page, rocUrl, baseUrl, timeoutMs, expectedSha || liveVersion);
-            assertCondition(rocResp && rocResp.status() === 200, `${rocUrl}: HTTP ${rocResp?.status()}`);
+            await openRuntimePreview(page, rocUrl, baseUrl, timeoutMs, expectedSha || liveVersion);
             await page.waitForSelector('body[data-ready="roc-world"]', { timeout: timeoutMs });
             const rocCls = await page.$eval("#classification", (el) => ({
               kind: el.dataset.runtimeKind ?? null,
@@ -763,7 +808,8 @@ export async function runLiveE2E({ baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, expe
               `${rocUrl}: expected rocAppPlatform='true', got '${rocCls.roc}'`,
             );
 
-            mon.assertClean(route);
+            await drainResources(timeoutMs);
+            mon.assertClean(rocUrl);
           }
           return {
             routes,

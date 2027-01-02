@@ -27,19 +27,11 @@ name: id mark assets
 # in the same change if the bytes move.
 
 on:
+  workflow_call:
   workflow_dispatch:
   schedule:
     # Nightly backstop (main tier, ci-policy.md).
     - cron: "17 7 * * *"
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/id/web/scripts/generate-mark-assets.py"
-      - "pkgs/id/web/src/assets/mark-source/**"
-      - "pkgs/id/web/src/assets/mark-*.png"
-      - "pkgs/id/android/launchpad/src/main/res/drawable-nodpi/mark_*.png"
-      - "pkgs/id/android/launchpad/src/main/res/mipmap-*/launchpad_icon_*.png"
-      - ".github/workflows/id-mark-assets.yml"
 
 permissions:
   contents: read

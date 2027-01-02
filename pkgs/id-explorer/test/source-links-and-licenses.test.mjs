@@ -10,8 +10,10 @@ import {
   REPO_DEFAULT_COPYRIGHT,
   REPO_DEFAULT_LICENSE,
   REPO_SOURCE_COMMIT,
+  buildRepoLicenseUrl,
   buildRepoSourceUrl,
   bundled,
+  defaultRepoLicenseFile,
 } from "../src/bundled.mjs";
 import { DEFAULT_SOURCE_COMMIT, buildPlatformSourceUrl } from "../platforms/platform.mjs";
 
@@ -20,7 +22,7 @@ const REPO_ROOT = path.resolve(EXPLORER_DIR, "../..");
 const SHA40_RE = /^[0-9a-f]{40}$/;
 const MUTABLE_REF_RE = /\/(?:tree|blob)\/(?:main|master)(?:\/|$|[?#])|\/refs\/(?:heads|tags)\//i;
 
-test("every packaged.json entry has repo-default license inheritance and 40-char commit-SHA sourceUrl pointing to an existing directory (oracle: M2 Interface Contract #1)", () => {
+test("every packaged.json entry has repo-default license inheritance and 40-char commit-SHA sourceUrl & licenseUrl pointing to existing paths (oracle: M2 Interface Contract #1 + R8 F13/B2)", () => {
   assert.ok(Array.isArray(packaged) && packaged.length >= 379);
   const commits = new Set();
 
@@ -44,6 +46,15 @@ test("every packaged.json entry has repo-default license inheritance and 40-char
     const expectedUrl = `https://github.com/developing-today/code/tree/${row.sourceCommit}/${row.sourcePath}`;
     assert.equal(row.sourceUrl, expectedUrl, `${row.id}: sourceUrl mismatch`);
     assert.doesNotMatch(row.sourceUrl, MUTABLE_REF_RE, `${row.id}: mutable branch/tag ref in sourceUrl`);
+
+    const expectedLicFile = defaultRepoLicenseFile(row.license, row.licenseFile);
+    const expectedLicUrl = buildRepoLicenseUrl(expectedLicFile, row.sourceCommit);
+    assert.equal(row.licenseUrl, expectedLicUrl, `${row.id}: licenseUrl mismatch`);
+    assert.doesNotMatch(row.licenseUrl, MUTABLE_REF_RE, `${row.id}: mutable branch/tag ref in licenseUrl`);
+    assert.ok(
+      fs.existsSync(path.join(REPO_ROOT, expectedLicFile)),
+      `${row.id}: licenseFile does not exist on disk: ${expectedLicFile}`,
+    );
 
     if (row.upstreamSourceUrl || row.upstreamRevision) {
       assert.match(row.upstreamRevision, SHA40_RE, `${row.id}: invalid upstreamRevision`);
@@ -78,7 +89,7 @@ test("every packaged.json entry has repo-default license inheritance and 40-char
   assert.doesNotMatch(chip8.vendorUrl, MUTABLE_REF_RE);
 });
 
-test("every bundled.mjs entry (apps, garden, driftline, super, platforms) carries valid license and commit-SHA sourceUrl (oracle: bundled provenance completeness)", () => {
+test("every bundled.mjs entry (apps, garden, driftline, super, platforms) carries valid license and commit-SHA sourceUrl & licenseUrl (oracle: bundled provenance completeness)", () => {
   assert.match(REPO_SOURCE_COMMIT, SHA40_RE);
   assert.equal(REPO_DEFAULT_LICENSE, "MIT OR Apache-2.0");
   assert.ok(REPO_DEFAULT_AUTHOR.length > 0);
@@ -100,6 +111,13 @@ test("every bundled.mjs entry (apps, garden, driftline, super, platforms) carrie
       `${item.id}: bundled sourceUrl mismatch`,
     );
     assert.doesNotMatch(item.sourceUrl, MUTABLE_REF_RE, `${item.id}: mutable ref in bundled sourceUrl`);
+    const expectedLicFile = defaultRepoLicenseFile(item.license, item.licenseFile);
+    assert.equal(
+      item.licenseUrl,
+      buildRepoLicenseUrl(expectedLicFile, item.sourceCommit),
+      `${item.id}: bundled licenseUrl mismatch`,
+    );
+    assert.doesNotMatch(item.licenseUrl, MUTABLE_REF_RE, `${item.id}: mutable ref in bundled licenseUrl`);
   }
 
   const bundledChip8 = bundled.find((item) => item.id === "chip8");
@@ -119,6 +137,87 @@ test("every bundled.mjs entry (apps, garden, driftline, super, platforms) carrie
 
   assert.throws(() => buildRepoSourceUrl("pkgs/id/apps/chip8", "main"), TypeError);
   assert.throws(() => buildRepoSourceUrl("pkgs/id/apps/chip8", "v1.0.0"), TypeError);
+
+  // buildRepoLicenseUrl & defaultRepoLicenseFile validation
+  assert.equal(
+    buildRepoLicenseUrl(),
+    `https://github.com/developing-today/code/blob/${REPO_SOURCE_COMMIT}/LICENSE-MIT`,
+  );
+  assert.equal(
+    buildRepoLicenseUrl("LICENSE-APACHE-2.0", REPO_SOURCE_COMMIT),
+    `https://github.com/developing-today/code/blob/${REPO_SOURCE_COMMIT}/LICENSE-APACHE-2.0`,
+  );
+  assert.equal(defaultRepoLicenseFile("MIT OR Apache-2.0"), "LICENSE-MIT");
+  assert.equal(defaultRepoLicenseFile("MIT"), "LICENSE-MIT");
+  assert.equal(defaultRepoLicenseFile("Apache-2.0"), "LICENSE-APACHE-2.0");
+  assert.equal(defaultRepoLicenseFile("MIT", "NOTICE"), "NOTICE");
+  assert.throws(() => buildRepoLicenseUrl("LICENSE-MIT", "main"), TypeError);
+  assert.throws(() => buildRepoLicenseUrl("LICENSE-MIT", "v1.0.0"), TypeError);
+  assert.throws(() => buildRepoLicenseUrl("../LICENSE-MIT", REPO_SOURCE_COMMIT), TypeError);
+  assert.throws(() => buildRepoLicenseUrl("%2e%2e/LICENSE-MIT", REPO_SOURCE_COMMIT), TypeError);
+
+  // Full adversarial path hardening parity with system-registry.mjs (Round 8 M4)
+  assert.equal(
+    buildRepoLicenseUrl("LICENSES/Apache-2.0.txt", REPO_SOURCE_COMMIT),
+    `https://github.com/developing-today/code/blob/${REPO_SOURCE_COMMIT}/LICENSES/Apache-2.0.txt`,
+  );
+  const adversarialRepoPaths = [
+    "",
+    null,
+    123,
+    "foo/../LICENSE",
+    "./LICENSE",
+    "%25252e%25252e/LICENSE",
+    "%2525252e%2525252e/LICENSE",
+    "%252525252541/LICENSE",
+    "foo%2fbar/LICENSE",
+    "foo%252fbar/LICENSE",
+    "foo%5cbar/LICENSE",
+    "foo%255cbar/LICENSE",
+    "%ff/LICENSE",
+    "%25ff/LICENSE",
+    "%2525ff/LICENSE",
+    "%2/LICENSE",
+    "%ZZ/LICENSE",
+    "//LICENSE",
+    "dir//LICENSE",
+    "LICENSE//",
+    "LIC\u202eENSE",
+    "LIC\u200bENSE",
+    "LIC\u2028ENSE",
+    "LIC\u2029ENSE",
+    "LIC%e2%80%aeENSE",
+    "LIC%e2%80%8bENSE",
+    "LICENSE%00",
+    "LICENSE\n",
+    "LICENSE\r",
+    "\tLICENSE",
+    " LICENSE",
+    "LICENSE ",
+    "LICENSE MIT",
+    "LICENSE%20MIT",
+    "LICENSE\"MIT",
+    "LICENSE'MIT",
+    "LICENSE<x>",
+    "a\\b/LICENSE",
+    "LICENSE?raw=1",
+    "LICENSE#L1",
+    "javascript:alert(1)",
+    "javascript%3aalert(1)",
+    "data:text/plain,MIT",
+  ];
+  for (const badPath of adversarialRepoPaths) {
+    assert.throws(
+      () => buildRepoLicenseUrl(badPath, REPO_SOURCE_COMMIT),
+      TypeError,
+      `buildRepoLicenseUrl must reject adversarial path: ${JSON.stringify(badPath)}`,
+    );
+    assert.throws(
+      () => buildRepoSourceUrl(badPath, REPO_SOURCE_COMMIT),
+      TypeError,
+      `buildRepoSourceUrl must reject adversarial path: ${JSON.stringify(badPath)}`,
+    );
+  }
 });
 
 test("platform.mjs buildPlatformSourceUrl always emits 40-char commit-SHA URLs and rejects mutable/unpinned refs (oracle: zero tree/main and strict host/path pinning in platform.mjs)", () => {

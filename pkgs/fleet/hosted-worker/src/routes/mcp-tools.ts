@@ -79,7 +79,12 @@ async function callTool(req: Request, ctx: CallerContext | null, deps: AuthDeps)
   }
   const body = parsed as Record<string, unknown>;
   const effective = resolveEffectiveCaller(req, me, body["caller"], deps.config);
-  const toolName = typeof body["name"] === "string" ? body["name"].trim() : "";
+  const toolName =
+    typeof body["name"] === "string"
+      ? body["name"].trim()
+      : typeof body["tool"] === "string"
+        ? body["tool"].trim()
+        : "";
   const extDef = getExtendedToolDef(toolName);
   if (extDef) {
     if (!effective.scopes.includes(extDef.requiredScope)) {
@@ -92,11 +97,16 @@ async function callTool(req: Request, ctx: CallerContext | null, deps: AuthDeps)
         403,
       );
     }
+    const argSource = body["arguments"] !== undefined ? body["arguments"] : body["args"];
     const rawArgs =
-      body["arguments"] && typeof body["arguments"] === "object" && !Array.isArray(body["arguments"])
-        ? (body["arguments"] as Record<string, unknown>)
+      argSource && typeof argSource === "object" && !Array.isArray(argSource)
+        ? (argSource as Record<string, unknown>)
         : {};
-    const extRes = await callExtendedHostPoolAgentTool(deps, toolName, rawArgs);
+    const extRes = await callExtendedHostPoolAgentTool(deps, toolName, rawArgs, {
+      agentId: effective.agentId,
+      bindingId: me.bindingId,
+      repos: effective.repos,
+    });
     return json(extRes.body, extRes.status);
   }
   const result = await callFleetTool(deps, effective, body);

@@ -3289,3 +3289,11 @@ test("oracle: #36467 invalid server/tool/query/arguments fail closed", () => {
   assert.throws(() => localMcpSearchCommand("   "));
   assert.throws(() => localMcpSearchCommand("x".repeat(201)));
 });
+
+test("oracle: #36467 local MCP command fields obey their declared string types", () => {
+  for (const malformed of [undefined, null, 1, true, ["fixture"], { value: "fixture" }]) {
+    assert.throws(() => localMcpSearchCommand(malformed));
+    assert.throws(() => localMcpCallCommand(malformed, "fixture", {}));
+    assert.throws(() => localMcpCallCommand("fixture", malformed, {}));
+  }
+});

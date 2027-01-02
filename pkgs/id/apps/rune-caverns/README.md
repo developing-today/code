@@ -61,7 +61,7 @@ score, terrain, inventory and surviving enemies.
 ## Run history, death ghosts, progression, and ID-graph export
 
 Integrates `pkgs/id/packages/id-roguelike` (`RunHistory`, `Progression`)
-and `pkgs/id/packages/id-graph` (`Graph`) with `["graph", "graph.read"]`
+and `pkgs/id/packages/id-graph` (`Graph`) with `["graph.get", "graph.query"]`
 permissions in `app.toml`.
 
 | Command                            | Action                                                                                                                                                                                                                                                             |
@@ -107,10 +107,10 @@ otherwise; legacy heat-0 `R1` snapshots restore unchanged.
 (`source = "program/"`), `[interfaces.web] mode = "adapter"`
 (`route = "/rune-caverns"`), and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"`,
-`purity = "pure"`, and `permissions = ["graph", "graph.read"]`.
-`game/Game.roc:810` defines `wants = |_m| "{}"` (graph operations are exported
+`purity = "pure"`, and `permissions = ["graph.get", "graph.query"]`.
+`game/Game.roc:810-811` defines `wants = |_m| "{}"` (graph operations are exported
 passively in `records` JSON rather than requested via `wants`) and contains
-63 inline `expect` tests. All three build scripts (`program/build.sh`,
+64 inline `expect` tests (`L883-1250`). All three build scripts (`program/build.sh`,
 `web/build.sh`, and `stdio/build.sh`) delegate to
 [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
@@ -131,7 +131,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program` at `game/Game.roc:27-37`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
+  (`Game.program` at `game/Game.roc:28-38`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
@@ -145,12 +145,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
   stdio platform (built as `x64musl` by `stdio/build.sh` via `../../scripts/build-midway.sh`) (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity**: `game/Game.roc:809-810` returns `wants = |_m| "{}"`
+- **Wants & capability parity**: `game/Game.roc:810-811` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   while [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` alongside
-  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:27-37`,
-  63 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+  `permissions = ["graph.get", "graph.query"]` (`Game.program` at `game/Game.roc:28-38`,
+  64 inline `expect` checks at `L883-1250`; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
@@ -165,12 +165,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 
 ### Manifest (`app.toml`) Audit
 
-Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2026-12-31T20:05:46Z` (`origin/main` `7ac01f6bd25a`, producer `Gemini`, 1 manifest-vs-`wants` capability discrepancy noted):
+Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc) (1,260 lines, 64 inline `expect` checks at `L883-1250`), [`program/main.roc`](program/main.roc), [`web/main.roc`](web/main.roc), [`stdio/main.roc`](stdio/main.roc), and host ABI docs on `2027-01-02T15:56:28Z` (`2027-01-02T09:56:28-06:00`, `origin/main` `86f6292e02bc`, producer `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T15:56:28Z|2027-01-02T09:56:28-0600`, 1 manifest-vs-`wants` capability discrepancy noted, `compiled_by_producer: false`):
 
-| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                          | Verified source / contract alignment                                                                                                                                                                                                                                                            |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[app]`                      | `id = "rune-caverns"`, `name = "Rune Caverns"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`                                                                            | Matches `records` `"app_id":"rune-caverns"` (`game/Game.roc:645,816`) and directory `pkgs/id/apps/rune-caverns/`.                                                                                                                                                                               |
-| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                          | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:37`) to [`roc-world`](../../examples/roc-world/platform.roc); [`program/build.sh`](program/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                       |
-| `[interfaces.web]`           | `mode = "adapter"`, `route = "/rune-caverns"`                                                                                                                                                                        | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); [`web/build.sh`](web/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                                                      |
-| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L12`) binds `Inspect.stdio(Game.program)`; [`stdio/build.sh`](stdio/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh). `game/Game.roc` has 63 inline `expect` checks (`L879-1243`).                                                |
-| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = ["graph", "graph.read"]`                                                                                                                                                           | **Discrepancy flagged:** `wants = \|_m\| "{}"` (`game/Game.roc:809-810`) emits zero host subscriptions or requests, yet `app.toml:22-23` combines `purity = "pure"` with non-empty `permissions = ["graph", "graph.read"]` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)). |
+| Manifest section             | Declared value (`app.toml`)                                                                                                                                                                                          | Verified source / contract alignment                                                                                                                                                                                                                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]`                      | `id = "rune-caverns"`, `name = "Rune Caverns"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`                                                                            | Matches `records` `"app_id":"rune-caverns"` (`game/Game.roc:646,820`) and directory `pkgs/id/apps/rune-caverns/`.                                                                                                                                                                                    |
+| `[program]`                  | `kind = "roc-world"`, `source = "program/"`                                                                                                                                                                          | [`program/main.roc`](program/main.roc) (`L10`) binds `Game.program` (`game/Game.roc:28-38`) to [`roc-world`](../../examples/roc-world/platform.roc); [`program/build.sh`](program/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                         |
+| `[interfaces.web]`           | `mode = "adapter"`, `route = "/rune-caverns"`                                                                                                                                                                        | [`web/main.roc`](web/main.roc) (`L10`) binds `Game.program` to [`roc-web-wasm`](../../examples/roc-web-wasm/platform.roc); [`web/build.sh`](web/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh).                                                                           |
+| `[platforms]` (targets)      | 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"` | [`stdio/main.roc`](stdio/main.roc) (`L12`) binds `Inspect.stdio(Game.program)`; [`stdio/build.sh`](stdio/build.sh) delegates to [`build-midway.sh`](../../scripts/build-midway.sh). `game/Game.roc` has 64 inline `expect` checks (`L883-1250`).                                                     |
+| `[platforms]` (capabilities) | `purity = "pure"`, `permissions = ["graph.get", "graph.query"]`                                                                                                                                                      | **Discrepancy flagged:** `wants = \|_m\| "{}"` (`game/Game.roc:810-811`) emits zero host subscriptions or requests, yet `app.toml:22-23` combines `purity = "pure"` with non-empty `permissions = ["graph.get", "graph.query"]` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)). |

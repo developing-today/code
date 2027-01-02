@@ -61,7 +61,7 @@ export async function inspectPackageFile(file) {
   const abiMatches = ROC_ABI_EXPORTS.filter((name) => exports.includes(name));
   let summary = `Valid WASM (${bytes.length.toLocaleString()} bytes) · ${exports.length} exports`;
   if (abiMatches.length >= 2) {
-    summary += ` · Roc/Web ABI (${abiMatches.join(", ")})`;
+    summary += ` · Web App ABI (${abiMatches.join(", ")})`;
   } else if (exports.length) {
     summary += ` (${exports.slice(0, 6).join(", ")}${exports.length > 6 ? "…" : ""})`;
   }

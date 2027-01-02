@@ -181,7 +181,7 @@ jobs:
               # Stage unified admin adapter secrets (CF, Atlas, Turso, ID Key Vault)
               # via Fleet OIDC without storing any GitHub secrets.
               adapter_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
-                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide&name=atlas.search-worker-gate-token&name=atlas.search-openchamber-client-token&name=turso.platform-api-token-atlas-search&name=turso.fleet-queue-rw-token&name=turso.atlas-rw-token&name=mcpx.id-key-vault-kek" || true)"
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide&name=atlas.search-worker-gate-token&name=atlas.search-openchamber-client-token&name=turso.platform-api-token-atlas-search&name=turso.fleet-queue-rw-token&name=turso.atlas-rw-token&name=mcpx.id-key-vault-kek&name=cloudflare.ai-router-token" || true)"
               fetched_adapter_names=()
               fetch_adapter() {
                 local var_name="$1"
@@ -203,7 +203,10 @@ jobs:
               fetch_adapter TURSO_FLEET_QUEUE_TOKEN_VALUE 'turso.fleet-queue-rw-token'
               fetch_adapter TURSO_ATLAS_RO_TOKEN_VALUE 'turso.atlas-rw-token'
               fetch_adapter ID_KEY_VAULT_KEK_VALUE 'mcpx.id-key-vault-kek'
-              echo "OIDC adapter secrets fetched: ${#fetched_adapter_names[@]}/7 (${fetched_adapter_names[*]:-none})"
+              # Optional (#37170): absent in the vault until staged; ai.*
+              # fails closed 503 without it, the release never breaks.
+              fetch_adapter AI_ROUTER_TOKEN_VALUE 'cloudflare.ai-router-token'
+              echo "OIDC adapter secrets fetched: ${#fetched_adapter_names[@]}/8 (${fetched_adapter_names[*]:-none})"
               unset adapter_json fetched_adapter_names
               unset oidc_response oidc_token val
             fi
@@ -218,6 +221,7 @@ jobs:
           export TURSO_ATLAS_RO_TOKEN_VALUE="${TURSO_ATLAS_RO_TOKEN_VALUE:-}"
           export TURSO_ORG_VALUE="dezren39"
           export ID_KEY_VAULT_KEK_VALUE="${ID_KEY_VAULT_KEK_VALUE:-}"
+          export AI_ROUTER_TOKEN_VALUE="${AI_ROUTER_TOKEN_VALUE:-}"
           export GIT_REPLICA_BASE_VALUE="https://git.security.cab"
           export LAUNCHPAD_ORIGIN_VALUE="https://id-launchpad.developing-today.workers.dev"
           if [[ -n "$FLEET_HOSTED_BASE_VALUE" ]]; then
@@ -268,6 +272,7 @@ jobs:
               TURSO_ATLAS_RO_TOKEN: process.env.TURSO_ATLAS_RO_TOKEN_VALUE,
               TURSO_ORG: process.env.TURSO_ORG_VALUE,
               ID_KEY_VAULT_KEK: process.env.ID_KEY_VAULT_KEK_VALUE,
+              AI_ROUTER_TOKEN: process.env.AI_ROUTER_TOKEN_VALUE,
               GIT_REPLICA_BASE: process.env.GIT_REPLICA_BASE_VALUE,
               LAUNCHPAD_ORIGIN: process.env.LAUNCHPAD_ORIGIN_VALUE,
             };

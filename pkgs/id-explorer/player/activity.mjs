@@ -99,6 +99,30 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
   };
 }
 
+// These hybrids have durable game state as well as a calculator answer.
+// Keep the legacy one-command envelope readable, but never discard a new
+// guest snapshot in order to reconstruct a result from a fresh random seed.
+const snapshotCalculators = new Set(["floor-pack","paint-plan","print-fit"]);
+const validCommand = value => typeof value === "string" && value.length <= 16384;
+export function encodeCalculatorActivity(id, command, readSnapshot) {
+  if (!validCommand(command)) throw invalid();
+  if (!snapshotCalculators.has(id)) return JSON.stringify([command]);
+  const snapshot = readSnapshot();
+  if (typeof snapshot !== "string" || !snapshot || snapshot.length > limit) throw invalid();
+  return JSON.stringify({snapshot,command});
+}
+export function decodeCalculatorActivity(id, state) {
+  const value = JSON.parse(state);
+  if (Array.isArray(value) && value.length === 1 && validCommand(value[0]))
+    return {command:value[0]};
+  if (snapshotCalculators.has(id) && value && typeof value === "object" &&
+      Object.keys(value).length === 2 && Object.hasOwn(value,"snapshot") &&
+      Object.hasOwn(value,"command") && validCommand(value.command) &&
+      typeof value.snapshot === "string" && value.snapshot && value.snapshot.length <= limit)
+    return {snapshot:value.snapshot,command:value.command};
+  throw invalid();
+}
+
 export function decodeActivity(text,meta,seatLimit) {
   if (typeof text!=="string" || text.length>limit) throw invalid();
   const d=JSON.parse(text);

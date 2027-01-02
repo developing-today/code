@@ -54,7 +54,7 @@ Start with [Study Cards in egui](https://github.com/developing-today/code/issues
 
 ### Earlier Roc ideas worth preserving
 
-The [original survey](roc.md) records several distinct ideas. The repository pin here is `nightly-2026-10-04-130536d`. None of the following upstream projects has a compatibility receipt for that pin in this comparison.
+The [original survey](roc.md) records several distinct ideas. The repository pin at the `e5257225` baseline was `nightly-2026-10-04-130536d` (current `main` pins `nightly-2026-12-31-c54e76d` in [`pkgs/id/nix/roc-version`](../../nix/roc-version)). None of the following upstream projects has a compatibility receipt for that pin in this comparison.
 
 - [Action-State GUI](https://lukewilliamboswell.github.io/roc-ray-experiment/) and the [ball physics example](https://lukewilliamboswell.github.io/roc-ray-ball-physics/) are historical Zig and raylib experiments. Recover the separation of frame input, state transition and drawing. Test a new [RocRay 0.14.0](https://github.com/lukewilliamboswell/roc-ray/releases/tag/0.14.0) viewer independently. Its 2D drawing path leaves collision and scene ownership to the app or another engine.
 - [roc-gui](https://github.com/lukewilliamboswell/roc-gui) experiments with a GPUI host. Reuse its idea of timing the UI representation boundary. Measure parsing and widget reconciliation separately from Roc evaluation. The [legacy list](https://github.com/lukewilliamboswell/roc-awesome/blob/main/LEGACY_ROC.md) places roc-iced on an older compiler path. A modern Rust Iced presenter can consume records directly.

@@ -70,9 +70,20 @@ in
         # so self.rev is exactly the commit the census compares against.
         system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
       }
+      {
+        # Drew requested unattended local graphical startup on AMD on
+        # 2027-01-02. This is only the local display-manager login;
+        # no SSH/PAM authentication, screen locking, or root login change.
+        services.displayManager.autoLogin = {
+          enable = true;
+          user = "user";
+        };
+      }
       # U3 (#14134): source the laptop CLI, Fleet brokers, and their
       # active user-service consumers from the root flake package.
       ../home/fleet-runtime.nix
+      # The owner paused automatic agent-work schedules, not service health.
+      ../home/agent-work-pause.nix
       {
         services.id-mail = {
           transport = "worker";

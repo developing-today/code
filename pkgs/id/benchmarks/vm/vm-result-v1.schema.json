@@ -248,6 +248,25 @@
         "strippedFieldCount": { "type": "integer", "minimum": 0 }
       }
     },
+    "hostSensors": {
+      "type": "object",
+      "required": ["cpuTempC", "batteryDischargeW", "thermalStatus"],
+      "additionalProperties": false,
+      "properties": {
+        "cpuTempC": {
+          "oneOf": [{ "type": "number", "minimum": -40, "maximum": 150 }, { "type": "null" }]
+        },
+        "batteryDischargeW": {
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
+        },
+        "thermalStatus": {
+          "oneOf": [
+            { "enum": ["none", "light", "moderate", "severe", "critical", "emergency", "shutdown"] },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
     "status": {
       "enum": ["ok", "budget-exceeded", "physical-pending", "unsupported-runtime", "quota-refused"]
     }

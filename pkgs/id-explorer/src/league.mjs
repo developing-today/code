@@ -17,26 +17,86 @@ import {
   DEFAULT_BOARD_ID,
   DEFAULT_ELO_RATING,
   DEFAULT_VERIFIED_TIERS,
+  KNOWN_VM_SYSTEM_IDS,
   MAX_ELO_RATING,
   MIN_ELO_RATING,
   VERIFICATION_TIERS,
+  aspectScaleBoardId,
+  buildGlobalProjection,
   computeEloUpdate,
   computeKda,
   computeWinRate,
+  difficultyBoardId,
   extractPrimaryScore,
   getBoardSpec,
   isPoolExcludedScope,
   isValidAppScope,
   isValidBoardId,
   listBoardSpecs,
+  normalizeGlobalScore,
   normalizeVerificationTier,
+  parseBoardDimensions,
   validateMetrics,
   verificationTierToLegacyTrust,
 } from "./board-specs.mjs";
+import { findWatchDescriptor } from "../platforms/vm-watch.mjs";
+import rocValidatorsManifest from "./roc-validators-manifest.json" with { type: "json" };
+
+const KNOWN_VM_SYSTEM_SET = new Set(KNOWN_VM_SYSTEM_IDS);
+
+function parseVmCartridgeScope(scope) {
+  if (typeof scope !== "string") return null;
+  const slash = scope.indexOf("/");
+  if (slash <= 0 || slash === scope.length - 1) return null;
+  const systemId = scope.slice(0, slash);
+  const slug = scope.slice(slash + 1);
+  if (!KNOWN_VM_SYSTEM_SET.has(systemId)) return null;
+  if (!slug || slug.includes("/")) return null;
+  const shaMatch = /^sha256-([0-9a-f]{64})$/i.exec(slug);
+  return {
+    systemId,
+    cartridgeId: scope,
+    cartridgeSha256: shaMatch ? shaMatch[1].toLowerCase() : undefined,
+  };
+}
+
+export function scopeHasVerifiedScorer(scope, env = null) {
+  if (typeof scope !== "string" || !scope) return false;
+  if (scope === "pacifism" || hasSoloBoard(scope)) return true;
+  if (env?.RUN_VALIDATORS && Object.hasOwn(env.RUN_VALIDATORS, scope)) return true;
+  const manifestApps = rocValidatorsManifest?.apps;
+  if (manifestApps && Object.hasOwn(manifestApps, scope) && manifestApps[scope]?.scoring === true) {
+    return true;
+  }
+  const vmScope = parseVmCartridgeScope(scope);
+  if (vmScope) {
+    const desc = findWatchDescriptor(vmScope);
+    if (desc && desc.matchTier !== "session-only" && desc.sessionOnly !== true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeDefaultIncludeSelfReported(scope, env = null) {
+  if (typeof scope !== "string" || !scope || isPoolExcluded(scope)) return false;
+  if (!parseVmCartridgeScope(scope)) return false;
+  return !scopeHasVerifiedScorer(scope, env);
+}
+
 export function isPoolExcluded(value, opts = { failClosedPercent: true }) {
   return isBasePoolExcluded(value, opts) || isPoolExcludedScope(value, opts);
 }
-export { POOL_EXCLUDED_IDS, VERIFICATION_TIERS, DEFAULT_VERIFIED_TIERS };
+export {
+  POOL_EXCLUDED_IDS,
+  VERIFICATION_TIERS,
+  DEFAULT_VERIFIED_TIERS,
+  aspectScaleBoardId,
+  buildGlobalProjection,
+  difficultyBoardId,
+  normalizeGlobalScore,
+  parseBoardDimensions,
+};
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const jsonHeaders = { ...headers, "content-type": "application/json" };
@@ -72,8 +132,12 @@ function boardCacheKey(opts, env, release) {
     keyPart(opts.cohort),
     keyPart(opts.ruleset),
     keyPart(opts.trustFilter),
+    keyPart(opts.trustParam ?? null),
+    keyPart(opts.trustProvided === true),
     keyPart(opts.verificationTier),
     keyPart(opts.includeSelfReported),
+    keyPart(opts.includeSelfReportedProvided === true),
+    keyPart(computeDefaultIncludeSelfReported(opts.scope, env)),
     keyPart(opts.includeOffline),
     keyPart(opts.mode),
     keyPart(opts.windowed),
@@ -84,6 +148,7 @@ function boardCacheKey(opts, env, release) {
     keyPart(opts.limit),
     keyPart(opts.offset),
     keyPart(opts.aroundViewer),
+    keyPart(opts.history),
     keyPart(env?.RUN_ISSUER ?? null),
     keyPart(release?.buildSha256 ?? null),
     keyPart(release?.validatorSha256 ?? null),
@@ -133,7 +198,7 @@ const TRUST_FILTERS = new Set([
   ...DEFAULT_VERIFIED_TIERS,
 ]);
 const FILTERS = new Set(["global", "friends", "mine"]);
-const MODES = new Set(["continuous", "next_tick"]);
+const MODES = new Set(["continuous", "next_tick", "global"]);
 const FORBIDDEN_SCORE_KEYS = new Set([
   "trust",
   "replayed",
@@ -503,6 +568,7 @@ function poolResponse(method, rawTarget) {
       scope,
       disabled: true,
       reason: "pool_has_no_score",
+      defaultIncludeSelfReported: false,
       rows: [],
       selfReportedRows: [],
       stepAssistedRows: [],
@@ -917,6 +983,7 @@ function parseGeneralizedParams(params) {
     "cursor",
     "aroundViewer",
     "ruleset",
+    "history",
   ]);
   for (const key of params.keys()) {
     check(allowed.has(key) && params.getAll(key).length === 1, "Unexpected league parameters.");
@@ -936,8 +1003,10 @@ function parseGeneralizedParams(params) {
   const filter = params.get("filter") ?? "global";
   check(FILTERS.has(filter), "Invalid filter.");
   const includeOffline = parseBoolParam(params.get("includeOffline"), false, "Invalid includeOffline parameter.");
+  const includeSelfReportedProvided = params.has("includeSelfReported");
   const includeSelfReported = parseBoolParam(params.get("includeSelfReported"), false, "Invalid includeSelfReported parameter.");
   const aroundViewer = parseBoolParam(params.get("aroundViewer"), false, "Invalid aroundViewer parameter.");
+  const history = parseBoolParam(params.get("history"), false, "Invalid history parameter.");
   const defaultLimit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
   const limitRaw = params.get("limit");
   let limit = defaultLimit;
@@ -957,6 +1026,7 @@ function parseGeneralizedParams(params) {
   const offset = parsedCursor ?? parsedOffset ?? 0;
   const modeParam = params.get("mode");
   if (modeParam != null) check(MODES.has(modeParam), "Invalid mode.");
+  const trustProvided = params.has("trust");
   const trustParam = params.get("trust");
   if (trustParam != null) check(TRUST_FILTERS.has(trustParam), "Invalid trust filter.");
   const verificationTierParam = params.get("verificationTier");
@@ -1024,13 +1094,17 @@ function parseGeneralizedParams(params) {
     filter,
     includeOffline,
     includeSelfReported,
+    includeSelfReportedProvided,
     verificationTier: verificationTierParam,
     mode,
     modeParam,
     trustFilter,
+    trustParam,
+    trustProvided,
     limit,
     offset,
     aroundViewer,
+    history,
   };
 }
 
@@ -1145,10 +1219,10 @@ const PROOF_FIELDS = [
   "system_id",
   "cartridge_sha256",
 ];
-function sameProof(entry, issuer, row, release) {
+function sameProof(entry, issuer, row, release, catalogSha256) {
   if (entry.issuer !== issuer || !Object.is(entry.score, row.score) ||
       entry.releaseBuild !== release?.buildSha256 || entry.releaseValidator !== release?.validatorSha256 ||
-      entry.hasRelease !== Boolean(release)) return false;
+      entry.hasRelease !== Boolean(release) || entry.catalogSha256 !== catalogSha256) return false;
   for (const field of PROOF_FIELDS) if (entry[field] !== row[field]) return false;
   return true;
 }
@@ -1156,9 +1230,13 @@ async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
   const release = env.RUN_VALIDATORS?.[row.app_id];
+  const catalogSha256 =
+    env.ROC_CATALOG_SHA256 && Object.hasOwn(env.ROC_CATALOG_SHA256, row.app_id)
+      ? env.ROC_CATALOG_SHA256[row.app_id]
+      : undefined;
   let cache = verifiedProofs.get(env);
   const hit = cache?.get(row.run_id);
-  if (hit && sameProof(hit, env.RUN_ISSUER, row, release)) {
+  if (hit && sameProof(hit, env.RUN_ISSUER, row, release, catalogSha256)) {
     cache.delete(row.run_id);
     cache.set(row.run_id, hit);
     return hit.value;
@@ -1192,17 +1270,29 @@ async function officialProof(row, env) {
           claims.buildSha256 === claims.coreWasmSha256)) &&
       (!row.cartridge_sha256 || claims.cartridgeSha256 === row.cartridge_sha256) &&
       (!row.system_id || claims.systemId === row.system_id);
+    const manifestApps = rocValidatorsManifest?.apps;
+    const isManifestRocReceipt =
+      !release &&
+      claims.abi === "id.roc-web-wasm/v1" &&
+      claims.verificationTier === "verified_roc" &&
+      typeof claims.appId === "string" &&
+      claims.validatorId === `roc-manifest:${claims.appId}` &&
+      typeof claims.buildSha256 === "string" &&
+      /^[a-f0-9]{64}$/.test(claims.buildSha256) &&
+      claims.validatorSha256 === claims.buildSha256 &&
+      Boolean(manifestApps && Object.hasOwn(manifestApps, claims.appId) && manifestApps[claims.appId]?.scoring === true) &&
+      (catalogSha256 === undefined || claims.buildSha256 === catalogSha256);
     const expectedTier = VERIFIED_TIER_SET.has(claims.verificationTier)
       ? claims.verificationTier
       : (isVmReceipt ? "verified_replay" : "verified_roc");
     if (row.verification_tier && row.verification_tier !== expectedTier) return null;
-    if (!installed && !isVmReceipt && !await historicalBuild(env, claims)) return null;
+    if (!installed && !isVmReceipt && !isManifestRocReceipt && !await historicalBuild(env, claims)) return null;
     const value = { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
     if (!cache) verifiedProofs.set(env, cache = new Map());
     cache.delete(row.run_id);
     if (cache.size >= PROOF_CACHE_MAX) cache.delete(cache.keys().next().value);
     const entry = { issuer: env.RUN_ISSUER, score: row.score, hasRelease: Boolean(release),
-      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, value };
+      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, catalogSha256, value };
     for (const field of PROOF_FIELDS) entry[field] = row[field];
     cache.set(row.run_id, entry);
     return value;
@@ -1716,6 +1806,7 @@ async function privateStandings(query, host, env, viewer, opts, id, target) {
   enrichIdentity(query, [rows, viewerWindow, mine ? [mine] : []]);
   return {
     format: "id.leaderboard/v1", board: id, scope, cohort, filter, includeOffline, trustFilter, mode, viewer,
+    defaultIncludeSelfReported: false,
     disabled: false, sources: { competition: true, runsPublic: false, entries: false, legacy: false },
     totalPlayers, offset, hasMore, nextCursor: hasMore ? String(offset + rows.length) : null,
     viewerRank: mine ? { rank: mine.rank, totalPlayers, score: mine.score, runId: mine.runId,
@@ -1915,11 +2006,19 @@ async function generalizedStandings(query, env, viewer, opts) {
   const { scope, boardId, cohort, filter, includeOffline, includeSelfReported, trustFilter, verificationTier, mode, ruleset } = opts;
   const limit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
   const hasRunsTable = await d1TableExists(env?.GRAPH, "runs_public");
+  const defaultIncludeSelfReported = computeDefaultIncludeSelfReported(scope, env);
+  const autoShowSelfReported =
+    defaultIncludeSelfReported &&
+    !opts.includeSelfReportedProvided &&
+    verificationTier == null &&
+    (opts.trustParam == null || opts.trustParam === "verified_tier") &&
+    mode !== "next_tick";
   const tierRestrictsToVerifiedEarly =
     verificationTier === "verified_tier" ||
     (typeof verificationTier === "string" && VERIFIED_TIER_SET.has(verificationTier));
   const showSelfReportedEarly =
     includeSelfReported === true ||
+    autoShowSelfReported ||
     trustFilter === "self_reported" ||
     verificationTier === "self_reported" ||
     (trustFilter === "all" && !tierRestrictsToVerifiedEarly);
@@ -2591,9 +2690,12 @@ async function generalizedStandings(query, env, viewer, opts) {
   const hasMore = offset + rows.length < totalPlayers;
   const nextCursor = hasMore ? String(offset + rows.length) : null;
 
-  // Option 4 strict default hiding: never leak self-reported rows unless explicitly requested.
+  // Option 4 strict default hiding: never leak self-reported rows unless explicitly requested,
+  // except on unconfigured VM ROMs without a verified scorer (Option 3 default-unhide exception),
+  // where selfReportedRows remain strictly segregated from verified rows[].
   const showSelfReported =
     includeSelfReported === true ||
+    autoShowSelfReported ||
     trustFilter === "self_reported" ||
     verificationTier === "self_reported" ||
     (trustFilter === "all" && !tierRestrictsToVerified);
@@ -2653,6 +2755,7 @@ async function generalizedStandings(query, env, viewer, opts) {
     boards,
     verificationTiers: VERIFICATION_TIERS,
     selfReportedAvailable: true,
+    defaultIncludeSelfReported: Boolean(defaultIncludeSelfReported),
     cohort,
     ...(ruleset === null ? {} : { ruleset }),
     filter,
@@ -3463,6 +3566,16 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
       }
+      if (opts.history) {
+        check(!write, "Leaderboard histories are read-only.", 405);
+        const historyBody = buildLeaderboardHistory(query, opts);
+        return Response.json(historyBody, { headers });
+      }
+      if (!host && (opts.boardId === "global" || opts.mode === "global")) {
+        check(!write, "Global projection is read-only.", 405);
+        const globalBody = buildGlobalBoardResponse(query, viewer, opts);
+        return Response.json(globalBody, { headers });
+      }
       if (host) {
         try {
           const standings = () => privateStandings(query, host, env, viewer, opts, boardId);
@@ -3482,7 +3595,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         } catch (error) {
           if (!committed) throw error;
           return Response.json({ format: "id.leaderboard/v1", ok: true, standingsUnavailable: true,
-            board: boardId, scope: opts.scope, rows: [], viewerRank: null }, { headers });
+            board: boardId, scope: opts.scope, defaultIncludeSelfReported: false, rows: [], viewerRank: null }, { headers });
         }
       }
       if (committed) {
@@ -3504,6 +3617,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
               boardId: opts.boardId,
               verificationTiers: VERIFICATION_TIERS,
               selfReportedAvailable: true,
+              defaultIncludeSelfReported: Boolean(computeDefaultIncludeSelfReported(opts.scope, env)),
               cohort: opts.cohort,
               filter: opts.filter,
               includeOffline: opts.includeOffline,
@@ -3582,3 +3696,248 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     return Response.json({ error: "Rankings temporarily unavailable." }, { status: 503, headers });
   }
 }
+
+/**
+ * Projects `league_board_entries` across `main`, `diff:*`, and `aspect:*:scale:*`
+ * boards for a given `scope` into a single comparable global ranking using
+ * `buildGlobalProjection()`. Separate per-difficulty and per-aspect/scale boards
+ * remain independently queryable via their exact `board_id`.
+ */
+export function projectGlobalBoardEntries(query, scope, options = {}) {
+  if (!scope || !isValidAppScope(scope) || isPoolExcluded(scope)) return [];
+  if (typeof query !== "function" || !tableExists(query, "league_board_entries")) return [];
+  const rows = query(
+    `SELECT id, scope, board_id, cohort, score, metric, sort_direction, metrics_json, trust,
+            verification_tier, next_tick_assisted, adjusted, offline, run_id, updated_at
+     FROM league_board_entries
+     WHERE scope = ?`,
+    scope,
+  );
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const specsByBoardId = new Map();
+  for (const spec of listBoardSpecs(scope)) {
+    specsByBoardId.set(spec.boardId, spec);
+  }
+  if (options?.specsByBoardId instanceof Map) {
+    for (const [k, v] of options.specsByBoardId.entries()) specsByBoardId.set(k, v);
+  } else if (options?.specsByBoardId && typeof options.specsByBoardId === "object") {
+    for (const [k, v] of Object.entries(options.specsByBoardId)) specsByBoardId.set(k, v);
+  }
+  const filtered = rows
+    .filter((r) => options?.includeOffline === true || !r.offline)
+    .filter((r) => options?.includeSelfReported === true || normalizeVerificationTier(r.verification_tier, r.trust) !== "self_reported")
+    .filter((r) => {
+      if (!options?.difficulty) return true;
+      const dims = parseBoardDimensions(r.board_id);
+      return dims.difficulty === String(options.difficulty).toLowerCase();
+    })
+    .filter((r) => {
+      if (!options?.aspect && !options?.scale) return true;
+      const dims = parseBoardDimensions(r.board_id);
+      if (options?.aspect && dims.aspect !== String(options.aspect).toLowerCase().replace(/:/g, "x")) return false;
+      if (options?.scale && dims.scale !== String(options.scale).toLowerCase()) return false;
+      return true;
+    })
+    .map((r) => ({
+      playerId: r.id,
+      scope: r.scope,
+      boardId: r.board_id,
+      cohort: r.cohort,
+      score: r.score,
+      metric: r.metric,
+      sortDirection: r.sort_direction,
+      trust: r.trust,
+      verificationTier: r.verification_tier,
+      runId: r.run_id,
+      updatedAt: r.updated_at,
+    }));
+  const mainSpec = specsByBoardId.get(DEFAULT_BOARD_ID) ?? getBoardSpec(scope, DEFAULT_BOARD_ID);
+  return buildGlobalProjection(filtered, specsByBoardId, {
+    direction: options?.direction ?? mainSpec?.direction ?? "desc",
+    dedupeByPlayer: options?.dedupeByPlayer !== false,
+  });
+}
+
+function isoWeekPeriod(tsMs) {
+  const ms = Number(tsMs);
+  if (!Number.isFinite(ms) || ms <= 0) return "unknown";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "unknown";
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+function loadDisplayProfilesMap(query, playerIds) {
+  const map = new Map();
+  if (!Array.isArray(playerIds) || playerIds.length === 0) return map;
+  if (!tableExists(query, "display_profiles")) return map;
+  const unique = [...new Set(playerIds.filter((id) => typeof id === "string" && id))];
+  if (!unique.length) return map;
+  const placeholders = unique.map(() => "?").join(",");
+  for (const row of query(`SELECT id, alias, hue FROM display_profiles WHERE id IN (${placeholders})`, ...unique)) {
+    map.set(row.id, { alias: row.alias || "", hue: row.hue ?? null });
+  }
+  return map;
+}
+
+function buildGlobalBoardResponse(query, viewer, opts) {
+  const projected = projectGlobalBoardEntries(query, opts.scope, {
+    includeOffline: opts.includeOffline,
+    includeSelfReported: opts.includeSelfReported,
+  });
+  const profiles = loadDisplayProfilesMap(query, projected.map((r) => r.playerId));
+  const allRows = projected.map((r) => {
+    const prof = profiles.get(r.playerId);
+    return {
+      rank: r.rank,
+      id: r.playerId,
+      playerId: r.playerId,
+      alias: prof?.alias ?? "",
+      hue: prof?.hue ?? null,
+      score: r.globalScore,
+      rawScore: r.rawScore,
+      globalScore: r.globalScore,
+      scoreMultiplier: r.scoreMultiplier,
+      sourceBoardId: r.sourceBoardId,
+      scoringMode: r.scoringMode,
+      difficulty: r.difficulty,
+      aspect: r.aspect,
+      scale: r.scale,
+      cohort: r.cohort,
+      trust: r.trust,
+      verificationTier: r.verificationTier,
+      runId: r.runId,
+      updatedAt: r.updatedAt,
+    };
+  });
+  const sliced = allRows.slice(opts.offset, opts.offset + opts.limit);
+  const hasMore = opts.offset + opts.limit < allRows.length;
+  return {
+    format: "id.leaderboard/v1",
+    scope: opts.scope,
+    boardId: "global",
+    mode: "global",
+    cohort: opts.cohort,
+    filter: opts.filter,
+    includeOffline: opts.includeOffline,
+    includeSelfReported: opts.includeSelfReported,
+    trustFilter: opts.trustFilter,
+    viewer,
+    totalPlayers: allRows.length,
+    offset: opts.offset,
+    hasMore,
+    nextCursor: hasMore ? String(opts.offset + opts.limit) : null,
+    viewerRank: viewer ? (allRows.find((r) => r.playerId === viewer)?.rank ?? null) : null,
+    rows: sliced,
+  };
+}
+
+function buildLeaderboardHistory(query, opts) {
+  const rawRows = [];
+  if (tableExists(query, "league_board_entries")) {
+    const boardFilter = opts.boardIdProvided && opts.boardId !== "global";
+    const rows = boardFilter
+      ? query(
+        `SELECT id, board_id, score, sort_direction, trust, verification_tier, offline, updated_at
+         FROM league_board_entries
+         WHERE scope = ? AND board_id = ?`,
+        opts.scope,
+        opts.boardId,
+      )
+      : query(
+        `SELECT id, board_id, score, sort_direction, trust, verification_tier, offline, updated_at
+         FROM league_board_entries
+         WHERE scope = ?`,
+        opts.scope,
+      );
+    for (const r of rows) {
+      if (!opts.includeOffline && r.offline) continue;
+      if (!opts.includeSelfReported && normalizeVerificationTier(r.verification_tier, r.trust) === "self_reported") continue;
+      rawRows.push({
+        playerId: r.id,
+        boardId: r.board_id,
+        score: Number(r.score ?? 0),
+        direction: r.sort_direction === "asc" ? "asc" : "desc",
+        updatedAt: Number(r.updated_at ?? 0),
+      });
+    }
+  }
+  if (rawRows.length === 0 && tableExists(query, "league_entries")) {
+    const rows = query(
+      `SELECT id, score, trust, offline, updated_at
+       FROM league_entries
+       WHERE scope = ?`,
+      opts.scope,
+    );
+    for (const r of rows) {
+      if (!opts.includeOffline && r.offline) continue;
+      if (!opts.includeSelfReported && normalizeVerificationTier(null, r.trust) === "self_reported") continue;
+      rawRows.push({
+        playerId: r.id,
+        boardId: DEFAULT_BOARD_ID,
+        score: Number(r.score ?? 0),
+        direction: "desc",
+        updatedAt: Number(r.updated_at ?? 0),
+      });
+    }
+  }
+
+  const profiles = loadDisplayProfilesMap(query, rawRows.map((r) => r.playerId));
+  const byPeriod = new Map();
+  for (const row of rawRows) {
+    const period = isoWeekPeriod(row.updatedAt);
+    if (!byPeriod.has(period)) byPeriod.set(period, []);
+    byPeriod.get(period).push(row);
+  }
+  const sortedPeriodIds = [...byPeriod.keys()].sort();
+  const prevRanks = new Map();
+  const periodsAsc = [];
+  for (const periodId of sortedPeriodIds) {
+    const entries = byPeriod.get(periodId);
+    const direction = entries[0]?.direction === "asc" ? "asc" : "desc";
+    const bestByPlayer = new Map();
+    for (const e of entries) {
+      const prev = bestByPlayer.get(e.playerId);
+      const isBetter = !prev || (direction === "asc" ? e.score < prev.score : e.score > prev.score);
+      if (isBetter) bestByPlayer.set(e.playerId, e);
+    }
+    const ranked = [...bestByPlayer.values()]
+      .sort((a, b) => (direction === "asc" ? a.score - b.score : b.score - a.score) || a.updatedAt - b.updatedAt)
+      .slice(0, 25)
+      .map((e, idx) => {
+        const rank = idx + 1;
+        const previousRank = prevRanks.get(e.playerId) ?? null;
+        const rankDelta = previousRank === null ? null : previousRank - rank;
+        const prof = profiles.get(e.playerId);
+        return {
+          rank,
+          previousRank,
+          rankDelta,
+          playerId: e.playerId,
+          alias: prof?.alias ?? "",
+          score: e.score,
+          boardId: e.boardId,
+          updatedAt: e.updatedAt,
+        };
+      });
+    for (const item of ranked) prevRanks.set(item.playerId, item.rank);
+    periodsAsc.push({
+      period: periodId,
+      totalEntries: entries.length,
+      totalPlayers: bestByPlayer.size,
+      rows: ranked,
+    });
+  }
+  return {
+    format: "id.leaderboard-history/v1",
+    scope: opts.scope,
+    boardId: opts.boardId,
+    periods: periodsAsc.reverse(),
+  };
+}
+
+

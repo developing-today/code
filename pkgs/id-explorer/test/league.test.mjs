@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { catalogDb } from "./catalog-db.mjs";
-import { leagueResponse } from "../src/league.mjs";
+import { leagueResponse, scopeHasVerifiedScorer } from "../src/league.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 const origin = "https://id.test";
@@ -253,4 +253,145 @@ test("oracle: action profile allows omitted avatar and name using real profile o
   assert.equal(fromProfile.profile.name, "RealAlias");
   assert.match(fromProfile.profile.avatar, /^p2:/);
 });
+
+test("oracle (Finding #11): scopeHasVerifiedScorer distinguishes native Roc, manifest scoring:true, configured RAM-watch, utilities, and unconfigured ROMs", () => {
+  assert.equal(scopeHasVerifiedScorer("asteroids"), true);
+  assert.equal(scopeHasVerifiedScorer("pacifism"), true);
+  assert.equal(scopeHasVerifiedScorer("abyss-ledger"), true, "manifest-only scoring:true Roc app has verified scorer");
+  assert.equal(scopeHasVerifiedScorer("wasm4/counter-save"), true, "configured RAM-watch cartridge has verified scorer");
+  assert.equal(scopeHasVerifiedScorer("zmachine/zork1"), true, "configured zmachine RAM-watch cartridge has verified scorer");
+  assert.equal(scopeHasVerifiedScorer("zzt/beacon-hall"), true, "auto-matched ZZT pattern has verified scorer");
+  assert.equal(
+    scopeHasVerifiedScorer("custom-env-game", { RUN_VALIDATORS: { "custom-env-game": {} } }),
+    true,
+    "env.RUN_VALIDATORS entry has verified scorer",
+  );
+  assert.equal(scopeHasVerifiedScorer("custom-env-game"), false);
+  assert.equal(scopeHasVerifiedScorer("bill-split"), false, "non-scoring utility has no verified scorer");
+  assert.equal(scopeHasVerifiedScorer("nes/sha256-ffffffffffffffffffffffffffffffff"), false);
+  assert.equal(scopeHasVerifiedScorer(`gba/sha256-${"e".repeat(64)}`), false);
+  assert.equal(scopeHasVerifiedScorer("nes/unconfigured-homebrew-demo"), false);
+});
+
+test("oracle (Finding #11): Option 3 default-unhide exception applies only to unconfigured ROMs, stays segregated from rows[], honors explicit opt-out/trust filters, and isolates board cache", async t => {
+  const ask = local(t);
+  const p1 = actor(101);
+  const submitSelf = (scope, score) =>
+    ask(p1, { op: "submit_self_reported", boardId: "main", score }, `scope=${encodeURIComponent(scope)}`);
+
+  // 1. Unconfigured new ROMs (NES & GBA `sha256-...` scopes)
+  const nesRom = "nes/sha256-ffffffffffffffffffffffffffffffff";
+  const gbaRom = "gba/sha256-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  await submitSelf(nesRom, 4200);
+  await submitSelf(gbaRom, 7777);
+
+  // Anonymous global GET populates the 5s board cache with default auto-unhide enabled.
+  const nesDefault = await ask(null, undefined, `scope=${encodeURIComponent(nesRom)}`);
+  assert.equal(nesDefault.defaultIncludeSelfReported, true);
+  assert.deepEqual(nesDefault.rows, [], "self-reported entries must never mix into verified rows[]");
+  assert.equal(nesDefault.selfReportedRows.length, 1);
+  assert.equal(nesDefault.selfReportedRows[0].score, 4200);
+  assert.equal(nesDefault.selfReportedRows[0].verificationTier, "self_reported");
+
+  // Cache isolation: explicit includeSelfReported=0 immediately after default GET must NOT hit default cache!
+  const nesOptOut = await ask(null, undefined, `scope=${encodeURIComponent(nesRom)}&includeSelfReported=0`);
+  assert.equal(nesOptOut.defaultIncludeSelfReported, true);
+  assert.deepEqual(nesOptOut.rows, []);
+  assert.deepEqual(nesOptOut.selfReportedRows, [], "explicit includeSelfReported=0 must suppress selfReportedRows");
+
+  // Frontend initial query (`trust=verified_tier` without `includeSelfReported`) must still auto-unhide.
+  const nesVerifiedTier = await ask(null, undefined, `scope=${encodeURIComponent(nesRom)}&trust=verified_tier`);
+  assert.equal(nesVerifiedTier.defaultIncludeSelfReported, true);
+  assert.deepEqual(nesVerifiedTier.rows, []);
+  assert.equal(nesVerifiedTier.selfReportedRows.length, 1);
+  assert.equal(nesVerifiedTier.selfReportedRows[0].score, 4200);
+
+  // Explicit opt-out combined with trust=verified_tier must suppress selfReportedRows.
+  const nesVerifiedTierOptOut = await ask(
+    null,
+    undefined,
+    `scope=${encodeURIComponent(nesRom)}&trust=verified_tier&includeSelfReported=0`,
+  );
+  assert.equal(nesVerifiedTierOptOut.defaultIncludeSelfReported, true);
+  assert.deepEqual(nesVerifiedTierOptOut.selfReportedRows, []);
+
+  // Restrictive trust filters & verificationTier filters must suppress selfReportedRows.
+  for (const extra of ["trust=audited", "trust=verified", "trust=verified_replay", "trust=step_assisted", "trust=offline", "verificationTier=verified_replay"]) {
+    const res = await ask(null, undefined, `scope=${encodeURIComponent(nesRom)}&${extra}`);
+    assert.equal(res.defaultIncludeSelfReported, true, `${extra} preserves scope defaultIncludeSelfReported=true`);
+    assert.deepEqual(res.rows, [], `${extra} keeps rows[] empty`);
+    assert.deepEqual(res.selfReportedRows, [], `${extra} must suppress auto-unhidden selfReportedRows`);
+  }
+
+  // Re-reading default GET after opt-out/restrictive reads must still return auto-unhidden selfReportedRows (no cache poisoning).
+  const nesDefaultAgain = await ask(null, undefined, `scope=${encodeURIComponent(nesRom)}`);
+  assert.equal(nesDefaultAgain.defaultIncludeSelfReported, true);
+  assert.deepEqual(nesDefaultAgain.rows, []);
+  assert.equal(nesDefaultAgain.selfReportedRows.length, 1);
+  assert.equal(nesDefaultAgain.selfReportedRows[0].score, 4200);
+
+  // GBA unconfigured ROM also defaults to auto-unhide and honors opt-out.
+  const gbaDefault = await ask(null, undefined, `scope=${encodeURIComponent(gbaRom)}`);
+  assert.equal(gbaDefault.defaultIncludeSelfReported, true);
+  assert.deepEqual(gbaDefault.rows, []);
+  assert.equal(gbaDefault.selfReportedRows.length, 1);
+  assert.equal(gbaDefault.selfReportedRows[0].score, 7777);
+  const gbaOptOut = await ask(null, undefined, `scope=${encodeURIComponent(gbaRom)}&includeSelfReported=0`);
+  assert.deepEqual(gbaOptOut.selfReportedRows, []);
+
+  // 2. Configured RAM-watch cartridge (`wasm4/counter-save`) stays hidden by default, inspectable with includeSelfReported=1.
+  await submitSelf("wasm4/counter-save", 321);
+  const watchDefault = await ask(null, undefined, `scope=${encodeURIComponent("wasm4/counter-save")}`);
+  assert.equal(watchDefault.defaultIncludeSelfReported, false);
+  assert.deepEqual(watchDefault.rows, []);
+  assert.deepEqual(watchDefault.selfReportedRows, []);
+  const watchInspect = await ask(null, undefined, `scope=${encodeURIComponent("wasm4/counter-save")}&includeSelfReported=1`);
+  assert.equal(watchInspect.defaultIncludeSelfReported, false);
+  assert.deepEqual(watchInspect.rows, []);
+  assert.equal(watchInspect.selfReportedRows.length, 1);
+  assert.equal(watchInspect.selfReportedRows[0].score, 321);
+
+  // 3. Native verified Roc apps (`asteroids` & manifest-only `abyss-ledger`) stay hidden by default, inspectable on demand.
+  for (const [scope, score] of [["asteroids", 9001], ["abyss-ledger", 555]]) {
+    await submitSelf(scope, score);
+    const defRes = await ask(null, undefined, `scope=${encodeURIComponent(scope)}`);
+    assert.equal(defRes.defaultIncludeSelfReported, false, `${scope} must have defaultIncludeSelfReported=false`);
+    assert.deepEqual(defRes.rows, []);
+    assert.deepEqual(defRes.selfReportedRows, [], `${scope} must hide selfReportedRows by default`);
+
+    const optRes = await ask(null, undefined, `scope=${encodeURIComponent(scope)}&includeSelfReported=1`);
+    assert.equal(optRes.defaultIncludeSelfReported, false);
+    assert.deepEqual(optRes.rows, []);
+    assert.equal(optRes.selfReportedRows.length, 1);
+    assert.equal(optRes.selfReportedRows[0].score, score);
+  }
+
+  // 4. Non-scoring utility (`bill-split`) stays hidden by default, inspectable with includeSelfReported=1.
+  await submitSelf("bill-split", 100);
+  const utilDefault = await ask(null, undefined, "scope=bill-split");
+  assert.equal(utilDefault.defaultIncludeSelfReported, false);
+  assert.deepEqual(utilDefault.rows, []);
+  assert.deepEqual(utilDefault.selfReportedRows, []);
+
+  const utilInspect = await ask(null, undefined, "scope=bill-split&includeSelfReported=1");
+  assert.equal(utilInspect.defaultIncludeSelfReported, false);
+  assert.deepEqual(utilInspect.rows, []);
+  assert.equal(utilInspect.selfReportedRows.length, 1);
+  assert.equal(utilInspect.selfReportedRows[0].score, 100);
+
+  // 5. Pool-excluded scopes fail closed with strict boolean defaultIncludeSelfReported: false and empty selfReportedRows.
+  for (const rawScope of ["pool", "super-backroom-pool", "nes/pool", "wasm4/super-backroom-pool", "nes/p%6f%6fl"]) {
+    for (const extra of ["", "&includeSelfReported=1"]) {
+      const poolRes = await ask(null, undefined, `scope=${rawScope}${extra}`);
+      assert.equal(poolRes.format, "id.leaderboard/v1", `${rawScope}${extra} format`);
+      assert.equal(poolRes.disabled, true, `${rawScope}${extra} disabled`);
+      assert.equal(poolRes.reason, "pool_has_no_score", `${rawScope}${extra} reason`);
+      assert.strictEqual(poolRes.defaultIncludeSelfReported, false, `${rawScope}${extra} defaultIncludeSelfReported`);
+      assert.deepEqual(poolRes.rows, [], `${rawScope}${extra} rows`);
+      assert.deepEqual(poolRes.selfReportedRows, [], `${rawScope}${extra} selfReportedRows`);
+    }
+  }
+});
+
+
 

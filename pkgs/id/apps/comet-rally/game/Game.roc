@@ -5,6 +5,8 @@ import lib.RocText
 import json.JsonText
 import midway.Record
 import midway.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Three ghost racers run the same six sectors. Every intermediate
 # cell counts even at boost speed. Cars can pass through each other.
@@ -15,12 +17,13 @@ Model : {
     turns : U64, phase : Str, path : Str,
     attempts : List(Overlay.Attempt), inspect : Str, paused : Bool, notice : Str,
     hints : U64, debt : U64, quit : Bool,
+    endless_mode : Bool, wave : U64, carried_score : U64,
+    refused_caps : List(Str),
 }
 
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -38,10 +41,17 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m| {
-    ms = if m.difficulty == 1 { 720 } else if m.difficulty == 3 { 420 } else { 540 }
-    RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+beat_ms : Model -> U64
+beat_ms = |m| {
+    base = if m.difficulty == 1 { 720 } else if m.difficulty == 3 { 420 } else { 540 }
+    drop = if m.endless_mode and m.wave > 1 { (m.wave - 1) * 35 } else { 0 }
+    if drop + 240 >= base { 240 } else { base - drop }
 }
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, beat_ms(m))
 
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
@@ -106,8 +116,38 @@ hint_text = |m| {
     }
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = alias(normalize(raw))
     # The host beat payload is matched raw first, so normalising text
     # commands can never mangle its exact JSON spelling. A stray beat
@@ -120,6 +160,9 @@ update = |m, _pid, raw| {
         }
     }
     else if key == "reset" { { ..init(m.seed), difficulty: m.difficulty, debt: m.debt } }
+    else if Cohort.is_endless_cmd(raw) {
+        { ..m, endless_mode: Bool.True, notice: "Endless rally active: clearing a track launches the next faster stage preserving score!" }
+    }
     else if key == "next" {
         if m.phase != "in_progress" {
             # Win escalates, loss (incl. quit) eases: Next is never a
@@ -180,6 +223,21 @@ update = |m, _pid, raw| {
             { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
         } else {
             { ..m, notice: "ERROR: Skill is locked once the race starts: [Retry] or [Reset], then [Skill] before moving. Nothing changed." }
+        }
+    }
+    else if key == "draft" {
+        if draft_bonus_power(m) > 0 {
+            boosted_power = if m.driver.power < 3 { m.driver.power + 1 } else { 3 }
+            step({ ..m, driver: { ..m.driver, power: boosted_power }, notice: "Slipstream draft! +1 turbo charge." }, "w")
+        } else {
+            { ..m, notice: "No rival directly ahead (1-3 rows in your lane) to draft." }
+        }
+    }
+    else if key == "drift" or key == "oversteer" {
+        if off_track_drag(m.driver.lane, if m.driver.lane == 0 { "a" } else { "d" }) {
+            { ..step(m, "s"), notice: "Off-track gravel oversteer! Speed scrubbed on outer shoulder." }
+        } else {
+            step(m, if m.driver.lane < 2 { "d" } else { "a" })
         }
     }
     else if key == "a" or key == "d" or key == "w" or key == "s" or key == "x" or key == "q" or key == "e" {
@@ -333,7 +391,10 @@ retry_run = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m)), m.endless_mode, m.wave)
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     points = score(m).to_str()
     paused_json = if m.paused { "true" } else { "false" }
     summary = "Comet Rally ${m.phase} on ${level(m)}, ${points} points, grade ${grade(m)}"
@@ -419,6 +480,8 @@ init = |seed| {
     turns: 0, phase: "in_progress", path: "",
     attempts: [], inspect: "", paused: Bool.False, notice: "",
     hints: 0, debt: 0, quit: Bool.False,
+    endless_mode: Bool.False, wave: 1, carried_score: 0,
+    refused_caps: [],
 }
 
 gate : U64, U64 -> U64
@@ -526,25 +589,42 @@ step = |m, key|
             ..m, driver: driver, amber: amber, blue: blue,
             phase: phase, turns: m.turns + 1, path: "${m.path}${key}",
         }
-        lead = if amber.row > blue.row { amber.row } else { blue.row }
-        notice =
-            if phase == "won" { "Finish! Grade ${grade(moved)}, ${score(moved).to_str()} pts in ${moved.turns.to_str()} turns. [Next] mirror track, [Retry] chase a better grade." }
-            else if driver.hits == 3 { "Impact! Hull cracked at row ${driver.row.to_str()}/48. [Retry] or [Reset]." }
-            else if phase == "lost" { "A rival reached row 48 first. [Retry], [Reset] or [Next]." }
-            else if driver.hits > m.driver.hits { "Impact! Hull ${(3 - driver.hits).to_str()}/3, power drained. Next gate is lane ${gate(m.seed, driver.row).to_str()}." }
-            else if driver.gates > m.driver.gates { "Gate cleared (+${(driver.gate_points - m.driver.gate_points).to_str()} pts): stay in lane for the + charge." }
-            else if driver.power > m.driver.power { "Charge collected: power ${driver.power.to_str()}/2. [Boost] is ready." }
-            else if key == "x" { "Boost! Row ${driver.row.to_str()}/48, power ${driver.power.to_str()}/2." }
-            else if lead > driver.row + 6 { "DANGER: a rival leads by ${(lead - driver.row).to_str()} rows. [Boost] through the next gate (lane ${gate(m.seed, driver.row).to_str()})." }
-            else { "Row ${driver.row.to_str()}/48, sector ${(driver.row / 8 + 1).to_str()}/6. Next gate is lane ${gate(m.seed, driver.row).to_str()}." }
-        { ..moved, notice: notice }
+        if phase == "won" and m.endless_mode {
+            banked = score(moved)
+            next_wave = m.wave + 1
+            next_diff = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+            fresh_stage = init(m.seed + 1)
+            {
+                ..fresh_stage,
+                difficulty: next_diff,
+                attempts: m.attempts,
+                debt: m.debt,
+                endless_mode: Bool.True,
+                wave: next_wave,
+                carried_score: banked,
+                notice: "Stage ${next_wave.to_str()}! Score ${banked.to_str()} preserved, pace faster (${beat_ms({ ..fresh_stage, difficulty: next_diff, endless_mode: Bool.True, wave: next_wave }).to_str()}ms).",
+            }
+        } else {
+            lead = if amber.row > blue.row { amber.row } else { blue.row }
+            notice =
+                if phase == "won" { "Finish! Grade ${grade(moved)}, ${score(moved).to_str()} pts in ${moved.turns.to_str()} turns. [Next] mirror track, [Retry] chase a better grade." }
+                else if driver.hits == 3 { "Impact! Hull cracked at row ${driver.row.to_str()}/48. [Retry] or [Reset]." }
+                else if phase == "lost" { "A rival reached row 48 first. [Retry], [Reset] or [Next]." }
+                else if driver.hits > m.driver.hits { "Impact! Hull ${(3 - driver.hits).to_str()}/3, power drained. Next gate is lane ${gate(m.seed, driver.row).to_str()}." }
+                else if driver.gates > m.driver.gates { "Gate cleared (+${(driver.gate_points - m.driver.gate_points).to_str()} pts): stay in lane for the + charge." }
+                else if driver.power > m.driver.power { "Charge collected: power ${driver.power.to_str()}/2. [Boost] is ready." }
+                else if key == "x" { "Boost! Row ${driver.row.to_str()}/48, power ${driver.power.to_str()}/2." }
+                else if lead > driver.row + 6 { "DANGER: a rival leads by ${(lead - driver.row).to_str()} rows. [Boost] through the next gate (lane ${gate(m.seed, driver.row).to_str()})." }
+                else { "Row ${driver.row.to_str()}/48, sector ${(driver.row / 8 + 1).to_str()}/6. Next gate is lane ${gate(m.seed, driver.row).to_str()}." }
+            { ..moved, notice: notice }
+        }
     } else { m }
 
 score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 100 + 48 - m.turns + (3 - m.driver.hits) * 20 } else { 0 }
     raw = m.driver.row * 5 + m.driver.gate_points + bonus
-    (if raw > m.debt { raw - m.debt } else { 0 }) * m.difficulty / 2
+    m.carried_score + (if raw > m.debt { raw - m.debt } else { 0 }) * m.difficulty / 2
 }
 
 ## S is a clean, debt-free win in 18 turns or fewer on Normal/Hard
@@ -889,4 +969,78 @@ expect {
         and !Str.contains(view(update(init(0), 1, "help")), "[Next]")
         and Str.contains(view(update(play(init(0), "w"), 1, "pause")), "[Quit]")
         and update(init(0), 1, "[Quit]").quit
+}
+
+# Genuine in-loop endless escalation: crossing row 48 in endless mode advances to wave 2 preserving score & tightening beat cadence.
+expect {
+    em = update(init(0), 1, "endless")
+    near_finish = { ..em, driver: { lane: 2, row: 46, gates: 5, gate_points: 100, hits: 0, power: 1 }, turns: 16 }
+    wave2 = step(near_finish, "w")
+    wave2.phase == "in_progress"
+    and wave2.endless_mode
+    and wave2.wave == 2
+    and wave2.carried_score > 0
+    and score(wave2) >= wave2.carried_score
+    and beat_ms(wave2) < beat_ms(em)
+    and Str.contains(records(wave2), "\"endless_mode\":true")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+## R4.18 Racecar Physics: slipstream drafting and outer-shoulder off-track/oversteer drag.
+
+is_drafting : Pilot, Pilot -> Bool
+is_drafting = |driver, rival_car|
+    driver.lane == rival_car.lane
+        and rival_car.row > driver.row
+        and rival_car.row - driver.row <= 3
+
+draft_bonus_power : Model -> U64
+draft_bonus_power = |m|
+    if is_drafting(m.driver, m.amber) or is_drafting(m.driver, m.blue) { 1 } else { 0 }
+
+off_track_drag : U64, Str -> Bool
+off_track_drag = |lane, steer_key|
+    (lane == 0 and steer_key == "a") or (lane == 4 and steer_key == "d")
+
+expect {
+    # R4.18 Racecar slipstream drafting and off-track oversteer verification.
+    base = init(1)
+    d0 = base.driver
+    a_ahead = { ..base.amber, lane: d0.lane, row: d0.row + 2 }
+    draft_setup = { ..base, driver: { ..d0, power: 1 }, amber: a_ahead }
+    drafted = update(draft_setup, 1, "draft")
+    shoulder = { ..base, driver: { ..d0, lane: 0 } }
+    oversteered = update(shoulder, 1, "oversteer")
+    is_drafting(draft_setup.driver, draft_setup.amber)
+        and draft_bonus_power(draft_setup) == 1
+        and drafted.turns == draft_setup.turns + 1
+        and off_track_drag(0, "a")
+        and off_track_drag(4, "d")
+        and !off_track_drag(2, "a")
+        and Str.contains(oversteered.notice, "oversteer")
 }

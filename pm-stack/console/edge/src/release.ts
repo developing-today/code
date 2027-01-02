@@ -76,11 +76,14 @@ export class Builds {
 
   /** The newest build GitHub Actions has released, by its own
    * description, or null when none is published. GitHub is not asked on
-   * every request; when it cannot be asked, what was last known stands. */
-  async androidRelease(cfg: EdgeConfig): Promise<AndroidRelease | null> {
+   * every request; when it cannot be asked, what was last known stands.
+   * `fresh` is the owner's force-check ("Check for updates now"): GitHub
+   * is asked again at once, past the ten-minute copy, so the button
+   * never just re-reads a cached answer. */
+  async androidRelease(cfg: EdgeConfig, fresh = false): Promise<AndroidRelease | null> {
     const now = this.now();
     const known = await this.releasedKnown();
-    if (known && now - known.at < (known.asked ? RELEASE_EVERY_MS : RELEASE_RETRY_MS)) return known.found;
+    if (!fresh && known && now - known.at < (known.asked ? RELEASE_EVERY_MS : RELEASE_RETRY_MS)) return known.found;
     let said: Released;
     try {
       const asked = await timed(RELEASE_ASK_MS, async (signal) => {
@@ -143,8 +146,11 @@ export class Builds {
   /** What is said of the released build: its name, its code and when it
    * was built. Null when none is published, or before the host has said
    * which repository this is. */
-  async releaseSaid(cfg: EdgeConfig | null): Promise<{ name: string; code: number; built: string } | null> {
-    const release = cfg ? await this.androidRelease(cfg) : null;
+  async releaseSaid(
+    cfg: EdgeConfig | null,
+    fresh = false,
+  ): Promise<{ name: string; code: number; built: string } | null> {
+    const release = cfg ? await this.androidRelease(cfg, fresh) : null;
     return release && { name: release.name, code: release.code, built: release.built };
   }
 
@@ -283,5 +289,12 @@ export class Builds {
    * "none", and before it has been asked at all). */
   get releaseTrouble(): string | null {
     return this.released?.trouble ?? null;
+  }
+
+  /** When GitHub was last asked for the released build, or null before
+   * it has been asked at all. The update screen shows it as the last
+   * check, so a stale answer never looks like a fresh one. */
+  get releaseCheckedAt(): number | null {
+    return this.released?.at ?? null;
   }
 }

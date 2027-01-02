@@ -54,6 +54,39 @@ class Provenance(unittest.TestCase):
                              {"name": "main.roc", "sha256": tool.digest(self.source)})
             tool.check(self.compiler, PIN, self.bundle)
 
+    def test_normal_recipe_build_receipt_refuses_stale_output_and_drift(self):
+        web = self.root / "sample-app/web"
+        web.mkdir(parents=True)
+        entry, recipe = web / "main.roc", web / "build.sh"
+        entry.write_text("# entry")
+        recipe.write_text("# reviewed recipe")
+        output = web / "sample-app-web.wasm"
+        def run(args, **kwargs):
+            if args[1] == "version":
+                return subprocess.CompletedProcess(args, 0, f"Roc compiler version {PIN}\n", "")
+            self.assertEqual(args, ["bash", "./build.sh"])
+            self.assertEqual(kwargs["cwd"], web)
+            self.assertEqual(kwargs["env"]["ROC"], str(self.compiler))
+            output.write_bytes(WASM + b"final")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        with patch("roc_wasm_provenance.subprocess.run", side_effect=run):
+            data = tool.build_app(self.compiler, PIN, web, self.bundle)
+            self.assertEqual(data["artifact"]["sha256"], tool.digest(output))
+            self.assertEqual(data["source"]["sha256"], tool.digest(entry))
+            self.assertEqual(tool.check(self.compiler, PIN, self.bundle, source=entry), data)
+            with self.assertRaisesRegex(ValueError, "existing app output"):
+                tool.build_app(self.compiler, PIN, web, self.root / "another")
+        output.unlink()
+        def changed(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[0] == "bash":
+                entry.write_text("# changed")
+            return result
+        with patch("roc_wasm_provenance.subprocess.run", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "entry or recipe changed"):
+                tool.build_app(self.compiler, PIN, web, self.root / "changed")
+        self.assertFalse((self.root / "changed").exists())
+
     def test_schema1_receipt_without_source_still_checks(self):
         with self.mock():
             tool.build(self.compiler, PIN, self.source, self.bundle)

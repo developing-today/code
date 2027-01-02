@@ -14,6 +14,7 @@
 // Exact pairs (Launchpad catalog search, ID nav) are ordinary rows in
 // this list; ticking one grants scope+tool together by construction.
 
+import { AI_TOOL_DEFINITIONS, AI_TOOL_REQUIRED_SCOPES } from "./ai-mcp";
 import { ATLAS_TOOL_DEFINITIONS, ATLAS_TOOL_REQUIRED_SCOPES } from "./atlas-mcp";
 import { CF_TOOL_DEFINITIONS, CF_TOOL_REQUIRED_SCOPES } from "./cf-mcp";
 import { capabilityCovers, parseScopeSet } from "./filter";
@@ -96,6 +97,7 @@ const FULL_ONLY_SCOPES = new Set([
   "hosts:admin",
   "agents:run",
   "atlas:admin",
+  "ai:admin",
 ]);
 
 function levelFor(requiredScope: string, readOnly: boolean): ConsentLevel {
@@ -171,6 +173,7 @@ export const CONSENT_CATALOG: readonly ConsentTool[] = [
   ...adapterTools(LAUNCHPAD_TOOL_DEFINITIONS, LAUNCHPAD_TOOL_REQUIRED_SCOPES),
   ...adapterTools(ID_TOOL_DEFINITIONS, ID_TOOL_REQUIRED_SCOPES),
   ...adapterTools(PM_TOOL_DEFINITIONS, PM_TOOL_REQUIRED_SCOPES),
+  ...adapterTools(AI_TOOL_DEFINITIONS, AI_TOOL_REQUIRED_SCOPES),
 ];
 
 const CATALOG_BY_NAME = new Map(CONSENT_CATALOG.map((tool) => [tool.name, tool]));
@@ -268,6 +271,7 @@ const NAMESPACE_LABELS: Record<string, string> = {
   launchpad: "Launchpad",
   id: "ID graph",
   pm: "PM (read-only)",
+  ai: "AI router (rerank, embed, decisions)",
 };
 
 /**

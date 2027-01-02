@@ -252,6 +252,18 @@ Reasons:
 Revisit only if throttling reappears after the fallback lands: record the
 run evidence on #13953 and file the migration as its own follow-on.
 
+Update (2027-01-02, #36101): throttling reappeared across workflows —
+GitHub's Actions cache backend returned HTTP 418 responses mid-build
+(including `fleet-smoke` run `53038680501` and `id-e2e-nightly` run
+`52954747917`), disabling the proxy substituter and stalling runners.
+`DeterminateSystems/magic-nix-cache-action` has been retired from all
+`.github/workflows/` files. Workflows now use the installer's standard
+substituters with `fallback = true` set directly in `extra-conf`, and
+heavy Nix builds (`id-check.yml`, `id-e2e-nightly.yml`, `fleet-smoke.yml`)
+use `actions/cache`-backed local `file://` binary caches with explicit
+`nix-cache-info` / `nix path-info` validation. An artifact download or
+`actions/cache` hit alone cannot establish that a build succeeded.
+
 ## Release gate (#1782)
 
 Tag-based publishing is fail-closed. Before GoReleaser or the mcpx release
@@ -333,3 +345,18 @@ Documented exceptions — the ref is not a version pin:
 - Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
   same-repo reusable-workflow refs: they resolve inside this repo, so
   no external code is fetched by ref.
+
+## Check orchestrator runner placement (January 2, 2027 owner clarification)
+
+At 07:24 Central on January 2, Drew explicitly confirmed "Keep Blacksmith disabled"
+and at 07:25 explained that the remaining free allowance cannot be known reliably.
+This later direct decision supersedes the Blacksmith-first section introduced by
+#37255 (P0-7 / #37008), not the multi-organization check enrollment.
+
+All new checks, for every repository and every input including a historical
+explicit request for Blacksmith, use GitHub-hosted ubuntu-24.04. Do not select
+Blacksmith as a default, fallback, manual override or speculative free-tier
+runner. Preserve reconciliation and GitHub-hosted fallback of existing
+historical Blacksmith records without creating any new Blacksmith dispatch.
+Normal GitHub-hosted pool load and soft owner preference remain independent.
+Do not re-enable Blacksmith without a new explicit owner decision.

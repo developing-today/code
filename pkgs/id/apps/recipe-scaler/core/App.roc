@@ -3,6 +3,7 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import util.WorkspaceLine
 import lib.RocText
 
 App := {}.{
@@ -366,18 +367,7 @@ apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
     cmd = lower_ascii(Commands.arg(words, 0))
     if cmd == "presets" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
-        } else {
-            items = Workspace.list_presets(model.workspace)
-            msg = if List.is_empty(items) {
-                "No presets saved yet. Try preset save <name>."
-            } else {
-                formatted = List.map(items, |p| "${p.name} (${p.summary})")
-                "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
-            }
-            Handled({ ..model, ok: Bool.True, message: msg })
-        }
+        Handled(WorkspaceLine.presets(model, words))
     } else if cmd == "preset" {
         sub = lower_ascii(Commands.arg(words, 1))
         name = Str.join_with(List.drop_first(words, 2), " ")
@@ -386,51 +376,21 @@ apply_workspace = |model, words| {
                 Handled({ ..model, ok: Bool.False, message: "Add an ingredient or set servings before saving a preset." })
             } else {
                 input = legacy_snapshot(model)
-                match Workspace.save_preset(model.workspace, name, input, calc_summary(model)) {
-                    Err(EmptyPresetName) => Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset save <name>." })
-                    Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Saved preset \"${name}\"." })
-                }
+                Handled(WorkspaceLine.save_named(model, name, input, calc_summary(model)))
             }
         } else if sub == "load" {
             if name == "" {
                 Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset load <name>." })
             } else {
-                match Workspace.load_preset(model.workspace, name) {
-                    Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                    Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                        Ok(loaded) => Handled({ ..loaded, workspace: next_ws, ok: Bool.True, message: "Loaded preset \"${name}\"." })
-                        Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" contains invalid input." })
-                    }
-                }
+                Handled(WorkspaceLine.load_named(model, name, apply_domain_only, "Preset \"${name}\" not found."))
             }
         } else if sub == "del" {
-            if name == "" {
-                Handled({ ..model, ok: Bool.False, message: "Enter a preset name: preset del <name>." })
-            } else {
-                match Workspace.delete_preset(model.workspace, name) {
-                    Err(PresetNotFound) => Handled({ ..model, ok: Bool.False, message: "Preset \"${name}\" not found." })
-                    Ok(next_ws) => Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "Deleted preset \"${name}\"." })
-                }
-            }
+            Handled(WorkspaceLine.delete_named(model, name))
         } else {
             Handled({ ..model, ok: Bool.False, message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." })
         }
     } else if cmd == "history" {
-        if List.len(words) == 1 {
-            recent = Workspace.recent_entries(model.workspace)
-            msg = if List.is_empty(recent) {
-                "History is empty."
-            } else {
-                rows = List.map(recent, |e| "#${e.seq.to_str()} ${e.label} [${display_input(e.input)}] -> ${e.summary}")
-                "History (newest first): ${Str.join_with(rows, "; ")}"
-            }
-            Handled({ ..model, ok: Bool.True, message: msg })
-        } else if List.len(words) == 2 and lower_ascii(Commands.arg(words, 1)) == "clear" {
-            next_ws = Workspace.clear_history(model.workspace)
-            Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "History cleared." })
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use history or history clear." })
-        }
+        Handled(WorkspaceLine.history_with_row(model, List.map(words, lower_ascii), |e| "#${e.seq.to_str()} ${e.label} [${display_input(e.input)}] -> ${e.summary}"))
     } else if cmd == "pin" {
         slot = lower_ascii(Commands.arg(words, 1))
         if List.len(words) != 2 or (slot != "a" and slot != "b") {
@@ -452,50 +412,11 @@ apply_workspace = |model, words| {
     } else if cmd == "compare" and List.len(words) == 1 {
         Handled(compare_slots(model))
     } else if cmd == "undo" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use undo with no arguments." })
-        } else {
-            match Workspace.undo(model.workspace) {
-                Err(NothingToUndo) => Handled({ ..model, ok: Bool.False, message: "Nothing to undo." })
-                Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                    Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Undone to initial state." } else { "Undone to ${display_input(next_ws.active.input)}." }
-                        Handled({ ..restored, workspace: next_ws, ok: Bool.True, message: msg })
-                    }
-                    Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Could not restore previous state." })
-                }
-            }
-        }
+        Handled(WorkspaceLine.undo_with_label(model, words, apply_domain_only, |_restored, active| display_input(active)))
     } else if cmd == "redo" {
-        if List.len(words) != 1 {
-            Handled({ ..model, ok: Bool.False, message: "Use redo with no arguments." })
-        } else {
-            match Workspace.redo(model.workspace) {
-                Err(NothingToRedo) => Handled({ ..model, ok: Bool.False, message: "Nothing to redo." })
-                Ok(next_ws) => match apply_domain_only({ ..model, workspace: next_ws }, next_ws.active.input) {
-                    Ok(restored) => {
-                        msg = if next_ws.active.input == "" { "Redone to initial state." } else { "Redone to ${display_input(next_ws.active.input)}." }
-                        Handled({ ..restored, workspace: next_ws, ok: Bool.True, message: msg })
-                    }
-                    Err(BadState) => Handled({ ..model, ok: Bool.False, message: "Could not restore next state." })
-                }
-            }
-        }
+        Handled(WorkspaceLine.redo_with_label(model, words, apply_domain_only, |_restored, active| display_input(active)))
     } else if cmd == "export" {
-        fmt = lower_ascii(Commands.arg(words, 1))
-        if List.len(words) != 2 {
-            Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
-        } else if fmt == "csv" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_csv(model.workspace) })
-        } else if fmt == "md" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_markdown(model.workspace) })
-        } else if fmt == "json" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_json(model.workspace) })
-        } else if fmt == "graph" {
-            Handled({ ..model, ok: Bool.True, message: Workspace.to_graph_records(model.workspace, app_id) })
-        } else {
-            Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
-        }
+        Handled(WorkspaceLine.export(model, List.map(words, lower_ascii), app_id))
     } else {
         NotWorkspace
     }

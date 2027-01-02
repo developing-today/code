@@ -1,0 +1,96 @@
+name: atlas embeddings
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #37138 lane 5/8 / #37288: Snowflake 768d serving-vector backfill,
+# hosted. Hourly (35 min after the ingestion leg) a bounded batch of
+# chunks missing `vec_snowflake_m_v2_768_f32` -- the anti-join lease,
+# so newly ingested vec_pending chunks are picked up automatically and
+# coverage cannot drift -- is embedded with the pinned local ONNX
+# Snowflake model in-process (scripts/atlas/enrichment/
+# snowflake_backfill.py; hash-verified snapshot, cached between runs).
+# $0: no GCP/Gemini, no Workers AI neurons, no paid fallback. Only
+# personal/shareable chunk text is leased; local-only/secret-bearing/
+# private/sensitive/unknown are counted refused, never fetched, and
+# the secret shard is never leased. The Turso platform token is
+# fetched per run over Actions OIDC (grant in
+# pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, never staged
+# as a GitHub secret; per-shard write tokens are minted from it at
+# runtime. Output is counts only.
+
+# Primary trigger (#37326/#37340): the fleet-hosted Cloudflare cron
+# (pkgs/fleet/hosted-worker/src/atlas-scheduler.ts) read-back-checks
+# this loop every 5 min and dispatches workflow_dispatch when due.
+# The schedule cron below is a fallback only: GitHub schedule events
+# shed repo-wide and this loop has zero schedule-event runs ever, so
+# the cron declaration alone never makes the loop "scheduled".
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_chunks:
+        description: "Max chunks embedded this run"
+        default: "4000"
+      dry_run:
+        description: "Dry run (lease + embed one batch per shard, no writes)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "22,52 * * * *" # densified fallback chances ($0 loop, idempotent; #37340)
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: atlas-embeddings
+  cancel-in-progress: false
+
+jobs:
+  embeddings:
+    name: "full (main tier): atlas snowflake backfill"
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the backfill unit tests
+        working-directory: scripts/atlas/enrichment
+        run: python3 -m unittest test_snowflake_backfill -v
+      - name: Install the local ONNX embedder runtime
+        run: pip install --quiet "onnxruntime==1.31.1" "tokenizers==0.23.3" "numpy"
+      - name: Cache the pinned Snowflake model snapshot
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/atlas-snowflake
+          key: atlas-snowflake-95c2741480856aa9666782eb4afe11959938017f
+      - name: Fetch the Turso token through the secrets door OIDC grant
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r '.value')"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.platform-api-token-atlas-search")"
+          turso_token="$(printf '%s' "$lookup" | jq -r '.value // (.entries[] | select(.name=="turso.platform-api-token-atlas-search") | .value)')"
+          test -n "$turso_token" && test "$turso_token" != "null"
+          echo "::add-mask::$turso_token"
+          echo "ATLAS_TURSO_PLATFORM_TOKEN=$turso_token" >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup turso_token
+      - name: Census before (fleet-repos-03, the ingest shard)
+        run: python3 scripts/atlas/enrichment/snowflake_backfill.py census --shard atlas-core-internal-fleet-repos-03
+      - name: Embed the bounded missing batch
+        env:
+          MAX_CHUNKS: ${{ inputs.max_chunks || '2000' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
+          python3 scripts/atlas/enrichment/snowflake_backfill.py run \
+            --max-chunks "$MAX_CHUNKS" \
+            --batch-size 32 \
+            $extra
+      - name: Census after (fleet-repos-03, the ingest shard)
+        run: python3 scripts/atlas/enrichment/snowflake_backfill.py census --shard atlas-core-internal-fleet-repos-03

@@ -47,8 +47,14 @@ fn unknown_top_level_and_per_request_keys_are_ignored_while_preserving_order() -
 
 #[test]
 fn subscribe_entries_require_non_empty_strings_within_max_name_bytes() -> Result<()> {
-    expect_parse_err(r#"{"subscribe":[123]}"#, "wants.subscribe entries must be strings")?;
-    expect_parse_err(r#"{"subscribe":[null]}"#, "wants.subscribe entries must be strings")?;
+    expect_parse_err(
+        r#"{"subscribe":[123]}"#,
+        "wants.subscribe entries must be strings",
+    )?;
+    expect_parse_err(
+        r#"{"subscribe":[null]}"#,
+        "wants.subscribe entries must be strings",
+    )?;
     expect_parse_err(r#"{"subscribe":[""]}"#, "subscription spec must be 1 to")?;
 
     let too_long = "s".repeat(MAX_NAME_BYTES + 1);
@@ -68,12 +74,27 @@ fn subscribe_entries_require_non_empty_strings_within_max_name_bytes() -> Result
 #[test]
 fn request_entries_enforce_object_id_cap_bounds_uniqueness_and_ctrl_asymmetry() -> Result<()> {
     expect_parse_err(r#"{"requests":["not-obj"]}"#, "a request must be an object")?;
-    expect_parse_err(r#"{"requests":[{"cap":"chat.say"}]}"#, "a request needs a string id")?;
-    expect_parse_err(r#"{"requests":[{"id":1,"cap":"chat.say"}]}"#, "a request needs a string id")?;
-    expect_parse_err(r#"{"requests":[{"id":"r0"}]}"#, "a request needs a string cap")?;
-    expect_parse_err(r#"{"requests":[{"id":"r0","cap":true}]}"#, "a request needs a string cap")?;
+    expect_parse_err(
+        r#"{"requests":[{"cap":"chat.say"}]}"#,
+        "a request needs a string id",
+    )?;
+    expect_parse_err(
+        r#"{"requests":[{"id":1,"cap":"chat.say"}]}"#,
+        "a request needs a string id",
+    )?;
+    expect_parse_err(
+        r#"{"requests":[{"id":"r0"}]}"#,
+        "a request needs a string cap",
+    )?;
+    expect_parse_err(
+        r#"{"requests":[{"id":"r0","cap":true}]}"#,
+        "a request needs a string cap",
+    )?;
 
-    expect_parse_err(r#"{"requests":[{"id":"","cap":"chat.say"}]}"#, "request id must be 1 to")?;
+    expect_parse_err(
+        r#"{"requests":[{"id":"","cap":"chat.say"}]}"#,
+        "request id must be 1 to",
+    )?;
     expect_parse_err(
         r#"{"requests":[{"id":"bad\nid","cap":"chat.say"}]}"#,
         "without control characters",

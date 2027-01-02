@@ -8,9 +8,7 @@
 use std::collections::BTreeSet;
 
 use id_core::presentation_asset::{AssetRef, FilterRef};
-use id_core::presentation_fallback::{
-    FallbackCandidate, FallbackError, FallbackPlan, RenderedArt,
-};
+use id_core::presentation_fallback::{FallbackCandidate, FallbackError, FallbackPlan, RenderedArt};
 use id_core::presentation_policy::{Glyph, MAX_GLYPH_BYTES, PolicyError, Rung};
 
 fn parse_asset(raw: &str) -> Result<AssetRef, String> {
@@ -31,11 +29,7 @@ fn filter_vec(filters: &[&str]) -> Result<Vec<FilterRef>, String> {
     filters.iter().map(|raw| parse_filter(raw)).collect()
 }
 
-fn asset_candidate(
-    id: &str,
-    tags: &[&str],
-    filters: &[&str],
-) -> Result<FallbackCandidate, String> {
+fn asset_candidate(id: &str, tags: &[&str], filters: &[&str]) -> Result<FallbackCandidate, String> {
     Ok(FallbackCandidate::asset(
         parse_asset(id)?,
         tag_set(tags),
@@ -64,11 +58,7 @@ fn valid_full_plan() -> Result<FallbackPlan, String> {
             &["sys.color.blue", "world.role.hero"],
             &["fx/glow@1"],
         )?),
-        tileset: Some(asset_candidate(
-            "tiles.hero@1",
-            &["world.role.hero"],
-            &[],
-        )?),
+        tileset: Some(asset_candidate("tiles.hero@1", &["world.role.hero"], &[])?),
         glyph: glyph_candidate("@", &[], &[])?,
     })
 }
@@ -145,8 +135,8 @@ fn dropped_tags_are_sorted_lexicographically_and_dropped_filters_preserve_source
 }
 
 #[test]
-fn retained_filter_permutation_produces_identical_dropped_multiset_diagnostics() -> Result<(), String>
-{
+fn retained_filter_permutation_produces_identical_dropped_multiset_diagnostics()
+-> Result<(), String> {
     let source_filters = filter_vec(&["fx/a@1", "fx/b@1", "fx/a@1", "fx/c@1"])?;
     let plan_ab = FallbackPlan {
         rich: Some(asset_candidate("item@1", &[], &["fx/a@1", "fx/b@1"])?),
@@ -400,9 +390,7 @@ fn glyph_constructor_and_bypassed_struct_enforce_visibility_and_byte_bounds() ->
     let ok_ascii = glyph_candidate(max_ascii, &[], &[])?;
     assert_eq!(
         ok_ascii.art,
-        RenderedArt::Glyph(
-            Glyph::new(max_ascii).map_err(|err| format!("glyph error: {err:?}"))?
-        )
+        RenderedArt::Glyph(Glyph::new(max_ascii).map_err(|err| format!("glyph error: {err:?}"))?)
     );
     let ok_utf8 = glyph_candidate("★", &[], &[])?;
     assert_eq!(
@@ -457,7 +445,10 @@ fn poisoned_higher_rung_is_ignored_when_start_at_is_lower_and_selected_rung_does
         .resolve(Rung::Static, &BTreeSet::new(), &[])
         .map_err(|err| format!("static resolve failed: {err:?}"))?;
     assert_eq!(resolved.rung, Rung::Static);
-    assert_eq!(resolved.art, RenderedArt::Asset(parse_asset("safe-static@1")?));
+    assert_eq!(
+        resolved.art,
+        RenderedArt::Asset(parse_asset("safe-static@1")?)
+    );
     let empty_tags: Vec<String> = Vec::new();
     let empty_filters: Vec<FilterRef> = Vec::new();
     assert_eq!(resolved.dropped_tags, empty_tags);
@@ -467,8 +458,8 @@ fn poisoned_higher_rung_is_ignored_when_start_at_is_lower_and_selected_rung_does
 }
 
 #[test]
-fn exhaustive_step_down_matrix_selects_first_available_rung_at_or_below_start()
--> Result<(), String> {
+fn exhaustive_step_down_matrix_selects_first_available_rung_at_or_below_start() -> Result<(), String>
+{
     let rungs = [Rung::Rich, Rung::Static, Rung::Tileset, Rung::Glyph];
     for mask in 0u8..8 {
         let has = |idx: usize| (mask & (1u8 << idx)) != 0;

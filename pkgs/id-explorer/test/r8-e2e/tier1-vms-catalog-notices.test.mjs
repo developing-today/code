@@ -1498,13 +1498,18 @@ test("F14/E6 — #28437 zero-loss crosswalk (>=1,413 entries), #28451 148 hardwa
   const crosswalk = readRepoJson("doc/roc-arcade-program/catalog-crosswalk.json");
   const entries = Array.isArray(crosswalk)
     ? crosswalk
-    : Array.isArray(crosswalk?.entries)
-      ? crosswalk.entries
-      : Array.isArray(crosswalk?.items)
-        ? crosswalk.items
-        : [];
+    : [
+        ...(Array.isArray(crosswalk?.entries)
+          ? crosswalk.entries
+          : Array.isArray(crosswalk?.items)
+            ? crosswalk.items
+            : []),
+        ...(Array.isArray(crosswalk?.tags) ? crosswalk.tags : []),
+      ];
   const totalCount = Number(
-    crosswalk?.summary?.total ??
+    crosswalk?.summary?.total_entries ??
+      crosswalk?.summary?.totalEntries ??
+      crosswalk?.summary?.total ??
       crosswalk?.total ??
       crosswalk?.totalEntries ??
       entries.length,
@@ -1527,7 +1532,7 @@ test("F14/E6 — #28437 zero-loss crosswalk (>=1,413 entries), #28451 148 hardwa
   const hwDoc = readRepoText("doc/roc-arcade-program/platforms/HARDWARE_TARGETS.md");
   const tableRows = hwDoc
     .split("\n")
-    .filter((line) => /^\|\s*(?:#?\d+|`?[A-Za-z0-9])/.test(line.trim()))
+    .filter((line) => /^\|\s*`?(?:#?\d+|[A-Za-z0-9])/.test(line.trim()))
     .filter((line) => !/^\|\s*-+/.test(line.trim()) && !/^\|\s*(#|ID|Target|Platform|Name)\s*\|/i.test(line.trim()));
   assert.ok(
     tableRows.length >= 148,

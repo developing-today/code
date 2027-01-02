@@ -141,3 +141,39 @@ All failures print `atlas-classify: &lt;msg&gt;` (or, for usage errors, the usag
 | 0    | Success: the manifest, review batch, or apply report was printed (and written to `--manifest-out` when given).         |
 | 1    | Execution failure — runtime and classification failures such as an unreadable corpus or failed write.                  |
 | 2    | Usage / invalid invocation — unknown or duplicated flags, missing flag values, malformed flag values, unknown actions. |
+
+## After-the-fact classification enrichment (`tools/classify_enrich.py`)
+
+Separate from the `atlas-classify` remainder sweep above, which classifies
+sensitivity, `pkgs/atlas-search/tools/classify_enrich.py` enriches the
+scheme-1.0 topic/project classification after the fact (#37138). It fills
+only empty `session_labels.topics` / `projects` on the live internal-tier
+stores (content, keyword, and topic shards), using a deterministic local
+TF-IDF centroid classifier trained on the corpus's own labelled
+sessions (title, source path, client/kind, first messages). No hosted model
+is called: no record text leaves the machine, there is no model spend, and
+secret-tier stores are never enumerated or written. Training and batch
+rows are sensitivity-gated to public/internal (legacy shareable/personal);
+private/sensitive (legacy local-only/secret-bearing) and unknown tiers are
+refused in SQL, re-checked in Python, and counted in the report. The
+deterministic classifier uses 0 neurons, inside the classification lane's
+1,000-neuron/day cap (`--neuron-budget`, default 1000) of the 10,000/day
+Workers AI free allocation; stamps record `neurons_used: 0` and preserve
+per-field stamp history when both fields fill on one session. Training
+uses a deterministic hash sample plus a per-rare-label supplement
+(`--rare-per-label`, default 300): rare-label centroids from a plain
+sample were unstable enough to flip hundreds of batch fills. Existing labels, kind,
+and sensitivity are never modified; a label is written only above a
+cosine threshold (default 0.08) with an anchor term present, and
+near-empty sessions (fewer than 8 evidence tokens) stay empty unless the
+predicted label name itself appears in the title (cycle 4:
+GitHub-ingested `developing-today/code#N` and `fix(mcpx): …` titles are
+decisive evidence on their own; generic anchor terms in a short title
+do not qualify). Writes are guarded on the field still being empty
+so reruns are idempotent, and stamped in the confidence JSON with method
+`classify-enrich-nb-v1`, the score, and the time. Dry-run is the
+default; `--execute` performs the guarded updates on every internal store
+holding the session and prints a JSON report with the census before/after,
+held-out agreement with existing labels, filled/below-threshold counts, and
+per-store affected rows. Secrets are resolved by name through Bitwarden
+Secrets Manager (`bws`); values are never printed.

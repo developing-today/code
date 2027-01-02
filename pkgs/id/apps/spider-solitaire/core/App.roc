@@ -7,6 +7,8 @@ import lib.RocText
 import lib.RocList
 import cards.Cards
 import kit.Panel
+import hidden.HiddenView
+import primitives.Cohort
 
 ## spider-solitaire: Spider solitaire with two decks.
 ##
@@ -55,6 +57,7 @@ Model : {
     over : U64,
     wins : U64,
     losses : U64,
+    difficulty : Str,
 }
 
 App := {}.{
@@ -160,7 +163,7 @@ new_game = |seed, suits| {
         size = if i < 4 { 6 } else { 5 }
         List.sublist(cards, { start: start, len: size })
     })
-    fresh = {
+    fresh = { difficulty: "normal",
         seed: seed,
         suits: suits,
         piles: piles,
@@ -190,7 +193,26 @@ suits_word = |suits| if suits == 1 { "1 suit" } else { "${U64.to_str(suits)} sui
 # --- Commands ------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => m
+        }
+    } else {
+        next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+        if next.score > m.score and m.difficulty != "normal" {
+            delta = next.score - m.score
+            { ..next, score: m.score + Cohort.difficulty_score_bonus(delta, m.difficulty) }
+        } else {
+            next
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, raw| {
     cmd = Line.parse_line(canonical(raw))
     command = alias(cmd.command)
     limit = if command == "move" { 3 } else if command == "new" { 2 } else { 0 }
@@ -600,15 +622,26 @@ suit_word = |s| at_str(["clubs", "diamonds", "hearts", "spades"], s)
 
 # --- Views ---------------------------------------------------------------------
 
-## A pile as the player sees it: `##` for each face-down card.
-pile_text : Model, U64 -> Str
-pile_text = |model, i| {
-    pile = list_at(model.piles, i)
-    d = RocNum.min_u64(at(model.down, i), List.len(pile))
-    if List.is_empty(pile) {
+## Derive the complete local table projection before formatting either
+## records or the display. A malformed down-count vector reveals no face.
+pile_slots : Model -> List(List(HiddenView.Slot(U64)))
+pile_slots = |model| {
+    valid = List.len(model.piles) == pile_count and List.len(model.down) == pile_count and
+        List.all(RocList.indices(pile_count), |i| down_fits(List.len(list_at(model.piles, i)), at(model.down, i)))
+    if valid {
+        flags = List.map_with_index(model.piles, |pile, i| List.map(RocList.indices(List.len(pile)), |position| position >= at(model.down, i)))
+        HiddenView.by_card_visibility(0, flags, model.piles)
+    } else {
+        HiddenView.all_face_down(model.piles)
+    }
+}
+
+pile_text : List(HiddenView.Slot(U64)) -> Str
+pile_text = |slots| {
+    if List.is_empty(slots) {
         "(empty)"
     } else {
-        Str.join_with(List.concat(List.map(RocList.indices(d), |_| "##"), List.map(List.drop_first(pile, d), card_name)), " ")
+        Str.join_with(List.map(slots, |slot| match slot { FaceUp(card) => card_name(card) FaceDown => "##" }), " ")
     }
 }
 
@@ -672,7 +705,8 @@ projection = |model| {
         "finished runs: ${U64.to_str(List.len(model.done))} of 8 (${finished_runs})",
         "score: ${U64.to_str(model.score)}${debt_text} grade: ${grade(model)} record: ${U64.to_str(model.wins)}W-${U64.to_str(model.losses)}L",
     ]
-    table_lines = List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}")
+    slots = pile_slots(model)
+    table_lines = List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(List.get(slots, i) ?? [])}")
     List.concat(List.concat(head, table_lines), ["Buttons: ${Str.join_with(buttons(model), " | ")}"])
 }
 
@@ -713,10 +747,15 @@ stdio_view = |model| Panel.table_text(status_line(model), projection(model), mod
 ## Records show only what the player can see: face-down cards as `##`, the
 ## stock as a count, and no seed.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
+    slots = pile_slots(model)
+    RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("spider-solitaire") },
     { key: "suits", value: num(model.suits) },
-    { key: "piles", value: RocJson.Array(List.map(RocList.indices(pile_count), |i| RocJson.String(pile_text(model, i)))) },
+    { key: "piles", value: RocJson.Array(List.map(RocList.indices(pile_count), |i| RocJson.String(pile_text(List.get(slots, i) ?? [])))) },
     { key: "deals_left", value: num(deals_left(model)) },
     { key: "finished_runs", value: RocJson.Array(List.map(model.done, |s| RocJson.String(suit_word(s)))) },
     { key: "moves", value: num(model.moves) },
@@ -746,12 +785,95 @@ records = |model| RocJson.encode_or(RocJson.Object([
         ]),
     },
 ]), "{}")
+}
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("SPIDER1") },
     { key: "seed", value: num(model.seed) },
     { key: "suits", value: num(model.suits) },
@@ -782,7 +904,14 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
 ## restores with debt, undos and record at zero and the over flag
 ## derived from the finished runs.
 restore : Str -> Model
-restore = |raw| restore_checked(raw).model
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| restore_checked(raw).model
 
 restore_checked : Str -> { ok : Bool, model : Model }
 restore_checked = |raw| match RocJson.decode(raw) {
@@ -845,6 +974,7 @@ restore_checked = |raw| match RocJson.decode(raw) {
                         over: over,
                         wins: wins,
                         losses: losses,
+                        difficulty: "normal",
                     },
                 }
             }
@@ -1273,4 +1403,45 @@ expect {
     and restore(snapshot({ ..init(7), over: 1 })) == init(0)
     and restore(snapshot({ ..init(7), hints: 999999 })) == init(0)
     and restore(snapshot({ ..init(7), undos: 9 })) == init(0)
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}
+
+
+# Projection protects every exposed face when the shape is invalid, and
+# distinguishes a legitimate changed upcard without revealing downcards.
+expect {
+    m = run(init(7), ["new 7 4"])
+    first = list_at(m.piles, 0)
+    top = List.last(first) ?? 0
+    changed = { ..m, piles: RocList.replace_at(m.piles, 0, List.append(List.take_first(first, List.len(first) - 1), (top + 1) % 52)) }
+    short = { ..m, down: List.take_first(m.down, 9) }
+    bad = { ..m, down: RocList.replace_at(m.down, 0, 999) }
+    slots = pile_slots(m)
+    HiddenView.count_face_up(List.get(slots, 0) ?? []) == 1
+        and pile_slots(changed) != slots
+        and List.all(pile_slots(short), |row| HiddenView.count_face_up(row) == 0)
+        and List.all(pile_slots(bad), |row| HiddenView.count_face_up(row) == 0)
 }

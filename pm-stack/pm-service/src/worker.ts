@@ -385,7 +385,7 @@ export async function handlePmServiceFetch(
   };
   // The console's Live view (#36123): commands that came into MCP,
   // newest first. Same signed-in gate as every data route above.
-  if (path === MCP_COMMANDS_PATH) {
+  if (path === MCP_COMMANDS_PATH || path.startsWith(MCP_COMMANDS_PATH + "/")) {
     return withSessionCookie(await handleMcpCommandsRead(req, env.PM_AUTH_DB));
   }
   if (

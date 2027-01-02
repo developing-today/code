@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use id_sync::federation::slices::b16_fanout_budget::{
-    Dimension, Scope, ScopedLedger, Vector,
-};
+use id_sync::federation::slices::b16_fanout_budget::{Dimension, Scope, ScopedLedger, Vector};
 use proptest::prelude::*;
 
 proptest! {

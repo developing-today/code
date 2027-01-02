@@ -1996,9 +1996,12 @@ describe("HTTP surface", () => {
     expect(new Set(named).size).toBe(named.length);
     expect(list.page).toBe("index.html");
     // Each is a real file with something in it, of a kind the service worker takes for the app's.
+    expect(read("public/sw.js")).toContain(
+      "const APP_FILE = /^\\/console\\/[a-z0-9/_-]+\\.(?:js|css|svg|png|json|woff2)$/;",
+    );
     for (const f of list.files) {
       expect([f.path, statSync(at(`public/${f.path}`)).size > 0]).toEqual([f.path, true]);
-      expect([f.path, /^[a-z0-9/_-]+\.(?:js|css|svg|json|woff2)$/.test(f.path)]).toEqual([f.path, true]);
+      expect([f.path, /^[a-z0-9/_-]+\.(?:js|css|svg|png|json|woff2)$/.test(f.path)]).toEqual([f.path, true]);
       expect([f.path, ["installed", "used", "never"].includes(f.kept)]).toEqual([f.path, true]);
     }
     // What the page loads, what the style sheets load, and what the
@@ -2017,7 +2020,7 @@ describe("HTTP surface", () => {
     }
     expect([...asked].filter((name) => !named.includes(name))).toEqual([]);
     // The page asks for its style sheets, the look, the outbox and the app (and the icon).
-    for (const must of ["app.css", "themes.css", "look.css", "look.js", "outbox.js", "app.js", "icon.svg"])
+    for (const must of ["app.css", "themes.css", "look.css", "look.js", "outbox.js", "app.js", "mark-orange.png"])
       expect([...asked]).toContain(must);
     // And what the app's script imports, and what those import.
     for (const must of ["ui.js", "pages/index.js", "pages/trends.js", "charts.js"]) expect([...asked]).toContain(must);

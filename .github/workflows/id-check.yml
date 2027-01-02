@@ -73,6 +73,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  # Update together with the ID flake, Roc version or Playwright lock.
+  # Use the verified digest in container-images.yml's publish-id-ci summary.
+  ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:afc10542ee31f906aaf1093c4b4cd0161f35a55b0ed3a9c23a365be6c1272fe4
+
 jobs:
   # Runs the flake-drift guard on every event and prints the basic check
   # list as the JSON array the matrix script emits, so a malformed
@@ -153,6 +158,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
 
       # The basic check list is enumerated, so guard it against the flake (#300):
       # a new flake check that is neither listed nor excluded fails here
@@ -347,6 +355,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
 
       - name: Select the host LLD linker before restoring Rust artifacts
         working-directory: pkgs/id
@@ -429,6 +440,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
       - name: Verify build source copy against checkout snapshot
         run: |
           # shallow=1 (#1569 round 3): actions/checkout is shallow and
@@ -474,6 +488,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
             max-jobs = 4
             cores = 0
       # Keep npm availability out of normal lint runs. Only the exact Bun
@@ -562,6 +579,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
             max-jobs = 1
             cores = 0
       - name: Warm shared check-cargo-artifacts & prebuilt assets into local Nix cache
@@ -667,6 +687,9 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+            connect-timeout = 30
+            stalled-download-timeout = 60
+            download-attempts = 5
             max-jobs = 1
             cores = 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -810,57 +833,104 @@ jobs:
           exit "$failed"
 
   # Lightweight contracts outside the flake and the hosted-worker package.
+  # Runs inside ID_CI_IMAGE (pre-installed node 24, python 3.12, jsonschema,
+  # pyyaml) to eliminate setup-node, setup-python, and runtime pip install.
   source-contracts:
     needs: [guard]
     if: needs.guard.outputs.run_source_contracts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: pkgs/id/nav-worker/package-lock.json
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py
-      - name: Test Sprite Studio contracts
-        run: node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
-      - name: Test CHIP-8, cartridge machine, license and Roc contracts
+      - name: Pull verified ID tools image
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -I pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
-          python3 -I pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
-          node --test pkgs/id-explorer/platforms/test/system-registry.test.mjs
-          python3 -I pkgs/id/scripts/test_check_licenses.py -v
-          python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
-          python3 -I pkgs/id/scripts/test_roc_package_modules.py -v
-      - name: Test Roc catalogs, dependencies, graph and shared Cargo artifacts
+          set -euo pipefail
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$ID_CI_IMAGE"
+      - name: Test offline Sprite Studio, CHIP-8, Roc and collaboration graph contracts
         run: |
-          python3 pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
-          python3 pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
-          python3 pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
-          python3 pkgs/id/scripts/test_roc_graph_attach.py -v
-          python3 pkgs/id/scripts/test_shared_cargo_artifacts.py -v
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/id-holistic-matrix"
+          chmod 0777 "$RUNNER_TEMP/id-holistic-matrix"
+          git rev-parse HEAD > "$RUNNER_TEMP/id-holistic-matrix/revision.txt"
+          docker run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/id-holistic-matrix,dst=/report" \
+            "$ID_CI_IMAGE" bash -euo pipefail -c '
+              node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
+              python3 -I -B pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
+              python3 -I -B pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
+              node --test pkgs/id-explorer/platforms/test/system-registry.test.mjs
+              python3 -I -B pkgs/id/scripts/test_check_licenses.py -v
+              python3 -I -B pkgs/id/scripts/test_roc_app_ux_conformance.py -v
+              python3 -I -B pkgs/id/scripts/test_roc_package_modules.py -v
+              python3 -B pkgs/id/scripts/test_check_roc_zero_dependencies.py -v
+              python3 -B pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
+              python3 -B pkgs/id/scripts/test_check_static_caps.py -v
+              python3 -B pkgs/id/scripts/test_generate_ram_watch_descriptors.py -v
+              python3 -B pkgs/id/scripts/test_generate_holistic_matrix.py -v
+              python3 -I -B pkgs/id/scripts/generate_holistic_matrix.py --write --out /report/matrix.md
+              python3 -I -B pkgs/id/scripts/generate_holistic_matrix.py --check --out /report/matrix.md
+              python3 -I -B pkgs/id/scripts/test_verify_explorer_release_pair.py -v
+              python3 -I -B pkgs/id/scripts/test_verify_release_artifacts.py -v
+              node --test pkgs/id/tests/launchpad-release-cutover.test.mjs
+              python3 -B pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
+              python3 -B pkgs/id/scripts/test_shared_cargo_artifacts.py -v
+              python3 -I -B pkgs/id/scripts/test_roc_graph_attach.py -v
+              python3 -I -B pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
+            '
+      - name: Retain the exact-revision source census
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: id-holistic-matrix
+          path: ${{ runner.temp }}/id-holistic-matrix/
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/nav-worker-npm-cache
+          key: id-nav-worker-npm-${{ runner.os }}-${{ hashFiles('pkgs/id/nav-worker/package-lock.json') }}
+          restore-keys: |
+            id-nav-worker-npm-${{ runner.os }}-
       - name: Test the navigation Worker without publishing
-        working-directory: pkgs/id/nav-worker
         run: |
-          npm ci --no-audit --no-fund
-          npm run typecheck
-          npm test
-      - name: Test collaboration graph schema
-        run: |
-          # Match the test's inline dependency metadata.
-          python3 -m venv "$RUNNER_TEMP/collab-graph"
-          "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
-          "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nav-worker-npm-cache"
+          chmod 0777 "$RUNNER_TEMP/nav-worker-npm-cache"
+          docker run --rm --pull never --cap-drop ALL --security-opt no-new-privileges \
+            -e npm_config_cache=/tmp/npm-cache \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/id/nav-worker,dst=/work/nav-worker,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/pkgs/hosted-primitives,dst=/work/hosted-primitives,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/nav-worker-npm-cache,dst=/tmp/npm-cache" \
+            "$ID_CI_IMAGE" bash -euo pipefail -c '
+              mkdir -p /tmp/pkgs/id
+              cp -a /work/nav-worker /tmp/pkgs/id/nav-worker
+              cp -a /work/hosted-primitives /tmp/pkgs/hosted-primitives
+              cd /tmp/pkgs/id/nav-worker
+              npm ci --no-audit --no-fund
+              npm run typecheck
+              npm test
+            '
 
   # The classifier decides whether direct jobs are needed on both event
   # types. An idle schedule still selects none. Sunday runs full coverage.
+  # Note: no-world, native-formats, firmware-host, and atlas-notes-hosts
+  # intentionally remain on ubuntu-24.04 rather than ID_CI_IMAGE because
+  # Swatinem/rust-cache keys on host rustc -Vv and restores Cargo target
+  # trees owned by the runner user (uid 1001 vs ID_CI_IMAGE uid 1000) with
+  # host ld.lld via id-native-linker.sh, and atlas-notes-hosts additionally
+  # runs Playwright's --with-deps apt installer across two Cargo workspaces.
   native-formats:
     needs: [guard]
     if: needs.guard.outputs.run_native_formats == 'true'
@@ -953,10 +1023,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    env:
-      # Update together with the ID flake, Roc version or Playwright lock.
-      # Use the verified digest in container-images.yml's publish-id-ci summary.
-      ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:19a8a970274551040a663cf3acac9f17258f7666bfe83649208aa8305b5f3ccf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

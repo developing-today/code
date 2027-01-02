@@ -524,10 +524,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(breaks_l1.len(), 22);
+        assert_eq!(breaks_l1.len(), 23);
         assert!(breaks_l1.contains(&"chat.say"));
         assert!(breaks_l1.contains(&"time.now"));
         assert!(breaks_l1.contains(&"speech.synthesize"));
+        assert!(breaks_l1.contains(&"terminal.sandboxed"));
         assert!(!breaks_l1.contains(&"Screen"));
 
         // Even when caller asks for UnscopedImpure ceiling, UnscopedImpureInDefaultCeiling still fires.

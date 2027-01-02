@@ -1,10 +1,43 @@
 // Typed MCP tool definitions & dispatcher for multi-host (host.*), host pools
-// (pool.*), coding agents-as-tools (agent.*), and remaining fleet CLI parity
+// (pool.*), coding agents-as-tools (agent.*), and hosted fleet CLI parity
 // domains (fleet.dispatch.*, fleet.dispatch_test.*, fleet.orgs.*,
 // fleet.deploy.*, fleet.cert.*, fleet.agent.*, fleet.remote.*).
 
 import type { AuthDeps } from "./auth.ts";
 import { FailClosed } from "./errors.ts";
+import {
+  addAgentShortlist,
+  addFleetRemote,
+  applyHostTransportSet,
+  applyPoolMemberDrain,
+  applyPoolUpdate,
+  computeDeployPlan,
+  dispatchTypedCommander,
+  enqueueDispatch,
+  explainCertInput,
+  getAgentKinds,
+  getAgentNext,
+  getCertAlgorithms,
+  getCertInventory,
+  getCertProfile,
+  getDeployRegistry,
+  getDispatchStatus,
+  getFleetRemoteStats,
+  launchDispatch,
+  listAgentShortlist,
+  listFleetOrgs,
+  listFleetRemotes,
+  removeAgentShortlist,
+  removeFleetRemote,
+  runAgentDoctor,
+  runCertDoctor,
+  scanDispatchTest,
+  showFleetRemote,
+  submitDispatchTest,
+  syncFleetOrgs,
+  verifyCertSignature,
+  type ParityCallerScope,
+} from "./fleet-parity.ts";
 import { dispatchHostAction, hostsStoreFrom, runCapabilitySelfTest, telemetryStoreFrom } from "./host-dispatch.ts";
 import {
   DEFAULT_MAX_SESSION_AGE_SEC,
@@ -71,7 +104,8 @@ export function localMcpServersCommand(): string {
   return localMcpCommand(["ls"]);
 }
 
-export function localMcpSearchCommand(query: string): string {
+export function localMcpSearchCommand(query: unknown): string {
+  if (typeof query !== "string") throw new FailClosed(400, "invalid_query", "query must be a string.");
   const q = query.trim();
   if (!q || q.length > 200) {
     throw new FailClosed(400, "invalid_query", "query must be 1-200 characters.");
@@ -79,7 +113,9 @@ export function localMcpSearchCommand(query: string): string {
   return localMcpCommand(["search", q]);
 }
 
-export function localMcpCallCommand(server: string, tool: string, args: unknown): string {
+export function localMcpCallCommand(server: unknown, tool: unknown, args: unknown): string {
+  if (typeof server !== "string") throw new FailClosed(400, "invalid_server", "server must be a string.");
+  if (typeof tool !== "string") throw new FailClosed(400, "invalid_tool", "tool must be a string.");
   if (!LOCAL_MCP_NAME_RE.test(server) || server.includes("..")) {
     throw new FailClosed(
       400,
@@ -264,6 +300,40 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     },
   },
   {
+    name: "host.transport.set",
+    description: "Replace host transports[] or upsert/remove a single transport entry on a host.",
+    requiredScope: "hosts:admin",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        host: { type: "string" },
+        transports: { type: "array" },
+        transport: { type: "object" },
+        id: { type: "string" },
+        kind: { type: "string", enum: ["cloudflare_tunnel", "tailscale_relay", "ssh_relay", "desktop_commander"] },
+        enabled: { type: "boolean" },
+        priority: { type: "number" },
+        url: { type: "string" },
+        tunnel_id: { type: "string" },
+        relay_host_id: { type: "string" },
+        target_address: { type: "string" },
+        port: { type: "integer", minimum: 1, maximum: 65535 },
+        ssh_user: { type: "string" },
+        ssh_host: { type: "string" },
+        ssh_port: { type: "integer", minimum: 1, maximum: 65535 },
+        ssh_key_secret: { type: "string" },
+        pinned_host_key: { type: "string" },
+        access_client_id_secret: { type: "string" },
+        access_client_secret_secret: { type: "string" },
+        bearer_secret: { type: "string" },
+        remove: { type: "boolean" },
+      },
+      required: ["host"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "host.delete",
     description: "Remove a host from the registry and all pools.",
     requiredScope: "hosts:admin",
@@ -374,6 +444,99 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
         arguments: { type: "object" },
       },
       required: ["tool"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.commander.exec",
+    description: "Run a process via Desktop Commander start_process on a host or pool.",
+    requiredScope: "hosts:exec",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...HOST_POOL_TARGET_PROPS,
+        command: { type: "string" },
+        timeout_ms: { type: "number" },
+        shell: { type: "string" },
+      },
+      required: ["command"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.commander.read_file",
+    description: "Read a file via Desktop Commander read_file on a host or pool.",
+    requiredScope: "hosts:exec",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...HOST_POOL_TARGET_PROPS,
+        path: { type: "string" },
+        offset: { type: "number" },
+        length: { type: "number" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.commander.write_file",
+    description: "Write a file via Desktop Commander write_file on a host or pool.",
+    requiredScope: "hosts:exec",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...HOST_POOL_TARGET_PROPS,
+        path: { type: "string" },
+        content: { type: "string" },
+        mode: { type: "string", enum: ["rewrite", "append"] },
+      },
+      required: ["path", "content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.commander.list_dir",
+    description: "List directory entries via Desktop Commander list_directory on a host or pool.",
+    requiredScope: "hosts:exec",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...HOST_POOL_TARGET_PROPS,
+        path: { type: "string" },
+        depth: { type: "number" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.commander.process_list",
+    description: "List running processes via Desktop Commander list_processes on a host or pool.",
+    requiredScope: "hosts:exec",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: { ...HOST_POOL_TARGET_PROPS },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "host.commander.process_kill",
+    description: "Terminate a process by PID via Desktop Commander kill_process on a host or pool.",
+    requiredScope: "hosts:exec",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...HOST_POOL_TARGET_PROPS,
+        pid: { type: "integer", minimum: 1 },
+      },
+      required: ["pid"],
       additionalProperties: false,
     },
   },
@@ -494,6 +657,28 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     },
   },
   {
+    name: "pool.update",
+    description: "Update host pool name, description, enabled state, auto-enroll, session age, or capability filters.",
+    requiredScope: "pools:write",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pool_id: { type: "string" },
+        name: { type: "string" },
+        description: { type: "string" },
+        enabled: { type: "boolean" },
+        auto_enroll: { type: "boolean" },
+        max_session_age_sec: { type: "number" },
+        required_capabilities: { type: "array", items: { type: "string" } },
+        wanted_capabilities: { type: "array", items: { type: "string" } },
+        excluded_capabilities: { type: "array", items: { type: "string" } },
+      },
+      required: ["pool_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "pool.delete",
     description: "Delete a host pool by pool_id.",
     requiredScope: "pools:write",
@@ -530,6 +715,22 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     inputSchema: {
       type: "object",
       properties: { pool_id: { type: "string" }, host_id: { type: "string" } },
+      required: ["pool_id", "host_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pool.member.drain",
+    description: "Drain or undrain an existing host member in a pool.",
+    requiredScope: "pools:write",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pool_id: { type: "string" },
+        host_id: { type: "string" },
+        drained: { type: "boolean" },
+      },
       required: ["pool_id", "host_id"],
       additionalProperties: false,
     },
@@ -666,10 +867,52 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "fleet.remote.add",
+    description: "Register or update a fleet remote host target.",
+    requiredScope: "fleet:remote",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        host_id: { type: "string" },
+        hostname: { type: "string" },
+        display_name: { type: "string" },
+        transports: { type: "array" },
+        capabilities: { type: ["array", "object"] },
+        tags: { type: "array", items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.remote.remove",
+    description: "Remove a fleet remote host target by host ID or hostname.",
+    requiredScope: "fleet:remote",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "fleet.orgs.list",
-    description: "List GitHub organizations visible to the configured Fleet GitHub App pool.",
+    description: "List GitHub organizations visible to the configured Fleet GitHub App pool (with D1 cache fallback).",
     requiredScope: "fleet:orgs",
     mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: { cached_only: { type: "boolean" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.orgs.sync",
+    description: "Query live GitHub App installations and personal orgs, refreshing the D1 orgs cache.",
+    requiredScope: "fleet:orgs",
+    mutating: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -710,6 +953,56 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     },
   },
   {
+    name: "fleet.cert.inventory",
+    description:
+      "List configured verify key IDs, SHA-256 fingerprints, signing key IDs, and host cert reference names (never secret values).",
+    requiredScope: "fleet:cert",
+    mutating: false,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "fleet.cert.explain",
+    description:
+      "Parse and inspect a PEM block, v1.ed25519 stamp_sig, base64url Ed25519 public key, or configured key_id.",
+    requiredScope: "fleet:cert",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        pem: { type: "string" },
+        stamp_sig: { type: "string" },
+        public_key_b64url: { type: "string" },
+        key_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.cert.verify",
+    description: "Verify a stamp provenance object or raw Ed25519 signature via WebCrypto.",
+    requiredScope: "fleet:cert",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        provenance: { type: "object" },
+        message: { type: "string" },
+        encoding: { type: "string", enum: ["utf-8", "base64url"] },
+        signature_b64url: { type: "string" },
+        public_key_b64url: { type: "string" },
+        key_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.cert.doctor",
+    description: "Run PKI configuration and live WebCrypto Ed25519 sign/verify health checks.",
+    requiredScope: "fleet:cert",
+    mutating: false,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
     name: "fleet.agent.kinds",
     description: "List supported fleet agent enrollment kinds.",
     requiredScope: "fleet:read",
@@ -718,10 +1011,61 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
   },
   {
     name: "fleet.agent.doctor",
-    description: "Check hosted fleet control-plane health (hosts, pools, telemetry backend, queue).",
+    description: "Check hosted fleet control-plane health (hosts, pools, telemetry backend, queue, bridge, shortlist).",
     requiredScope: "fleet:read",
     mutating: false,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "fleet.agent.next",
+    description:
+      "Resolve the next piece of work down the intake ladder (unread bridge commands -> shortlist -> queued tasks).",
+    requiredScope: "fleet:read",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: { queue: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.agent.shortlist.list",
+    description: "List prioritized items on the hosted agent work shortlist.",
+    requiredScope: "fleet:read",
+    mutating: false,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "fleet.agent.shortlist.add",
+    description: "Add or update an item on the hosted agent work shortlist.",
+    requiredScope: "fleet:queue",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        title: { type: "string" },
+        repo: { type: "string" },
+        issue_number: { type: "integer", minimum: 1 },
+        task_id: { type: "integer", minimum: 1 },
+        priority: { type: "integer" },
+        notes: { type: "string" },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.agent.shortlist.remove",
+    description: "Remove an item from the hosted agent work shortlist by id.",
+    requiredScope: "fleet:queue",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
   },
   {
     name: "fleet.dispatch.status",
@@ -731,11 +1075,86 @@ export const EXTENDED_HOST_POOL_AGENT_TOOLS: readonly ExtendedToolDef[] = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "fleet.dispatch.launch",
+    description: "Launch a GitHub Actions workflow dispatch OR execute a build command on an eligible host/pool.",
+    requiredScope: "fleet:dispatch",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: { type: "string" },
+        workflow_id: { type: "string" },
+        ref: { type: "string" },
+        inputs: { type: "object" },
+        host: { type: "string" },
+        pool: { type: "string" },
+        session_id: { type: "string" },
+        transport_kind: {
+          type: "string",
+          enum: ["cloudflare_tunnel", "tailscale_relay", "ssh_relay", "desktop_commander"],
+        },
+        command: { type: "string" },
+        cwd: { type: "string" },
+        env: { type: "object" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.dispatch.enqueue",
+    description: "Enqueue work onto the hosted Fleet Queue via dispatch.",
+    requiredScope: "fleet:dispatch",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        queue: { type: "string" },
+        repo: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+        priority: { type: "integer" },
+        dedupe_key: { type: "string" },
+        platform: { type: "string" },
+        payload: { type: "object" },
+      },
+      additionalProperties: true,
+    },
+  },
+  {
     name: "fleet.dispatch_test.status",
     description: "Check dispatch-test runner pool readiness.",
     requiredScope: "fleet:dispatch",
     mutating: false,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "fleet.dispatch_test.scan",
+    description: "Scan online build hosts, enabled pools, and active GitHub Actions runs for free CI capacity.",
+    requiredScope: "fleet:dispatch",
+    mutating: false,
+    inputSchema: {
+      type: "object",
+      properties: { repo: { type: "string" }, workflow_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "fleet.dispatch_test.submit",
+    description: "Submit a typed dispatch-test CI run via an allowlisted test profile or workflow_id.",
+    requiredScope: "fleet:dispatch",
+    mutating: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: { type: "string" },
+        profile: { type: "string" },
+        workflow_id: { type: "string" },
+        ref: { type: "string" },
+        inputs: { type: "object" },
+      },
+      required: ["repo"],
+      additionalProperties: false,
+    },
   },
 ];
 
@@ -745,31 +1164,11 @@ export function getExtendedToolDef(name: string): ExtendedToolDef | undefined {
   return EXTENDED_TOOL_MAP.get(name);
 }
 
-const DEPLOY_UNITS = [
-  {
-    name: "fleet-hosted",
-    paths: ["pkgs/fleet/hosted-worker/", "pkgs/hosted-primitives/"],
-    workflow: "fleet-hosted-deploy.yml",
-  },
-  { name: "mcpx", paths: ["pkgs/mcpx/worker/", "pkgs/hosted-primitives/"], workflow: "mcpx-auto-release.yml" },
-  { name: "pm-service", paths: ["pm-stack/pm-service/", "pkgs/hosted-primitives/"], workflow: "pm-service-deploy.yml" },
-  {
-    name: "pm-console-edge",
-    paths: ["pm-stack/console/edge/", "pm-stack/console/public/"],
-    workflow: "pm-console-edge-deploy.yml",
-  },
-  { name: "pm-console-android", paths: ["pm-stack/console/android/"], workflow: "pm-console-android.yml" },
-  {
-    name: "desktop-commander",
-    paths: ["pkgs/desktop-commander/worker/"],
-    workflow: "desktop-commander-auto-release.yml",
-  },
-];
-
 export async function callExtendedHostPoolAgentTool(
   deps: AuthDeps,
   name: string,
   args: Record<string, unknown>,
+  caller?: ParityCallerScope,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const store = hostsStoreFrom(deps);
   const telemetry = telemetryStoreFrom(deps);
@@ -869,6 +1268,10 @@ export async function callExtendedHostPoolAgentTool(
       };
       host.updated_at = new Date().toISOString();
       await store.upsertHost(host);
+      return { status: 200, body: { ok: true, host } };
+    }
+    case "host.transport.set": {
+      const host = await applyHostTransportSet(store, String(args.host ?? ""), args);
       return { status: 200, body: { ok: true, host } };
     }
     case "host.delete": {
@@ -998,16 +1401,28 @@ export async function callExtendedHostPoolAgentTool(
         allow_stale_session: args.allow_stale_session === true,
         allow_invalidated_watch: args.allow_invalidated_watch === true,
       });
+    case "host.commander.exec":
+      return dispatchTypedCommander(deps, "exec", args);
+    case "host.commander.read_file":
+      return dispatchTypedCommander(deps, "read_file", args);
+    case "host.commander.write_file":
+      return dispatchTypedCommander(deps, "write_file", args);
+    case "host.commander.list_dir":
+      return dispatchTypedCommander(deps, "list_dir", args);
+    case "host.commander.process_list":
+      return dispatchTypedCommander(deps, "process_list", args);
+    case "host.commander.process_kill":
+      return dispatchTypedCommander(deps, "process_kill", args);
     case "host.local_mcp.servers":
       return dispatchLocalMcp(deps, args, "host.local_mcp.servers", localMcpServersCommand());
     case "host.local_mcp.search":
-      return dispatchLocalMcp(deps, args, "host.local_mcp.search", localMcpSearchCommand(String(args.query ?? "")));
+      return dispatchLocalMcp(deps, args, "host.local_mcp.search", localMcpSearchCommand(args.query));
     case "host.local_mcp.call":
       return dispatchLocalMcp(
         deps,
         args,
         "host.local_mcp.call",
-        localMcpCallCommand(String(args.server ?? ""), String(args.tool ?? ""), args.arguments),
+        localMcpCallCommand(args.server, args.tool, args.arguments),
       );
     case "host.session.list":
       return {
@@ -1072,6 +1487,10 @@ export async function callExtendedHostPoolAgentTool(
       await store.upsertPool(pool);
       return { status: 201, body: { ok: true, pool } };
     }
+    case "pool.update": {
+      const pool = await applyPoolUpdate(store, String(args.pool_id ?? ""), args);
+      return { status: 200, body: { ok: true, pool } };
+    }
     case "pool.delete": {
       const deleted = await store.deletePool(String(args.pool_id ?? ""));
       if (!deleted) throw new FailClosed(404, "pool_not_found", `pool '${String(args.pool_id)}' not found`);
@@ -1104,6 +1523,15 @@ export async function callExtendedHostPoolAgentTool(
       pool.members = pool.members.filter((m) => m.host_id !== String(args.host_id ?? ""));
       pool.updated_at = new Date().toISOString();
       await store.upsertPool(pool);
+      return { status: 200, body: { ok: true, pool } };
+    }
+    case "pool.member.drain": {
+      const pool = await applyPoolMemberDrain(
+        store,
+        String(args.pool_id ?? ""),
+        String(args.host_id ?? ""),
+        args.drained !== false,
+      );
       return { status: 200, body: { ok: true, pool } };
     }
     case "pool.select_preview": {
@@ -1222,93 +1650,82 @@ export async function callExtendedHostPoolAgentTool(
 
     // ── Fleet binary parity domains ────────────────────────────────────────
     case "fleet.remote.list":
-      return { status: 200, body: { ok: true, remotes: await store.listHosts() } };
-    case "fleet.remote.show": {
-      const host = await store.findHostByName(String(args.name ?? ""));
-      if (!host) throw new FailClosed(404, "remote_not_found", `remote '${String(args.name)}' not found`);
-      return { status: 200, body: { ok: true, remote: host } };
-    }
-    case "fleet.remote.stats": {
-      const hosts = await store.listHosts();
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          total: hosts.length,
-          online: hosts.filter((h) => h.status === "online").length,
-          offline: hosts.filter((h) => h.status === "offline").length,
-          degraded: hosts.filter((h) => h.status === "degraded").length,
-          telemetry_backend: telemetry.backend,
-        },
-      };
-    }
+      return { status: 200, body: await listFleetRemotes(deps) };
+    case "fleet.remote.show":
+      return { status: 200, body: await showFleetRemote(deps, args.name) };
+    case "fleet.remote.stats":
+      return { status: 200, body: await getFleetRemoteStats(deps) };
+    case "fleet.remote.add":
+      return addFleetRemote(deps, args);
+    case "fleet.remote.remove":
+      return { status: 200, body: await removeFleetRemote(deps, args.name) };
     case "fleet.orgs.list":
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          orgs: ["developing-today", "dezren39", "developing-today-forks"],
-        },
-      };
+      return { status: 200, body: await listFleetOrgs(deps, { cachedOnly: args.cached_only === true }) };
+    case "fleet.orgs.sync":
+      return { status: 200, body: await syncFleetOrgs(deps) };
     case "fleet.deploy.registry":
-      return { status: 200, body: { ok: true, units: DEPLOY_UNITS } };
-    case "fleet.deploy.plan": {
-      const paths = Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === "string") : [];
-      const affected = DEPLOY_UNITS.filter((u) => paths.some((p) => u.paths.some((prefix) => p.startsWith(prefix))));
-      return { status: 200, body: { ok: true, affected_units: affected } };
-    }
+      return { status: 200, body: getDeployRegistry() };
+    case "fleet.deploy.plan":
+      return { status: 200, body: computeDeployPlan(args.paths) };
     case "fleet.cert.algorithms":
-      return {
-        status: 200,
-        body: { ok: true, algorithms: ["Ed25519", "ECDSA-P256-SHA256", "ECDSA-P384-SHA384", "RSA-PSS-SHA256"] },
-      };
-    case "fleet.cert.profile": {
-      const role = String(args.role ?? "leaf");
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          role,
-          key_algorithm: "Ed25519",
-          max_ttl_days: role === "root" ? 3650 : role === "issuer" ? 730 : 90,
-          san_required: role === "leaf" || role === "host",
-        },
-      };
-    }
+      return { status: 200, body: getCertAlgorithms() };
+    case "fleet.cert.profile":
+      return { status: 200, body: getCertProfile(args.role) };
+    case "fleet.cert.inventory":
+      return { status: 200, body: await getCertInventory(deps) };
+    case "fleet.cert.explain":
+      return { status: 200, body: await explainCertInput(deps, args) };
+    case "fleet.cert.verify":
+      return { status: 200, body: await verifyCertSignature(deps, args) };
+    case "fleet.cert.doctor":
+      return { status: 200, body: await runCertDoctor(deps) };
     case "fleet.agent.kinds":
+      return { status: 200, body: getAgentKinds() };
+    case "fleet.agent.doctor":
+      return { status: 200, body: await runAgentDoctor(deps) };
+    case "fleet.agent.next":
       return {
         status: 200,
-        body: { ok: true, kinds: ["opencode", "claude", "codex", "gemini", "antigravity", "host", "http-connector"] },
+        body: await getAgentNext(
+          deps,
+          typeof args.queue === "string" && args.queue.trim() ? { queue: args.queue.trim() } : {},
+        ),
       };
-    case "fleet.agent.doctor": {
-      const hosts = await store.listHosts();
-      const pools = await store.listPools();
+    case "fleet.agent.shortlist.list":
+      return { status: 200, body: await listAgentShortlist(deps) };
+    case "fleet.agent.shortlist.add":
       return {
-        status: 200,
-        body: {
-          ok: true,
-          hosts_total: hosts.length,
-          hosts_online: hosts.filter((h) => h.status === "online").length,
-          pools_total: pools.length,
-          telemetry_backend: telemetry.backend,
-          queue_configured: !!deps.queueStore,
-          bridge_configured: !!deps.bridge,
-        },
+        status: 201,
+        body: await addAgentShortlist(deps, args, caller?.agentId ?? "mcp", caller),
       };
-    }
+    case "fleet.agent.shortlist.remove":
+      return { status: 200, body: await removeAgentShortlist(deps, args.id) };
     case "fleet.dispatch.status":
-    case "fleet.dispatch_test.status": {
-      const hosts = await store.listHosts();
-      const pools = await store.listPools();
+    case "fleet.dispatch_test.status":
+      return { status: 200, body: await getDispatchStatus(deps) };
+    case "fleet.dispatch.launch":
+      return launchDispatch(deps, args, caller);
+    case "fleet.dispatch.enqueue":
       return {
         status: 200,
-        body: {
-          ok: true,
-          online_hosts: hosts.filter((h) => h.status === "online" && h.enabled).map((h) => h.host_id),
-          enabled_pools: pools.filter((p) => p.enabled).map((p) => p.pool_id),
-        },
+        body: await enqueueDispatch(deps, args, caller?.bindingId ?? "00000000000000000000000000000000", caller),
       };
-    }
+    case "fleet.dispatch_test.scan":
+      return {
+        status: 200,
+        body: await scanDispatchTest(
+          deps,
+          {
+            ...(typeof args.repo === "string" && args.repo.trim() ? { repo: args.repo.trim() } : {}),
+            ...(typeof args.workflow_id === "string" && args.workflow_id.trim()
+              ? { workflow_id: args.workflow_id.trim() }
+              : {}),
+          },
+          caller,
+        ),
+      };
+    case "fleet.dispatch_test.submit":
+      return { status: 200, body: await submitDispatchTest(deps, args, caller) };
     default:
       throw new FailClosed(404, "unknown_tool", `unknown extended tool '${name}'`);
   }

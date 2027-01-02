@@ -1,3 +1,7 @@
+// ABI.md drift audit (2027-01-02T15:09:12Z, base 284e00a3bab9): pure-Rust integration
+// test for id_core::membership::frontier::CausalIndex (linear auth chains, non-auth
+// hop walk-through, minimal dominance). Contains zero C/Roc FFI or ABI symbols;
+// no ABI.md drift detected. Refs #20792
 //! Integration tests pinning `id_core::membership::frontier::CausalIndex`
 //! linear auth chains, non-auth hop walk-through, and minimal dominance.
 

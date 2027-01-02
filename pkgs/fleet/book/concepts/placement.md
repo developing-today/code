@@ -75,7 +75,15 @@ From the registry's `owners` table:
 
 So the working summary is caps of 40/20/20, and a macOS cap of 5 for every
 owner. An owner missing from the table, or a missing cap field, yields cap 0
-— zero free slots, unusable in Tier 1. `plan` and `private_minutes_monthly`
+— zero free slots, unusable in Tier 1. The optional owner-level
+`placement_load_bias_slots` defaults to zero and is bounded to 0–1.
+The canonical developing-today owner has bias 1; forks and personal
+have bias 0. This only adjusts ranking of measured eligible candidates,
+not capacity, broker admission, or sticky followup. It prefers the
+alternative pools at equal occupancy or when they have one extra
+occupied slot, and still uses developing-today when its real load is
+more than one slot smaller or other pools are unavailable.
+`plan` and `private_minutes_monthly`
 are **advisory** registry documentation; the placement code never reads them, and
 GitHub private-repo minute billing is not modelled in the cascade.
 
@@ -98,15 +106,17 @@ macOS-specific load measurement anywhere.
    failure.
 2. **Tier 1 — free GitHub-hosted Actions.** Every `github-actions` surface
    that is eligible with `free_slots > 0`, sorted ascending by
-   `(load, owner_last_dispatch, selection_priority, surface_last_dispatch,
-surface_id)`: least-loaded owner first; among equals, the
+   `(load + placement_load_bias_slots, placement_load_bias_slots,
+owner_last_dispatch, selection_priority, surface_last_dispatch,
+surface_id)`: lowest adjusted owner load first; among equal adjusted
+   loads, the lower owner bias wins; among equal bias, the
    least-recently-used owner (an owner never used sorts before all used
    owners); then registry priority; then per-surface last dispatch; then the
    surface id alphabetically. The rotation is owner-first. Surfaces whose
    owner load is not fully observed carry no numeric estimate; if no
    eligible surface has measured headroom, one unknown-capacity surface may
-   still be picked — deterministically, by the same rotation order minus
-   load — under the unknown-capacity rule, which the pick's reasoning line
+   still be picked — deterministically, by the original rotation order without
+   load or bias — under the unknown-capacity rule, which the pick's reasoning line
    names. A surface whose known subtotal already reaches its cap is proven
    saturated and is never picked this way.
 3. **Tier 2 — Blacksmith. Removed 2026-12-28** (Drew's order; Blacksmith

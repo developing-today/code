@@ -181,6 +181,7 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "host.update": "Update host enabled state, status, purposes, capabilities, or tags.",
   "host.purpose.set": "Enable or disable a single purpose on a host.",
   "host.capability.set": "Configure a single capability on a host (enabled, poolable, expected).",
+  "host.transport.set": "Replace host transports[] or upsert/remove a single transport entry on a host.",
   "host.delete": "Remove a host from the registry and all pools.",
   "host.selftest": "Run an independent capability self-test against a host over its configured transport.",
   "host.configure":
@@ -190,6 +191,12 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "host.telemetry.ingest": "Ingest a host telemetry snapshot into the configured external telemetry store.",
   "host.exec": "Execute a command on a direct host or pool with sticky session affinity and watch checks.",
   "host.commander.call": "Invoke any Desktop Commander MCP tool on a host or pool with sticky session affinity.",
+  "host.commander.exec": "Run a process via Desktop Commander start_process on a host or pool.",
+  "host.commander.read_file": "Read a file via Desktop Commander read_file on a host or pool.",
+  "host.commander.write_file": "Write a file via Desktop Commander write_file on a host or pool.",
+  "host.commander.list_dir": "List directory entries via Desktop Commander list_directory on a host or pool.",
+  "host.commander.process_list": "List running processes via Desktop Commander list_processes on a host or pool.",
+  "host.commander.process_kill": "Terminate a process by PID via Desktop Commander kill_process on a host or pool.",
   "host.local_mcp.servers":
     "List the local MCP servers configured on a host (for example the laptop's stdio servers). Needs that host awake; hosted tools work while it sleeps.",
   "host.local_mcp.search":
@@ -202,9 +209,11 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "pool.list": "List all host pools and their members.",
   "pool.get": "Get one host pool by pool_id.",
   "pool.create": "Create a host pool with required, wanted, and excluded capabilities.",
+  "pool.update": "Update host pool name, description, enabled state, auto-enroll, session age, or capability filters.",
   "pool.delete": "Delete a host pool by pool_id.",
   "pool.member.add": "Add or update a host member in a pool.",
   "pool.member.remove": "Remove a host member from a pool.",
+  "pool.member.drain": "Drain or undrain an existing host member in a pool.",
   "pool.select_preview": "Preview which host a pool would pick next using least-busy round-robin scoring.",
   "agent.models": "List available coding agent models on a host or pool.",
   "agent.run": "Launch a coding agent task on a host or pool, accepting model, prompt, directory, and session_id.",
@@ -216,13 +225,35 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "fleet.remote.list": "List fleet remote targets (backed by the multi-host registry).",
   "fleet.remote.show": "Show one fleet remote target by host ID or hostname.",
   "fleet.remote.stats": "Show summary stats across all registered fleet remotes.",
-  "fleet.orgs.list": "List GitHub organizations visible to the configured Fleet GitHub App pool.",
+  "fleet.remote.add": "Register or update a fleet remote host target.",
+  "fleet.remote.remove": "Remove a fleet remote host target by host ID or hostname.",
+  "fleet.orgs.list":
+    "List GitHub organizations visible to the configured Fleet GitHub App pool (with D1 cache fallback).",
+  "fleet.orgs.sync": "Query live GitHub App installations and personal orgs, refreshing the D1 orgs cache.",
   "fleet.deploy.registry": "Return known Cloudflare Worker deployable units and health endpoints.",
   "fleet.deploy.plan": "Compute affected deployable units from a list of changed file paths.",
   "fleet.cert.algorithms": "List supported PKI/WebCrypto signature and key algorithms.",
   "fleet.cert.profile": "Describe the fleet PKI certificate profile for a named role.",
+  "fleet.cert.inventory":
+    "List configured verify key IDs, SHA-256 fingerprints, signing key IDs, and host cert reference names (never secret values).",
+  "fleet.cert.explain":
+    "Parse and inspect a PEM block, v1.ed25519 stamp_sig, base64url Ed25519 public key, or configured key_id.",
+  "fleet.cert.verify": "Verify a stamp provenance object or raw Ed25519 signature via WebCrypto.",
+  "fleet.cert.doctor": "Run PKI configuration and live WebCrypto Ed25519 sign/verify health checks.",
   "fleet.agent.kinds": "List supported fleet agent enrollment kinds.",
-  "fleet.agent.doctor": "Check hosted fleet control-plane health (hosts, pools, telemetry backend, queue).",
+  "fleet.agent.doctor":
+    "Check hosted fleet control-plane health (hosts, pools, telemetry backend, queue, bridge, shortlist).",
+  "fleet.agent.next":
+    "Resolve the next piece of work down the intake ladder (unread bridge commands -> shortlist -> queued tasks).",
+  "fleet.agent.shortlist.list": "List prioritized items on the hosted agent work shortlist.",
+  "fleet.agent.shortlist.add": "Add or update an item on the hosted agent work shortlist.",
+  "fleet.agent.shortlist.remove": "Remove an item from the hosted agent work shortlist by id.",
   "fleet.dispatch.status": "Check hosted dispatch service status and active host pool readiness.",
+  "fleet.dispatch.launch":
+    "Launch a GitHub Actions workflow dispatch OR execute a build command on an eligible host/pool.",
+  "fleet.dispatch.enqueue": "Enqueue work onto the hosted Fleet Queue via dispatch.",
   "fleet.dispatch_test.status": "Check dispatch-test runner pool readiness.",
+  "fleet.dispatch_test.scan":
+    "Scan online build hosts, enabled pools, and active GitHub Actions runs for free CI capacity.",
+  "fleet.dispatch_test.submit": "Submit a typed dispatch-test CI run via an allowlisted test profile or workflow_id.",
 };

@@ -24,7 +24,7 @@ companions = []
 upstream_name = "ZZT"
 tier = "clean-room-subset"
 guest_format = "Classic ZZT world file (.zzt)"
-scope = "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID/Roc app platform."
+scope = "Clean-room classic ZZT board parser and bounded ZZT-OOP interpreter (60x25 boards, dual 640x400 CGA16 framebuffer and 80x25 text screen, event-driven WebAudio tone synthesis, no DOS binaries). Not an ID app platform."
 
 [components.vm]
 kind = "oop-world-vm"
@@ -79,3 +79,7 @@ optional = ["audio.tone"]
 [performance]
 class = "ecs-turn-based"
 iteration = "bounded-oop-cycle-budget-per-tick"
+
+[leaderboard]
+canonical_board_id = "system:zzt:cart:<slug>"
+replay_schema = "id.vm-replay/v1"

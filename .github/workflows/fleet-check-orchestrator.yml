@@ -5,9 +5,9 @@ run-name: "fleet-check-orchestrator ${{ inputs.dispatch_id || format('{0}@{1}', 
 # Worker (GitHub App 5612056) or manually via workflow_dispatch / workflow_call.
 # No push or pull_request triggers — complies with .github/ci-policy.md.
 #
-# Runner policy: GitHub-hosted ubuntu-24.04 for auto and explicit github
-# while Blacksmith remains disabled (2026-12-28). Provider selection happens
-# before dispatch at the caller; no separate runner admission is necessary.
+# Runner policy: GitHub-hosted only while Blacksmith is disabled.
+# A static runner label is the second guard, independent of the Worker.
+# Legacy callable runner inputs remain compatible but cannot select a paid runner.
 
 on:
   workflow_call:
@@ -32,8 +32,7 @@ on:
         required: false
         default: "auto"
       runner:
-        # blacksmith (kept, disabled 2026-12-28): description: "Runner provider: auto, blacksmith, or github"
-        description: "Runner provider: auto or github (auto resolves to github)"
+        description: "Runner provider: auto or github (always GitHub-hosted while Blacksmith is disabled)"
         type: string
         required: false
         default: "auto"
@@ -81,14 +80,13 @@ on:
           - nix-dep-gate
           - custom
       runner:
-        # blacksmith (kept, disabled 2026-12-28): description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
-        description: "Runner provider: auto or github (auto resolves to github)"
+        description: "Runner provider: auto or github (always GitHub-hosted while Blacksmith is disabled)"
         type: choice
         required: false
         default: "auto"
         options:
           - auto
-          # blacksmith (kept, disabled 2026-12-28): - blacksmith
+          # Blacksmith disabled (2026-12-28); never selectable.
           - github
       dispatch_id:
         description: "Correlation id (leave blank for manual dispatches)"
@@ -114,9 +112,23 @@ permissions:
   contents: read
 
 jobs:
+  deploy-flake-checks:
+    name: deploy-flake-checks (${{ inputs.repo }})
+    if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'deploy-flake-checks' }}
+    uses: ./.github/workflows/deploy-flake-checks.yml
+    with:
+      ref: ${{ inputs.sha || inputs.ref }}
+
+  id-docs:
+    name: id-docs (${{ inputs.repo }})
+    if: ${{ inputs.repo == 'developing-today/code' && inputs.profile == 'id-docs' }}
+    uses: ./.github/workflows/id-docs.yml
+    with:
+      ref: ${{ inputs.sha || inputs.ref }}
+
   execute:
     name: run ${{ inputs.profile }} (${{ inputs.repo }})
-    # GitHub-only while Blacksmith is disabled. No separate runner-selection job.
+    if: ${{ !(inputs.repo == 'developing-today/code' && (inputs.profile == 'deploy-flake-checks' || inputs.profile == 'id-docs')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -131,9 +143,11 @@ jobs:
           REPO: ${{ inputs.repo }}
           PROFILE: ${{ inputs.profile }}
           CUSTOM_CMD: ${{ inputs.command }}
+          RUNNER_PROVIDER: github
+          RUNNER_LABEL: ubuntu-24.04
         run: |
           set -euo pipefail
-          echo "Running profile=${PROFILE} on repo=${REPO} runner=github"
+          echo "Running profile=${PROFILE} on repo=${REPO} provider=${RUNNER_PROVIDER} runs_on=${RUNNER_LABEL}"
           case "$PROFILE" in
             id-docs)
               if [ -f .github/scripts/check-ci-policy-agreement.sh ]; then
@@ -175,6 +189,8 @@ jobs:
           TARGET_SHA: ${{ inputs.sha || github.sha }}
           PROFILE: ${{ inputs.profile }}
           JOB_STATUS: ${{ job.status }}
+          RUNNER_PROVIDER: github
+          RUNNER_LABEL: ubuntu-24.04
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -190,7 +206,7 @@ jobs:
             --arg profile "$PROFILE" \
             --arg conclusion "$conclusion" \
             --arg run_url "$RUN_URL" \
-            --arg summary "Manual dispatch on ubuntu-24.04 finished with \`${conclusion}\`." \
+            --arg summary "Manual dispatch on ${RUNNER_LABEL} (provider=${RUNNER_PROVIDER}) finished with \`${conclusion}\`." \
             '{repo: $repo, sha: $sha, profile: $profile, status: "completed", conclusion: $conclusion, run_url: $run_url, summary: $summary}')"
           curl -fsS -X POST \
             -H "Authorization: Bearer ${GITHUB_CI_ADMIN_TOKEN}" \

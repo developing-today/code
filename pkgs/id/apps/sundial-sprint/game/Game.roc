@@ -1,6 +1,8 @@
 import lib.RocJson
 import lib.RocText
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Sundial Sprint: bounded integer 12-sector ring with a rotating 3-sector shade wedge.
 # Stay inside the shade to build combo and avoid heat (heat == 3 -> scorched).
@@ -21,7 +23,12 @@ Model : {
     pending : Str,
     tape : Str,
     phase : Str,
+    paused : Bool,
     notice : Str,
+    wave : U64,
+    endless : Bool,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -50,7 +57,7 @@ noon_bonus : U64
 noon_bonus = 150
 
 init : U64 -> Model
-init = |seed| {
+init = |seed| { difficulty: "normal", refused_caps: [],
     shift: seed % 2,
     pos: 0,
     vel: 1,
@@ -66,7 +73,10 @@ init = |seed| {
     pending: "",
     tape: "",
     phase: "in_progress",
+    paused: Bool.False,
     notice: "Stay in shade! Noon arc = +150",
+    wave: 1,
+    endless: Bool.False,
 }
 
 accel : U64, Str -> U64
@@ -109,7 +119,7 @@ grade = |m|
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
         m
     } else {
         key = first_key(m.pending)
@@ -152,23 +162,37 @@ tick = |m| {
             else if key == "x" and m.cool > 0 { "Dash cooling; stayed in shade" }
             else if dashed { "Dashed in shade! Combo ${next_combo.to_str()}" }
             else { "In shade! Combo ${next_combo.to_str()}, beat ${next_ticks.to_str()}/24" }
-        {
-            ..m,
-            pos: next_pos,
-            vel: next_vel,
-            wedge: next_wedge,
-            heat: next_heat,
-            combo: next_combo,
-            best_combo: next_best,
-            perfect_arc: next_perfect_arc,
-            noon_combos: next_noon_combos,
-            cool: next_cool,
-            score: next_score,
-            ticks: next_ticks,
-            phase: next_phase,
-            notice: next_notice,
-            pending: if next_phase != "in_progress" { "" } else { rest_keys(m.pending) },
-            tape: "${m.tape}${if key == "" { "." } else { key }}",
+        if next_phase == "finished" and !scorched and m.endless {
+            next_w = m.wave + 1
+            fresh = init(1 - m.shift)
+            {
+                ..fresh,
+                score: next_score,
+                combo: next_combo,
+                best_combo: next_best,
+                wave: next_w,
+                endless: Bool.True,
+                notice: "Arcs cleared! Endless wave ${next_w.to_str()} - score ${next_score.to_str()} kept, faster sun!",
+            }
+        } else {
+            {
+                ..m,
+                pos: next_pos,
+                vel: next_vel,
+                wedge: next_wedge,
+                heat: next_heat,
+                combo: next_combo,
+                best_combo: next_best,
+                perfect_arc: next_perfect_arc,
+                noon_combos: next_noon_combos,
+                cool: next_cool,
+                score: next_score,
+                ticks: next_ticks,
+                phase: next_phase,
+                notice: next_notice,
+                pending: if next_phase != "in_progress" { "" } else { rest_keys(m.pending) },
+                tape: "${m.tape}${if key == "" { "." } else { key }}",
+            }
         }
     }
 }
@@ -250,7 +274,8 @@ view = |m| {
     arc = if m.perfect_arc { "PERFECT" } else { "BROKEN" }
     sun_dir = if m.shift == 1 { "CCW" } else { "CW" }
     buttons =
-        if m.phase == "in_progress" { "Buttons: [CCW] [Hold] [CW]\nButtons: [Dash] [Help] [Reset]" }
+        if m.phase == "in_progress" and m.paused { "Buttons: [CCW] [Hold] [CW]\nButtons: [Dash] [Help] [Reset]\nButtons: [Resume]" }
+        else if m.phase == "in_progress" { "Buttons: [CCW] [Hold] [CW]\nButtons: [Dash] [Help] [Reset]\nButtons: [Pause]" }
         else { "Buttons: [Next] [Reset] [Help]" }
     "SUNDIAL SPRINT Score ${m.score.to_str()} ${m.ticks.to_str()}/24\nHeat ${m.heat.to_str()}/3 Combo ${m.combo.to_str()} Noon ${m.noon_combos.to_str()} Sun ${sun_dir}\n${dial}\nVel ${vel_label(m.vel)}  Arc ${arc}  Grade ${grade(m)}\nQueued: ${queue_label(m.pending)}\n${m.notice}\n${buttons}"
 }
@@ -259,7 +284,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = m.score.to_str()
     pa = if m.perfect_arc { "true" } else { "false" }
     "{\"heat\":${m.heat.to_str()},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"perfect_arc\":${pa},\"noon_combos\":${m.noon_combos.to_str()},\"ticks\":${m.ticks.to_str()},\"score\":${pts},\"app_result\":{\"app_id\":\"sundial-sprint\",\"result_kind\":\"completion\",\"players\":[\"runner\"],\"outcome\":\"${m.phase}\",\"score\":${pts},\"summary\":\"${pts} pts, ${m.noon_combos.to_str()} noon combo(s), ${m.phase}\"}}"
@@ -289,7 +317,32 @@ clock = |key|
     }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d, notice: "Difficulty: ${d}" }
+                Err(_) => m_cap
+            }
+        } else {
+            next = { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+            if next.score > m_cap.score and m_cap.difficulty != "normal" {
+                delta = next.score - m_cap.score
+                { ..next, score: m_cap.score + Cohort.difficulty_score_bonus(delta, m_cap.difficulty) }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
     if List.len(Str.to_utf8(key)) > 512 {
         { ..m, notice: "Command too long; use Buttons" }
     } else {
@@ -300,36 +353,173 @@ update = |m, _pid, key|
             if m.phase != "in_progress" { { ..m, notice: "Next: reverse sun. Reset: retry" } }
             else { { ..m, notice: "CCW/CW/Hold/Dash; hold shade->noon" } }
         } else if k == "reset" { init(m.shift) }
+        else if k == "endless" {
+            if m.phase == "finished" {
+                next_w = m.wave + 1
+                fresh = init(1 - m.shift)
+                { ..fresh, score: m.score, combo: m.combo, best_combo: m.best_combo, wave: next_w, endless: Bool.True, notice: "Endless wave ${next_w.to_str()}! Score ${m.score.to_str()} kept." }
+            } else {
+                { ..m, endless: !m.endless, notice: if !m.endless { "Endless mode ON: finishing arcs launches faster sun cycles." } else { "Endless mode OFF." } }
+            }
+        }
         else if k == "next" {
             if m.phase != "in_progress" { init(1 - m.shift) }
             else { { ..m, notice: "Next opens after a result" } }
+        } else if k == "pause" {
+            if m.phase != "in_progress" { { ..m, notice: "Sprint over: Next or Reset" } }
+            else {
+                next_p = !m.paused
+                { ..m, paused: next_p, notice: if next_p { "Paused. Press Resume to go" } else { "Resumed!" } }
+            }
+        } else if k == "resume" {
+            if m.phase != "in_progress" { { ..m, notice: "Sprint over: Next or Reset" } }
+            else { { ..m, paused: Bool.False, notice: "Resumed!" } }
         } else if command(canonical(k)) {
             if m.phase != "in_progress" { { ..m, notice: "Sprint over: Next or Reset" } }
+            else if m.paused { { ..m, notice: "Paused. Press Resume first" } }
             else { queue(m, k) }
         } else if k == "tick" or k == "time.tick" or clock(key) {
-            if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
+            if m.paused { m }
+            else if k == "tick" and m.phase == "in_progress" and m.ticks == 0 and m.pending == "" {
                 { ..m, notice: "Choose CW, CCW, Hold, or Dash" }
             } else { tick(m) }
         } else { { ..m, notice: "Unknown command; use Buttons" } }
     }
 
 tempo : Model -> U64
-tempo = |m| if m.ticks >= 12 { 340 } else { 420 }
+tempo = |m| {
+    base = if m.ticks >= 12 { 340 } else { 420 }
+    drop = if m.wave <= 1 { 0 } else { (m.wave - 1) * 35 }
+    if base > 150 + drop { base - drop } else { 150 }
+}
 
 wants : Model -> Str
-wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
+    if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo(m).to_str()}\"],\"requests\":[]}" }
 
 # Versioned SS1 replay snapshot: tag + shift + queue len + pending + tape.
 snapshot : Model -> Str
-snapshot = |m| "SS1${m.shift.to_str()}${List.len(Str.to_utf8(m.pending)).to_str()}${m.pending}${m.tape}"
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| {
+    base = "SS1${m.shift.to_str()}${List.len(Str.to_utf8(m.pending)).to_str()}${m.pending}${m.tape}"
+    if m.endless or m.wave > 1 {
+        e_flag = if m.endless { "1" } else { "0" }
+        "${base}|E${e_flag}:${m.wave.to_str()}:${m.score.to_str()}"
+    } else {
+        base
+    }
+}
 
 play : Model, Str -> Model
 play = |start, tape| Tape.play(start, tape, |m, key| tick(queue(m, key)))
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(List.get(split, 1) ?? "", ":")
+    e_flag = has_e and (List.get(e_parts, 0) ?? "0") == "1"
+    e_wave = match U64.from_str(List.get(e_parts, 1) ?? "1") {
+        Ok(v) => if v == 0 { 1 } else { v }
+        Err(_) => 1
+    }
+    e_score = match U64.from_str(List.get(e_parts, 2) ?? "0") {
+        Ok(v) => v
+        Err(_) => 0
+    }
     bytes = Str.to_utf8(text)
     if List.len(bytes) < 5 or List.len(bytes) > 34 or !Str.starts_with(text, "SS1") {
         init(0)
@@ -345,10 +535,11 @@ restore = |text| {
         if shift > 1 or qlen > 3 or 5 + qlen > List.len(bytes) {
             init(0)
         } else {
-            played = play(init(shift), RocText.text_of(List.drop_first(bytes, 5 + qlen)))
+            seed_m = if has_e { { ..init(shift), wave: e_wave, endless: e_flag, score: e_score } } else { init(shift) }
+            played = play(seed_m, RocText.text_of(List.drop_first(bytes, 5 + qlen)))
             queued = RocText.text_of(List.sublist(bytes, { start: 5, len: qlen }))
             m = List.fold(Str.to_utf8(queued), played, |acc, b| queue(acc, RocText.text_of([b])))
-            if snapshot(m) == text { m } else { init(0) }
+            if snapshot(m) == raw_text { m } else { init(0) }
         }
     }
 }
@@ -430,4 +621,67 @@ expect {
         and fits_35(broken_run)
         and fits_35(scorched_run)
         and fits_35(help_s)
+}
+
+# 7. Pause freezes tick and unsubscribes wants; resume continues
+expect {
+    started = queue(init(0), "d")
+    paused = update(started, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    paused.paused
+        and tick(paused) == paused
+        and update(paused, 1, "tick") == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and tick(resumed).ticks == 1
+}
+
+# 8. Endless mode auto-advances past sprint finish without stopping, keeping score and accelerating tempo.
+expect {
+    e0 = update(init(0), 1, "endless")
+    w2 = play(e0, perfect_tape)
+    restored = restore(snapshot(w2))
+    e0.endless
+        and w2.phase == "in_progress"
+        and w2.wave == 2
+        and w2.score > 0
+        and tempo(w2) < tempo(init(0))
+        and restored.endless
+        and restored.wave == 2
+        and restored.score == w2.score
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = update(init(0), 1, "d")
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:400\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

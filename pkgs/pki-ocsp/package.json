@@ -1,0 +1,16 @@
+{
+  "description": "Pre-signed OCSP responder Worker for pki.developing.today/ocsp (no signing key online)",
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "cf": "1.0.0-rc.6",
+    "vite": "^8.4.6"
+  },
+  "name": "pki-ocsp",
+  "private": true,
+  "scripts": {
+    "deploy": "cf deploy",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

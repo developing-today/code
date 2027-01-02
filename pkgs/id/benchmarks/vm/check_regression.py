@@ -91,6 +91,24 @@ TOP_LEVEL_KEYS = frozenset({
     "status",
 })
 
+OPTIONAL_TOP_LEVEL_KEYS = frozenset({"hostSensors"})
+
+HOST_SENSORS_KEYS = frozenset({
+    "cpuTempC",
+    "batteryDischargeW",
+    "thermalStatus",
+})
+
+VALID_THERMAL_STATUSES = frozenset({
+    "none",
+    "light",
+    "moderate",
+    "severe",
+    "critical",
+    "emergency",
+    "shutdown",
+})
+
 SUITE_KEYS = frozenset({
     "schema",
     "schemaVersion",
@@ -285,7 +303,12 @@ def check_privacy_recursive(node: Any, path_str: str = "$") -> None:
 
 def validate_result(record: Any, label: str = "result") -> None:
     check_privacy_recursive(record, label)
-    check_exact_keys(record, TOP_LEVEL_KEYS, label)
+    require(isinstance(record, dict), f"{label} must be an object")
+    actual_top = set(record.keys())
+    extra_top = sorted(actual_top - (TOP_LEVEL_KEYS | OPTIONAL_TOP_LEVEL_KEYS))
+    missing_top = sorted(TOP_LEVEL_KEYS - actual_top)
+    require(not extra_top, f"{label} contains unexpected keys: {extra_top}")
+    require(not missing_top, f"{label} is missing required keys: {missing_top}")
     require(record["schema"] == "id.vm-bench-result/v1", f"{label}.schema must be 'id.vm-bench-result/v1'")
     require(is_strict_int(record["schemaVersion"]) and record["schemaVersion"] == 1,
             f"{label}.schemaVersion must be integer 1")
@@ -397,6 +420,19 @@ def validate_result(record: Any, label: str = "result") -> None:
     require(privacy["sanitized"] is True, f"{label}.privacy.sanitized must be true")
     require(is_strict_int(privacy["strippedFieldCount"]) and privacy["strippedFieldCount"] >= 0,
             f"{label}.privacy.strippedFieldCount must be an integer >= 0")
+
+    if "hostSensors" in record:
+        sensors = record["hostSensors"]
+        check_exact_keys(sensors, HOST_SENSORS_KEYS, f"{label}.hostSensors")
+        temp = sensors["cpuTempC"]
+        require(temp is None or (is_strict_number(temp) and -40 <= temp <= 150),
+                f"{label}.hostSensors.cpuTempC must be null or a finite number in [-40, 150]")
+        power = sensors["batteryDischargeW"]
+        require(power is None or (is_strict_number(power) and power >= 0),
+                f"{label}.hostSensors.batteryDischargeW must be null or a finite number >= 0")
+        thermal = sensors["thermalStatus"]
+        require(thermal is None or thermal in VALID_THERMAL_STATUSES,
+                f"{label}.hostSensors.thermalStatus invalid: {thermal!r}")
 
     require(record["status"] in VALID_STATUSES, f"{label}.status invalid: {record['status']!r}")
 

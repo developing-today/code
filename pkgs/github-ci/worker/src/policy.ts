@@ -4,20 +4,30 @@
  * #5693 dual-run diff period.
  */
 export const FLEET_REPOS = new Set([
-  // The Edge Function's set (v8), kept verbatim for parity:
+  // developing-today org (including original EF v8 set and fleet replica):
   "developing-today/code",
+  "developing-today/fleet",
   "developing-today/opencode",
   "developing-today/openchamber",
-  "dezren39/nix",
-  // The slugs fleet-fetch actually snapshots (the EF set names the
-  // pre-fork / pre-rename slugs, so its push handling never fired
-  // for these; the union makes the snapshot advance real, #5693):
-  "developing-today-forks/opencode",
+  "developing-today/zulip-archive",
+  "developing-today/nix-cache",
+  "developing-today/zettel",
+  "developing-today/opencode-auto-continue",
+  "developing-today/hardware-doc",
+  // developing-today-forks org:
+  "developing-today-forks/fleet",
   "developing-today-forks/openchamber",
+  "developing-today-forks/opencode",
+  "developing-today-forks/nix-openclaw",
+  "developing-today-forks/kaneo",
+  "developing-today-forks/nixpkgs-vim-extra-plugins",
+  // dezren39 personal org:
+  "dezren39/nix",
+  "dezren39/fleet",
   "dezren39/darwin-nix",
-  // Epic #32234: fleet repository is replicated via git.security.cab
-  // and must receive webhook mirroring / rehost sync events.
-  "developing-today/fleet",
+  "dezren39/hatch",
+  "dezren39/dezren39",
+  "dezren39/magic-nix-cache",
 ]);
 
 export interface RunRow {
