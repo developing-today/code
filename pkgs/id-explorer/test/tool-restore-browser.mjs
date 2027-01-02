@@ -228,6 +228,18 @@ async function exercise() {
         };
         await reload();
         await check();
+        if (job === "Water change") {
+          // Simulate an older plain guest save in the isolated test profile.
+          // No actual user checkpoint or network request is touched.
+          await page.evaluate(() => {
+            const key = Object.keys(localStorage).find(key => key.startsWith("id-activity/v1/aquarium-stocking"));
+            const envelope = JSON.parse(localStorage.getItem(key));
+            envelope.state = "change 100 40 20";
+            localStorage.setItem(key, JSON.stringify(envelope));
+          });
+          await reload();
+          await check();
+        }
         await field(labels[0]).fill("999");
         assert.ok(await page.locator(".tool-result-status").isVisible());
         await page.locator(".tool-reset").click();

@@ -196,8 +196,9 @@ export function legacyLedFormCommand(snapshot) {
 // submitted-input log. ws1's state row is distinct from history and presets.
 // Ignore active/completed Tank Rescue state and do not replay any command.
 export function aquariumFormCommand(snapshot) {
-  if (typeof snapshot !== "string" || snapshot.length > 65536) return "";
-  const lines = snapshot.split("\n");
+  if (typeof snapshot !== "string" || snapshot.length > 131072) return "";
+  // Panel.keep_status appends one escaped status line after the body.
+  const lines = snapshot.replace(/\n#status [01] [^\n]*$/, "").split("\n");
   if (/^game[12] /.test(lines.at(-1))) {
     if (!/^game[12] 0 /.test(lines.pop())) return "";
   }

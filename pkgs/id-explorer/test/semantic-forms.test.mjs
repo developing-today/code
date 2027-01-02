@@ -737,11 +737,13 @@ test("aquarium restore uses current canonical mode, not workspace history or gam
   for (const command of ["change 100.00 40 20", "mix 80.00 40 20 5",
       "series 120.00 50 25 3", "stock 90.00 30"]) {
     assert.equal(aquariumFormCommand(command), command);
+    assert.equal(aquariumFormCommand(command + "\n#status 1 Restored calculation"), command);
+    assert.equal(aquariumFormCommand(command + "\ngame2 0 1 0\n#status 1 Ready"), command);
     assert.equal(aquariumFormCommand("ws1\nstate\t" + command + "\nhistory\tchange 75 40 20"), command);
     assert.equal(aquariumFormCommand(command + "\ngame2 0 1 0"), command);
   }
   for (const snapshot of ["", "change 100 40", "stock 1 2 extra", "change 75 40 20\ngame2 1 1 1",
-      "ws1\nstate\t\nhistory\tchange 75 40 20", "x".repeat(65537)]) {
+      "ws1\nstate\t\nhistory\tchange 75 40 20", "x".repeat(131073)]) {
     assert.equal(aquariumFormCommand(snapshot), "");
   }
 });
