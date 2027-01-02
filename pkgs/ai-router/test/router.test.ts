@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { ATLAS_DIMS, ATLAS_MODEL, type Env } from "../src/index";
+import worker, { ATLAS_DIMS, ATLAS_MODEL, redact, trimWithRedaction, type Env } from "../src/index";
 
 // Oracle: the route contract in README.md — capability auth, pool
 // order (Workers AI first), Atlas space pinning, plain-words errors.
@@ -24,6 +24,20 @@ const post = (path: string, body: unknown, token = "good") =>
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+function kvEnv(over: Partial<Env> = {}) {
+  const kv = new Map<string, string>();
+  const e = env({
+    METER: {
+      get: async (k: string) => kv.get(k) ?? null,
+      put: async (k: string, v: string) => { kv.set(k, v); },
+      list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+    } as unknown as KVNamespace,
+    ...over,
+  });
+  const queryEntries = () =>
+    [...kv.entries()].filter(([k]) => k.startsWith("query:")).map(([, v]) => JSON.parse(v));
+  return { e, kv, queryEntries };
+}
 
 describe("ai-router", () => {
   it("health is open, routes need capability", async () => {
@@ -115,6 +129,156 @@ describe("ai-router providers/pool", () => {
   });
 });
 
+describe("ai-router cache + embed store", () => {
+  const kvEnv = (over: Partial<Env> = {}) => {
+    const kv = new Map<string, string>();
+    const waits: Promise<unknown>[] = [];
+    const e = env({
+      METER: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => { kv.set(k, v); },
+        list: async ({ prefix }: any) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+      } as unknown as KVNamespace,
+      ...over,
+    });
+    const ctx = { waitUntil: (p: Promise<unknown>) => { waits.push(p); } } as unknown as ExecutionContext;
+    return { e, kv, ctx, waits };
+  };
+
+  it("cacheable rerank reused; auth still executed on hit", async () => {
+    const { e } = kvEnv();
+    const body = { query: "q", documents: ["a", "b"] };
+    const first = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(first.cache).toEqual({ cacheable: true, hit: false });
+    const second = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(second.cache.hit).toBe(true);
+    expect(second.estimated_cost_usd).toBe(0);
+    expect(second.results[0].document).toBe("b");
+    // narrow token holds ai:rerank only; decision still denied, and a
+    // token with no rerank cap cannot read the cached rerank.
+    const denied = await worker.fetch(post("/rerank", body, "nobody"), e);
+    expect(denied.status).toBe(403);
+  });
+
+  it("secret tier and cache:false are never cached; clear bumps generation", async () => {
+    const { e } = kvEnv();
+    const body = { query: "q", documents: ["a", "b"], sensitivity: "secret-bearing" };
+    const r = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(r.cache.cacheable).toBe(false);
+    const again = (await (await worker.fetch(post("/rerank", body), e)).json()) as any;
+    expect(again.cache.hit).toBe(false);
+    await worker.fetch(post("/rerank", { query: "q", documents: ["a", "b"] }), e);
+    const cleared = (await (await worker.fetch(post("/cache/clear", { kind: "rerank" }), e)).json()) as any;
+    expect(cleared.cleared).toBe("rerank");
+    const after = (await (await worker.fetch(post("/rerank", { query: "q", documents: ["a", "b"] }), e)).json()) as any;
+    expect(after.cache.hit).toBe(false);
+  });
+
+  it("embed stores to Atlas queue + auto-categorizes without blocking", async () => {
+    const { e, kv, ctx, waits } = kvEnv();
+    const r = (await (await worker.fetch(post("/embed", { text: "cloudflare worker dns deploy", space: "bge-m3" }), e, ctx)).json()) as any;
+    expect(r.atlas_store).toBe("queued");
+    await Promise.all(waits);
+    const stored = [...kv.entries()].filter(([k]) => k.startsWith("embed-store:"));
+    expect(stored.length).toBe(1);
+    const rec = JSON.parse(stored[0][1]);
+    expect(rec.category).toBe("cloudflare");
+    expect(rec.vector).toEqual([0.1, 0.2]);
+    const { categorize, isCacheable } = await import("../src/index");
+    expect(categorize("nix flake systemd").topic).toBe("infra-nix");
+    expect(isCacheable({ api_key: "x" })).toBe(false);
+    expect(isCacheable({ cache: false })).toBe(false);
+  });
+});
+
+// Oracle: Slice C detail-meta spec — trim limits (string 512, array 50,
+// object 100, depth >= 6, secret-named redacted) with a nested
+// redaction tree, query-log meta, and redact() unchanged.
+describe("trimWithRedaction", () => {
+  it("trims long strings and reports the removed range; boundary untouched", () => {
+    const r = trimWithRedaction({ q: "x".repeat(600), ok: "y".repeat(512) });
+    expect((r.value as any).q).toHaveLength(512);
+    expect((r.value as any).ok).toHaveLength(512);
+    expect(r.redaction).toEqual({
+      q: { trimmed: [[512, 600]], originalLength: 600, kind: "string" },
+    });
+    expect(trimWithRedaction({ q: "short" }).redaction).toBeUndefined();
+  });
+
+  it("trims arrays/objects past 50/100, keeping nested leaves", () => {
+    const arr = trimWithRedaction(["x".repeat(600), ...Array.from({ length: 51 }, (_, i) => i)]);
+    expect(arr.value as unknown[]).toHaveLength(50);
+    expect(arr.redaction).toMatchObject({ trimmed: [[50, 52]], originalLength: 52, kind: "array" });
+    expect((arr.redaction as any)["0"]).toEqual({ trimmed: [[512, 600]], originalLength: 600, kind: "string" });
+
+    const big: Record<string, unknown> = { api_key: "shh" };
+    for (let i = 0; i < 100; i++) big[`k${i}`] = i;
+    const obj = trimWithRedaction(big);
+    expect(Object.keys(obj.value as object)).toHaveLength(100);
+    expect(obj.redaction).toMatchObject({ trimmed: [[100, 101]], originalLength: 101, kind: "object" });
+    expect((obj.redaction as any).api_key).toEqual({ kind: "secret", secret: true });
+    expect((obj.value as any).api_key).toBe("[redacted]");
+  });
+
+  it("redacts secret-named values nested, and cuts depth >= 6", () => {
+    const r = trimWithRedaction({ outer: { password: "hunter2", q: "hi" } });
+    expect((r.value as any).outer).toEqual({ password: "[redacted]", q: "hi" });
+    expect((r.redaction as any).outer.password).toEqual({ kind: "secret", secret: true });
+
+    const deep = trimWithRedaction({ a: { b: { c: { d: { e: { f: { g: "x" } } } } } } });
+    expect((deep.value as any).a.b.c.d.e.f).toBe("[deep]");
+    expect((deep.redaction as any).a.b.c.d.e.f).toEqual(
+      { trimmed: [[0, 1]], originalLength: 1, kind: "depth" });
+    // A scalar at depth 6 is kept; only containers are cut.
+    const shallow = trimWithRedaction({ a: { b: { c: { d: { e: { f: "x" } } } } } });
+    expect((shallow.value as any).a.b.c.d.e.f).toBe("x");
+    expect(shallow.redaction).toBeUndefined();
+  });
+
+  it("redact() behavior is unchanged", () => {
+    expect(redact("x".repeat(2001))).toBe("x".repeat(2000) + "…[truncated]");
+    expect(redact("x".repeat(2000))).toHaveLength(2000);
+    expect(redact({ api_key: "x", q: "y" })).toEqual({ api_key: "[redacted]", q: "y" });
+    expect(redact(Array.from({ length: 51 }, (_, i) => i)) as unknown[]).toHaveLength(50);
+    expect(redact("x", 6)).toBe("x");
+    expect(redact("x", 7)).toBe("[depth]");
+  });
+});
+
+describe("query log meta", () => {
+  it("records requestId, capability client scopes, and params redaction", async () => {
+    const { e, kv, queryEntries } = kvEnv();
+    const r = await worker.fetch(post("/rerank", {
+      query: "q".repeat(600), documents: ["a", "b"], api_key: "shh-secret",
+    }, "narrow"), e);
+    expect(r.status).toBe(200);
+    const { query_id } = (await r.json()) as any;
+    const [entry] = queryEntries();
+    expect(entry.id).toBe(query_id);
+    expect(entry.meta.requestId).toBe(entry.id);
+    expect(entry.meta.client).toEqual({ authMethod: "capability_bearer", scopes: ["ai:rerank"] });
+    expect(entry.params.query).toHaveLength(512);
+    expect(entry.params.api_key).toBe("[redacted]");
+    expect(entry.meta.redaction.params.query).toEqual(
+      { trimmed: [[512, 600]], originalLength: 600, kind: "string" });
+    expect(entry.meta.redaction.params.api_key).toEqual({ kind: "secret", secret: true });
+    const stored = [...kv.values()].join("\n");
+    expect(stored).not.toContain("shh-secret");
+    expect(stored).not.toContain("q".repeat(513));
+  });
+
+  it("error entries carry meta too, with empty redaction when nothing trimmed", async () => {
+    const { e, queryEntries } = kvEnv();
+    const r = await worker.fetch(post("/embed", { text: "hello" }), e);
+    expect(r.status).toBe(502);
+    const [entry] = queryEntries();
+    expect(entry.status).toBe("error");
+    expect(entry.meta.requestId).toBe(entry.id);
+    expect(entry.meta.client).toEqual({ authMethod: "capability_bearer", scopes: ["ai:*"] });
+    expect(entry.meta.redaction).toEqual({ params: {} });
+  });
+});
+
 describe("gcp gpu spend/pool policy", () => {
   // Oracle: Drew 2027-01-02 04:24 — off when no longer free, off
   // aggressively when other pool can handle or low activity, more
@@ -162,5 +326,16 @@ describe("gcp gpu spend/pool policy", () => {
       expect(((await r.json()) as any).provider).toBe("gcp-gpu");
       expect([...kv.values()].join(" ")).toContain("gpu.on");
     } finally { globalThis.fetch = orig; }
+  });
+});
+
+describe("gcp gpu reality check", () => {
+  it("no free GPU tier; hourly default is real L4 rate; health names blocker", async () => {
+    const { FREE_TIERS, gpuModels } = await import("../src/index");
+    expect(FREE_TIERS["gcp-gpu"].allowance).toContain("NO free GPU tier");
+    expect(gpuModels(env())[0].hourly_usd).toBeCloseTo(1.05, 2);
+    const h = (await (await worker.fetch(new Request("https://x/health"), env())).json()) as any;
+    expect(h.gcp_gpu).toContain("not configured");
+    expect(h.gemini).toBe("disabled");
   });
 });

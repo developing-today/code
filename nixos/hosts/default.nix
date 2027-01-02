@@ -82,6 +82,8 @@ in
       # U3 (#14134): source the laptop CLI, Fleet brokers, and their
       # active user-service consumers from the root flake package.
       ../home/fleet-runtime.nix
+      # The owner paused automatic agent-work schedules, not service health.
+      ../home/agent-work-pause.nix
       {
         services.id-mail = {
           transport = "worker";
