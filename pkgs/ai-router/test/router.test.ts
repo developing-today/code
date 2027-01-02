@@ -407,3 +407,51 @@ describe("gcp gpu reality check", () => {
     expect(h.gemini).toBe("disabled");
   });
 });
+
+describe("gpu-tuning route + queries size (#37476)", () => {
+  const get = (path: string, token = "good") =>
+    new Request(`https://ai-router.test${path}`, { headers: { authorization: `Bearer ${token}` } });
+  it("GET defaults, POST zero-billed does not raise threshold, persists + review date", async () => {
+    const { e, kv } = kvEnv();
+    const g = await worker.fetch(get("/gpu-tuning"), e);
+    expect(g.status).toBe(200);
+    expect(((await g.json()) as any).config.max_runtime_seconds).toBe(1800);
+    const p = await worker.fetch(
+      post("/gpu-tuning", { observations: { idle_billed_ratio: 0, queue_wait_p95_seconds: 0, utilization: 0 }, reviewed: true }),
+      e,
+    );
+    const body = (await p.json()) as any;
+    expect(body.zero_billed).toBe(true);
+    expect(body.config.min_queue_to_start).toBe(10);
+    expect(body.config.last_review_on).toBe(new Date().toISOString().slice(0, 10));
+    expect(JSON.parse(kv.get("gpu:tuning")!).min_queue_to_start).toBe(10);
+    expect([...kv.keys()].some((k) => k.startsWith("event:"))).toBe(true);
+  });
+  it("POST with billed activity tunes bounded, cap stays 1800; narrow token refused", async () => {
+    const { e, kv } = kvEnv();
+    kv.set("gpu:state", JSON.stringify({ on: false, month: new Date().toISOString().slice(0, 7), spend_month_usd: 5 }));
+    const p = await worker.fetch(
+      post("/gpu-tuning", { observations: { idle_billed_ratio: 0.9, queue_wait_p95_seconds: 0, utilization: 0.1 }, reviewed: true }),
+      e,
+    );
+    const body = (await p.json()) as any;
+    expect(body.config.min_queue_to_start).toBeGreaterThan(10);
+    expect(body.config.max_runtime_seconds).toBeLessThanOrEqual(1800);
+    expect((await worker.fetch(post("/gpu-tuning", { observations: {} }, "narrow"), e)).status).toBe(403);
+    expect((await worker.fetch(post("/gpu-tuning", { observations: { utilization: 0 } }), e)).status).toBe(400);
+  });
+  it("/queries summary strips params/meta, full=1 keeps them, content-length exact", async () => {
+    const { e, kv } = kvEnv();
+    for (let i = 0; i < 20; i++)
+      kv.set(`query:2027-01-02T00:00:${String(i).padStart(2, "0")}Z:${i}`, JSON.stringify({ id: String(i), params: "x".repeat(4000), meta: { a: 1 }, latency_ms: 1 }));
+    const r = await worker.fetch(get("/queries?limit=20"), e);
+    const text = await r.text();
+    expect(Number(r.headers.get("content-length"))).toBe(new TextEncoder().encode(text).byteLength);
+    const body = JSON.parse(text);
+    expect(body.queries).toHaveLength(20);
+    expect(body.queries[0].params).toBeUndefined();
+    expect(text.length).toBeLessThan(8192);
+    const full = (await (await worker.fetch(get("/queries?limit=2&full=1"), e)).json()) as any;
+    expect(full.queries[0].params.length).toBe(4000);
+  });
+});
