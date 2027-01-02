@@ -241,6 +241,7 @@ jobs:
               mold --version
               ld.lld --version
               playwright --version
+              openssl version
               python3 -I -c "import jsonschema, yaml"
               echo "fn main() {}" > /tmp/probe.rs
               rustc -C link-arg=-fuse-ld=mold /tmp/probe.rs -o /tmp/probe

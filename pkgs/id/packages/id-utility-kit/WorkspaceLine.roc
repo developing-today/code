@@ -147,21 +147,25 @@ WorkspaceLine := {}.{
         }
     }
 
+    presets = |model, words| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, message: "Use presets with no arguments." }
+        } else {
+            items = Workspace.list_presets(model.workspace)
+            msg = if List.is_empty(items) {
+                "No presets saved yet. Try preset save <name>."
+            } else {
+                formatted = List.map(items, |p| "${p.name} (${p.summary})")
+                "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
+            }
+            { ..model, ok: Bool.True, message: msg }
+        }
+    }
+
     apply = |model, words, app_id, hooks| {
         cmd = word(words, 0)
         if cmd == "presets" {
-            if List.len(words) != 1 {
-                Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
-            } else {
-                items = Workspace.list_presets(model.workspace)
-                msg = if List.is_empty(items) {
-                    "No presets saved yet. Try preset save <name>."
-                } else {
-                    formatted = List.map(items, |p| "${p.name} (${p.summary})")
-                    "Presets (${List.len(items).to_str()}): ${Str.join_with(formatted, "; ")}"
-                }
-                Handled({ ..model, ok: Bool.True, message: msg })
-            }
+            Handled(presets(model, words))
         } else if cmd == "preset" {
             sub = word(words, 1)
             name = Str.join_with(List.drop_first(words, 2), " ")

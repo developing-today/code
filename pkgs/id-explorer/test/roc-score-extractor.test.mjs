@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import {
   ROC_VALIDATORS_MANIFEST_SCHEMA,
   extractVerifiedRocScore,
@@ -10,6 +11,10 @@ import {
   normalizeRocMetricName,
   normalizeRocSortDirection,
 } from "../src/roc-score-extractor.mjs";
+import { invalidateLeagueCache, leagueResponse } from "../src/league.mjs";
+import { runsPublicSchemaSql } from "../src/runs.mjs";
+import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { catalogDb } from "./catalog-db.mjs";
 
 test("Manifest loader exposes 254 scoring apps, marks bill-split non-scoring, and guards prototype keys", () => {
   const manifest = loadRocValidatorsManifest();
@@ -325,4 +330,211 @@ test("extractVerifiedRocScore fails closed on malformed splitsMs/splits_ms witho
   assert.equal(bfRes.ok, false);
   assert.equal(bfRes.reason, "invalid_splits_ms");
 });
+
+test("leagueResponse officialProof accepts Ed25519 verified_roc manifest-scoring receipts and rejects spoofed receipts fail-closed", async (t) => {
+  const origin = "https://id.test";
+  const utf8 = new TextEncoder();
+  const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+  const unhex = (str) => Uint8Array.from(str.match(/../g), (p) => parseInt(p, 16));
+
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const publicKey = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const keyId = sha256HexSync(unhex(publicKey));
+  const prefix = (text) => utf8.encode("id.run.receipt/v1\n" + text);
+  const signRunReceipt = async (text) => ({
+    algorithm: "Ed25519",
+    keyId,
+    signature: hex(await crypto.subtle.sign("Ed25519", pair.privateKey, prefix(text))),
+  });
+  const verifyRunReceipt = async (text, proof) => {
+    if (proof?.algorithm !== "Ed25519" || proof.keyId !== keyId || !/^[a-f0-9]{128}$/.test(proof.signature ?? "")) {
+      return false;
+    }
+    return crypto.subtle.verify("Ed25519", pair.publicKey, unhex(proof.signature), prefix(text));
+  };
+
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  for (const stmt of runsPublicSchemaSql) sqlite.exec(stmt);
+  const d1 = {
+    prepare(sql) {
+      const stmt = sqlite.prepare(sql);
+      let args = [];
+      return {
+        bind(...values) {
+          args = values;
+          return this;
+        },
+        async all() {
+          return { results: stmt.all(...args) };
+        },
+        async first() {
+          return stmt.get(...args) ?? null;
+        },
+        async run() {
+          const r = stmt.run(...args);
+          return { success: true, meta: { changes: r.changes } };
+        },
+      };
+    },
+  };
+
+  const leagueStorage = catalogDb();
+  t.after(() => leagueStorage.close());
+
+  const buildSha = "a".repeat(64);
+  const otherSha = "b".repeat(64);
+  const finalStateHash = "c".repeat(64);
+  const settingsHash = "default";
+
+  async function insertSignedRun({
+    runId,
+    appId,
+    owner,
+    score,
+    abi = "id.roc-web-wasm/v1",
+    verificationTier = "verified_roc",
+    validatorId = `roc-manifest:${appId}`,
+    buildSha256 = buildSha,
+    validatorSha256 = buildSha,
+  }) {
+    const claims = {
+      format: "id.run.receipt/v1",
+      issuer: origin,
+      mode: "replay",
+      verificationTier,
+      runId,
+      appId,
+      playerId: owner,
+      receivedAt: 1700000005000,
+      startedAt: 1700000000000,
+      buildSha256,
+      validatorSha256,
+      validatorId,
+      abi,
+      boardId: "main",
+      sortDirection: "desc",
+      settingsHash,
+      score,
+      finalStateHash,
+    };
+    const resultId = sha256HexSync(canonicalRunJson(claims));
+    const signed = { resultId, ...claims };
+    const signature = await signRunReceipt(canonicalRunJson(signed));
+    const headerJson = JSON.stringify({ scoreProof: { receipt: { ...signed, signature } } });
+
+    sqlite.prepare(`
+      INSERT INTO runs_public(
+        run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+        seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+        offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+        final_state_hash, graph_action_id, header_json, board_id, sort_direction,
+        verification_tier, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      runId, owner, appId, "1.0.0", buildSha256, "solo", null, null, null,
+      "seed-1", settingsHash, 1700000000000, 1700000005000, "ended", 10, 100, 60, 1,
+      0, 0, 0, 0, "verified", 1, score, "score",
+      finalStateHash, null, headerJson, "main", "desc",
+      verificationTier, 1700000005000,
+    );
+  }
+
+  // 1) Valid manifest-scoring verified_roc receipt for abyss-ledger with empty RUN_VALIDATORS
+  await insertSignedRun({
+    runId: "run-abyss-valid",
+    appId: "abyss-ledger",
+    owner: `u-${"1".repeat(64)}`,
+    score: 9400,
+  });
+
+  // 2) Spoofed validatorId (wrong app) on abyss-ledger
+  await insertSignedRun({
+    runId: "run-abyss-bad-vid",
+    appId: "abyss-ledger",
+    owner: `u-${"2".repeat(64)}`,
+    score: 9999,
+    validatorId: "roc-manifest:maze-race",
+  });
+
+  // 3) Spoofed validatorSha256 !== buildSha256 on abyss-ledger
+  await insertSignedRun({
+    runId: "run-abyss-bad-vsha",
+    appId: "abyss-ledger",
+    owner: `u-${"3".repeat(64)}`,
+    score: 9998,
+    validatorSha256: otherSha,
+  });
+
+  // 4) Non-scoring utility app bill-split with valid Ed25519 signature
+  await insertSignedRun({
+    runId: "run-billsplit-spoof",
+    appId: "bill-split",
+    owner: `u-${"4".repeat(64)}`,
+    score: 500,
+  });
+
+  const baseEnv = {
+    RUN_ISSUER: origin,
+    RUN_VALIDATORS: {},
+    GRAPH: d1,
+    verifyRunReceipt,
+  };
+
+  // Positive case: abyss-ledger ranks ONLY the valid manifest-scoring receipt in rows[]
+  invalidateLeagueCache(leagueStorage);
+  const abyssRes = await leagueResponse(
+    new Request(`${origin}/try/league/api?scope=abyss-ledger&includeSelfReported=1`),
+    leagueStorage,
+    null,
+    () => true,
+    baseEnv,
+  );
+  assert.equal(abyssRes.status, 200);
+  const abyssBody = await abyssRes.json();
+  assert.equal(abyssBody.rows.length, 1, `expected 1 verified row, got ${JSON.stringify(abyssBody.rows)}`);
+  assert.equal(abyssBody.rows[0].runId, "run-abyss-valid");
+  assert.equal(abyssBody.rows[0].score, 9400);
+  assert.equal(abyssBody.rows[0].trust, "verified");
+  assert.equal(abyssBody.rows[0].verificationTier, "verified_roc");
+  const validInSelf = (abyssBody.selfReportedRows ?? []).some((r) => r.runId === "run-abyss-valid");
+  assert.equal(validInSelf, false, "valid manifest-scoring receipt must NOT be demoted to selfReportedRows[]");
+
+  // ROC_CATALOG_SHA256 matching pin accepts; mismatched pin rejects fail-closed
+  invalidateLeagueCache(leagueStorage);
+  const pinnedOkRes = await leagueResponse(
+    new Request(`${origin}/try/league/api?scope=abyss-ledger`),
+    leagueStorage,
+    null,
+    () => true,
+    { ...baseEnv, ROC_CATALOG_SHA256: { "abyss-ledger": buildSha } },
+  );
+  const pinnedOkBody = await pinnedOkRes.json();
+  assert.equal(pinnedOkBody.rows.length, 1);
+  assert.equal(pinnedOkBody.rows[0].runId, "run-abyss-valid");
+
+  invalidateLeagueCache(leagueStorage);
+  const pinnedBadRes = await leagueResponse(
+    new Request(`${origin}/try/league/api?scope=abyss-ledger`),
+    leagueStorage,
+    null,
+    () => true,
+    { ...baseEnv, ROC_CATALOG_SHA256: { "abyss-ledger": otherSha } },
+  );
+  const pinnedBadBody = await pinnedBadRes.json();
+  assert.equal(pinnedBadBody.rows.length, 0, "mismatched ROC_CATALOG_SHA256 must reject fail-closed");
+
+  // Non-scoring app (bill-split) must reject fail-closed even with valid Ed25519 signature
+  invalidateLeagueCache(leagueStorage);
+  const billRes = await leagueResponse(
+    new Request(`${origin}/try/league/api?scope=bill-split`),
+    leagueStorage,
+    null,
+    () => true,
+    baseEnv,
+  );
+  const billBody = await billRes.json();
+  assert.equal(billBody.rows.length, 0, "non-scoring app bill-split must never rank in verified rows[]");
+});
+
 

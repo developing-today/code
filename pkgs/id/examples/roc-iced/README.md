@@ -97,7 +97,7 @@ separate work. Software display evidence covers the tested configuration only.
 - Distinct from the 8-callback [Plaza ABI v1](../roc-world/ABI.md) (16 `plaza_*`
   exports + `memory`, `plaza_abi_version() -> 1`, plus paired startup profile getters
   `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
-  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and the native `x64musl`
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and the native `x64musl` and `arm64musl`
   3-callback stdio platform in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
 
 ## Scheduled CI coverage

@@ -1471,8 +1471,8 @@ function evalConstExpr(ops, globals) {
  *
  * @param {Uint8Array|ArrayBuffer|object} input - Raw WASM bytes or pre-parsed module from `parseWasmModule`.
  * @param {Record<string, Record<string, unknown>>} imports - Import object (`{ env: { ... } }`).
- * @param {{ maxMemoryPages?: number, fuel?: number, maxCallDepth?: number }} options
- * @returns {{ instance: { exports: Record<string, unknown> }, getFuelUsed: () => number | null, memory: { buffer: ArrayBuffer, grow(delta: number): number } | null }}
+ * @param {{ maxMemoryPages?: number, fuel?: number, maxCallDepth?: number, resetFuelPerCall?: boolean }} options
+ * @returns {{ instance: { exports: Record<string, unknown> }, getFuelUsed: () => number | null, getFuelRemaining: () => number, resetFuel: (amount?: number) => void, memory: { buffer: ArrayBuffer, grow(delta: number): number } | null }}
  */
 export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
   const maxMemoryPages =
@@ -1499,6 +1499,7 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
     typeof options?.fuel === "number" && (options.fuel === Infinity || (Number.isFinite(options.fuel) && options.fuel > 0))
       ? options.fuel
       : DEFAULT_FUEL;
+  const resetFuelPerCall = options?.resetFuelPerCall !== false;
   const maxCallDepth =
     Number.isInteger(options?.maxCallDepth) && options.maxCallDepth > 0
       ? options.maxCallDepth
@@ -1710,7 +1711,11 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
       throw new WasmLinkError(`element segment table index ${el.tableIdx} out of bounds`);
     }
     const table = tables[el.tableIdx];
-    const offset = evalConstExpr(el.offsetExpr, globals) >>> 0;
+    const rawOffset = evalConstExpr(el.offsetExpr, globals);
+    if (typeof rawOffset !== "number") {
+      throw new WasmParseError("segment offset must evaluate to i32");
+    }
+    const offset = rawOffset >>> 0;
     if (offset + el.funcIndices.length > table.elems.length) {
       throw new WasmLinkError("element segment out of table bounds");
     }
@@ -1735,7 +1740,11 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
       throw new WasmLinkError(`data segment memory index ${seg.memIdx} out of bounds`);
     }
     const mem = memories[seg.memIdx];
-    const offset = evalConstExpr(seg.offsetExpr, globals) >>> 0;
+    const rawOffset = evalConstExpr(seg.offsetExpr, globals);
+    if (typeof rawOffset !== "number") {
+      throw new WasmParseError("segment offset must evaluate to i32");
+    }
+    const offset = rawOffset >>> 0;
     if (offset + seg.bytes.length > mem.buffer.byteLength) {
       throw new WasmLinkError(
         `data segment out of memory bounds (offset=${offset}, len=${seg.bytes.length}, mem=${mem.buffer.byteLength})`,
@@ -1745,6 +1754,7 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
   }
 
   // 5. Execution state (fuel + call depth)
+  let currentFuelBudget = fuelPerCall;
   let fuelRemaining = fuelPerCall;
   let callDepth = 0;
   let activeLocalSlots = 0;
@@ -2218,17 +2228,31 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
           case 0x40: { // memory.grow
             ensureMemoryViews();
             const delta = stack.pop() >>> 0;
+            const prevPages = Math.floor(primaryMemory.buffer.byteLength / WASM_PAGE_SIZE);
             let cumulativeAllocatedPages = 0;
             for (let i = 0; i < memories.length; i++) {
               cumulativeAllocatedPages += Math.floor(memories[i].buffer.byteLength / WASM_PAGE_SIZE);
             }
+            const nextPages = prevPages + delta;
+            const memMaxPages =
+              typeof primaryMemory.maxPages === "number" && Number.isFinite(primaryMemory.maxPages)
+                ? primaryMemory.maxPages
+                : maxMemoryPages;
             if (
               delta > maxMemoryPages ||
               cumulativeAllocatedPages + delta > maxMemoryPages ||
+              nextPages > memMaxPages ||
               typeof primaryMemory.grow !== "function"
             ) {
               stack.push(-1);
             } else {
+              if (delta > 0) {
+                const growCost = nextPages * 1024;
+                fuelRemaining -= growCost;
+                if (fuelRemaining <= 0) {
+                  throw new WasmTrapError("fuel_exhausted", "WASM interpreter fuel budget exhausted");
+                }
+              }
               try {
                 const prev = primaryMemory.grow(delta);
                 cachedBuf = null; // force refresh on next memory access
@@ -2495,6 +2519,13 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
               if (src + n > segBytes.length || dst + n > memU8.length) {
                 throw new WasmTrapError("memory_oob", "memory.init out of bounds");
               }
+              const bulkCost = Math.ceil(n / 64);
+              if (bulkCost > 0) {
+                fuelRemaining -= bulkCost;
+                if (fuelRemaining <= 0) {
+                  throw new WasmTrapError("fuel_exhausted", "WASM interpreter fuel budget exhausted");
+                }
+              }
               if (n > 0) {
                 memU8.set(segBytes.subarray(src, src + n), dst);
               }
@@ -2511,6 +2542,13 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
               if (src + n > memU8.length || dst + n > memU8.length) {
                 throw new WasmTrapError("memory_oob", "memory.copy out of bounds");
               }
+              const bulkCost = Math.ceil(n / 64);
+              if (bulkCost > 0) {
+                fuelRemaining -= bulkCost;
+                if (fuelRemaining <= 0) {
+                  throw new WasmTrapError("fuel_exhausted", "WASM interpreter fuel budget exhausted");
+                }
+              }
               if (n > 0) {
                 memU8.copyWithin(dst, src, src + n);
               }
@@ -2522,6 +2560,13 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
               const dst = stack.pop() >>> 0;
               if (dst + n > memU8.length) {
                 throw new WasmTrapError("memory_oob", "memory.fill out of bounds");
+              }
+              const bulkCost = Math.ceil(n / 64);
+              if (bulkCost > 0) {
+                fuelRemaining -= bulkCost;
+                if (fuelRemaining <= 0) {
+                  throw new WasmTrapError("fuel_exhausted", "WASM interpreter fuel budget exhausted");
+                }
               }
               if (n > 0) {
                 memU8.fill(val, dst, dst + n);
@@ -2551,8 +2596,11 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
     const sig = mod.types[fnEntry.typeIdx];
     return function wasmExportedFunction(...rawArgs) {
       const isTopLevel = callDepth === 0;
-      if (isTopLevel) {
+      if (isTopLevel && resetFuelPerCall) {
+        currentFuelBudget = fuelPerCall;
         fuelRemaining = fuelPerCall;
+      } else if (!resetFuelPerCall && fuelRemaining <= 0) {
+        throw new WasmTrapError("fuel_exhausted", "WASM interpreter fuel budget exhausted");
       }
       const coerced = new Array(sig.params.length);
       for (let i = 0; i < sig.params.length; i++) {
@@ -2620,13 +2668,20 @@ export function instantiateWasmInterpreted(input, imports = {}, options = {}) {
     if (mod.startFuncIdx >= funcs.length) {
       throw new WasmLinkError(`start function index ${mod.startFuncIdx} out of bounds`);
     }
+    currentFuelBudget = fuelPerCall;
     fuelRemaining = fuelPerCall;
     invokeFunc(mod.startFuncIdx, []);
   }
 
   return {
     instance: { exports: exportsObj },
-    getFuelUsed: () => Number.isFinite(fuelPerCall) ? fuelPerCall - fuelRemaining : null,
+    getFuelUsed: () => Number.isFinite(currentFuelBudget) ? currentFuelBudget - fuelRemaining : null,
+    getFuelRemaining: () => fuelRemaining,
+    resetFuel: (amount) => {
+      const next = amount ?? fuelPerCall;
+      currentFuelBudget = next;
+      fuelRemaining = next;
+    },
     memory: primaryMemory,
   };
 }
