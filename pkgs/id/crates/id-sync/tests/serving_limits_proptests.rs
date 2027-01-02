@@ -316,7 +316,8 @@ proptest! {
         }
         let check_at = start_ms.saturating_add(offset_ms);
         let refused = rl.check("share-a", "reader-1", &limits, check_at);
-        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })));
+        let rate_limited = matches!(refused, Err(ServingRefusal::RateLimited { .. }));
+        prop_assert!(rate_limited);
 
         // Once the window rolls over, requests succeed again.
         let next_window = start_ms.saturating_add(RATE_WINDOW_MS);

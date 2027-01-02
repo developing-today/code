@@ -190,7 +190,7 @@ fn div_block_on<F: Future>(future: F) -> Option<F::Output> {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .ok()
-        .map(|rt| rt.div_block_on(future))
+        .map(|rt| rt.block_on(future))
 }
 
 fn div_arb_outcome() -> impl Strategy<Value = SinkOutcome> {
@@ -267,16 +267,21 @@ proptest! {
         // Duplicate modulo trailing slashes.
         prop_assert!(RelaySinks::new([base.clone(), with_slashes]).is_err());
         // Missing scheme.
-        prop_assert!(RelaySinks::new([format!("{host}.example")]).is_err());
+        let missing_scheme = format!("{host}.example");
+        prop_assert!(RelaySinks::new([missing_scheme]).is_err());
         // Unsupported scheme.
-        prop_assert!(RelaySinks::new([format!("ftp://{host}.example")]).is_err());
+        let bad_scheme = format!("ftp://{host}.example");
+        prop_assert!(RelaySinks::new([bad_scheme]).is_err());
         // Empty host.
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["http:///path"]).is_err());
         // Query, fragment, or whitespace.
-        prop_assert!(RelaySinks::new([format!("{base}?a=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{base}#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{base} extra")]).is_err());
+        let with_query = format!("{base}?a=1");
+        prop_assert!(RelaySinks::new([with_query]).is_err());
+        let with_fragment = format!("{base}#frag");
+        prop_assert!(RelaySinks::new([with_fragment]).is_err());
+        let with_space = format!("{base} extra");
+        prop_assert!(RelaySinks::new([with_space]).is_err());
     }
 
     #[test]
@@ -355,10 +360,11 @@ proptest! {
                                 message: String::from("nope"),
                             }
                         );
-                        prop_assert!(matches!(
+                        let unreachable = matches!(
                             report.outcomes[3].1,
                             SinkOutcome::Unreachable { .. }
-                        ));
+                        );
+                        prop_assert!(unreachable);
 
                         let encoded_key = z32_encode(&world_key);
                         for (idx, req) in http.requests.iter().enumerate() {

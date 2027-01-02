@@ -309,12 +309,11 @@ proptest! {
         prop_assert!(!rep_b.inventory().contains(&priv_eid));
 
         // Both replicas now hold identical version sets for obj_shared.
+        let inv_a = rep_a.inventory();
+        let inv_b = rep_b.inventory();
+        prop_assert_eq!(inv_a.versions(&obj_shared), inv_b.versions(&obj_shared));
         prop_assert_eq!(
-            rep_a.inventory().versions(&obj_shared),
-            rep_b.inventory().versions(&obj_shared)
-        );
-        prop_assert_eq!(
-            rep_a.inventory().versions(&obj_shared).unwrap().len(),
+            inv_a.versions(&obj_shared).unwrap().len(),
             a_count + b_count
         );
 

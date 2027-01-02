@@ -362,26 +362,24 @@ proptest! {
         let k_until = k_from + k_span;
         let p_until = p_from + p_span;
 
-        prop_assert!(reg
-            .apply_revocation(DivRevocationRecord {
+        let applied_rev_key = reg.apply_revocation(DivRevocationRecord {
                 record_id: String::from("rev-key"),
                 subject: DivRevocationSubject::Key(key),
                 effective_from: k_from,
                 effective_until: Some(k_until),
                 reason,
                 recorded_at: k_from,
-            })
-            .is_ok());
-        prop_assert!(reg
-            .apply_revocation(DivRevocationRecord {
+            });
+        prop_assert!(applied_rev_key.is_ok());
+        let applied_rev_peer = reg.apply_revocation(DivRevocationRecord {
                 record_id: String::from("rev-peer"),
                 subject: DivRevocationSubject::Peer(peer.clone()),
                 effective_from: p_from,
                 effective_until: Some(p_until),
                 reason,
                 recorded_at: p_from,
-            })
-            .is_ok());
+            });
+        prop_assert!(applied_rev_peer.is_ok());
 
         let key_blocked = probe >= k_from && probe < k_until;
         let peer_blocked = probe >= p_from && probe < p_until;
@@ -501,8 +499,8 @@ proptest! {
 
         if let Some(r) = reg.find_record("r-early") {
             prop_assert_eq!(
-                r.status,
-                DivRecordStatus::Flagged {
+                &r.status,
+                &DivRecordStatus::Flagged {
                     flagged_at: t_late + 10,
                     cause: DivAffectCause::AdmittedBeforeRevocation,
                 }
@@ -514,8 +512,8 @@ proptest! {
         }
         if let Some(r) = reg.find_record("r-mid") {
             prop_assert_eq!(
-                r.status,
-                DivRecordStatus::Quarantined {
+                &r.status,
+                &DivRecordStatus::Quarantined {
                     quarantined_at: t_late + 10,
                     cause: DivAffectCause::AdmittedUnderRevocation,
                 }
@@ -525,10 +523,10 @@ proptest! {
             prop_assert_eq!(&r.signed_bytes, &payload);
         }
         if let Some(r) = reg.find_record("r-late") {
-            prop_assert_eq!(r.status, DivRecordStatus::Accepted);
+            prop_assert_eq!(&r.status, &DivRecordStatus::Accepted);
         }
         if let Some(r) = reg.find_record("r-other") {
-            prop_assert_eq!(r.status, DivRecordStatus::Accepted);
+            prop_assert_eq!(&r.status, &DivRecordStatus::Accepted);
         }
 
         // Second wider revocation escalates r-early from Flagged -> Quarantined
@@ -547,8 +545,8 @@ proptest! {
         );
         if let Some(r) = reg.find_record("r-early") {
             prop_assert_eq!(
-                r.status,
-                DivRecordStatus::Quarantined {
+                &r.status,
+                &DivRecordStatus::Quarantined {
                     quarantined_at: t_late + 20,
                     cause: DivAffectCause::AdmittedUnderRevocation,
                 }
@@ -556,7 +554,7 @@ proptest! {
             prop_assert_eq!(&r.signed_bytes, &payload);
         }
         if let Some(r) = reg.find_record("r-other") {
-            prop_assert_eq!(r.status, DivRecordStatus::Accepted);
+            prop_assert_eq!(&r.status, &DivRecordStatus::Accepted);
         }
     }
 
@@ -594,16 +592,15 @@ proptest! {
                 payload.clone(),
             )
             .is_ok());
-        prop_assert!(reg
-            .apply_revocation(DivRevocationRecord {
+        let applied_rev_1 = reg.apply_revocation(DivRevocationRecord {
                 record_id: String::from("rev-1"),
                 subject: DivRevocationSubject::Key(revoked_vk),
                 effective_from: admitted_at,
                 effective_until: None,
                 reason: DivRevocationReason::KeyCompromise,
                 recorded_at: admitted_at + 1,
-            })
-            .is_ok());
+            });
+        prop_assert!(applied_rev_1.is_ok());
 
         let now = admitted_at + 5;
         // Unknown record.
@@ -745,7 +742,8 @@ proptest! {
             DivRevocationReason::AdministrativeDisable,
         ];
         for reason in reasons {
-            prop_assert!(!format!("{reason}").is_empty());
+            let reason_display = format!("{reason}");
+            prop_assert!(!reason_display.is_empty());
         }
         let errors = [
             DivRevocationError::DuplicateRevocationId(String::from("a")),
@@ -763,7 +761,8 @@ proptest! {
             DivRevocationError::BadAttestationSignature,
         ];
         for err in errors {
-            prop_assert!(!format!("{err}").is_empty());
+            let err_display = format!("{err}");
+            prop_assert!(!err_display.is_empty());
         }
     }
 }

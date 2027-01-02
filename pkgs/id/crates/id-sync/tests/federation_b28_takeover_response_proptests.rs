@@ -289,14 +289,16 @@ proptest! {
         prop_assert!(suspect_ids.contains("rec-suspect"));
         prop_assert!(!suspect_ids.contains("rec-prior"));
 
-        prop_assert!(matches!(
+        let prior_flagged = matches!(
             blast.records.get("rec-prior").unwrap().status,
             RecordStatus::Flagged { .. }
-        ));
-        prop_assert!(matches!(
+        );
+        prop_assert!(prior_flagged);
+        let suspect_quarantined = matches!(
             blast.records.get("rec-suspect").unwrap().status,
             RecordStatus::Quarantined { .. }
-        ));
+        );
+        prop_assert!(suspect_quarantined);
         prop_assert_eq!(
             responder.historical_validity("rec-prior"),
             Some(HistoricalValidity::Indeterminate)

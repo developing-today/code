@@ -64,10 +64,23 @@ public API widened, no assertion weakened.
   `serve_fetch` :739. Helper renamed `div_arb_valid_share_limits`;
   `sizes.len() as u64` replaced with `u64::try_from(..).unwrap()`.
 
-Verification: org-run dispatch tag `r47divsyncv1` on this branch
-(per-stem `cargo test -p id-sync --test <stem>` + `cargo clippy -p id-sync
---tests -- -D warnings` via dispatch_laneB_gh.py); markers recorded in the
-set record / PR comment. Carved: none at build time.
+Verification: org-run dispatch tag `r47divsyncv1`, run 53260053220:
+all 7 stems `TEST_RC=101` compile-fail, `CLIPPY_RC_id-sync=101` in the
+id-grants baseline (`test-support` redundant-suffix, pre-existing).
+Test-side fixes (assertions unchanged except negative_cache oracle
+correction below): `prop_assert!` format-brace sites bound to a bool /
+precomputed string first (announcement_relay format captures + `matches!
+{ .. }`, b02 struct-literal `apply_revocation` conditions and
+`format!("{reason}")`/`format!("{err}")`, b28 `matches! { .. }`,
+serving_limits `matches! { .. }`); moved-value borrows (b02 `&r.status`,
+b07 `&decoded.parents`/`&decoded.body`, b09 bind `inventory()` before
+`versions()`); rename bug `rt.div_block_on` -> `rt.block_on`.
+negative_cache runtime red: `saturating_expiry_near_u64_max_never_wraps`
+asserted `contains(MAX-1)` whenever `now < MAX`, but production expiry is
+`now.saturating_add(ttl)` (negative_cache.rs:58-80, live iff
+`now < expires_at`), so with gap > ttl the entry is already expired at
+MAX-1; oracle corrected to `contains(MAX-1) == (MAX-1 < expires_at)`.
+Re-dispatch tag `r47divsyncv2`. Carved: none.
 
 ## Drive fix-forward child fix lane — set fix12b44-id-store-1 (PR #36829)
 
