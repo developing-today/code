@@ -5901,6 +5901,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "id",
+ "id-caps",
  "id-wire",
  "id-worlds",
  "iroh",
@@ -5953,6 +5954,7 @@ dependencies = [
  "bevy",
  "id",
  "id-core",
+ "id-render",
  "id-worlds",
  "iroh",
  "iroh-blobs",

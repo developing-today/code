@@ -5,11 +5,15 @@ import sim.Fixed
 import sim.Kinematics
 import sim.SimSnapshot
 import graph.RunGraph
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Pure fixed-tick Q16.16 lander with tilt rotation, directional thrust,
 ## seed-derived gusts, authored terrain heightfields, scored landing pads,
 ## and multi-stage progression (Refs #25997).
 Model : {
+    difficulty : Str,
+    refused_caps : List(Str),
     seed : U64,
     tick : U64,
     stage : U64,
@@ -20,11 +24,12 @@ Model : {
     score : U64,
     pad_mult : U64,
     outcome : Str,
+    paused : Bool,
+    endless_mode : Bool,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -49,22 +54,34 @@ step_time = Fixed.from_raw(1092)
 gravity : Fixed.Fixed
 gravity = Fixed.from_raw(-642253)
 
+stage_gravity_raw : U64, Bool -> I32
+stage_gravity_raw = |stage, endless_mode|
+    if !endless_mode or stage <= 1 {
+        Fixed.to_raw(gravity)
+    } else {
+        extra = if stage > 10 { 9 } else { stage - 1 }
+        Fixed.to_raw(gravity) - (extra.to_i64_wrap() * 16384).to_i32_wrap()
+    }
+
 main_engine : Fixed.Fixed
 main_engine = Fixed.from_raw(753664)
 
 fuel_burn : I32
 fuel_burn = 6554
 
-init_stage : U64, U64, U64 -> Model
-init_stage = |seed, stage, score| {
-    st = if stage < 1 { 1 } else if stage > max_stages { max_stages } else { stage }
+init_stage_mode : U64, U64, U64, Bool -> Model
+init_stage_mode = |seed, stage, score, endless_mode| {
+    st = if stage < 1 { 1 } else if !endless_mode and stage > max_stages { max_stages } else if stage > 999 { 999 } else { stage }
+    slot = ((st - 1) % 3) + 1
     start_x : I32
-    start_x = if st == 1 { 0 } else if st == 2 { -262144 } else { 262144 }
+    start_x = if slot == 1 { 0 } else if slot == 2 { -262144 } else { 262144 }
     start_y : I32
-    start_y = if st == 1 { 7864320 } else if st == 2 { 8519680 } else { 9175040 }
+    start_y = if slot == 1 { 7864320 } else if slot == 2 { 8519680 } else { 9175040 }
     fuel_start : I32
-    fuel_start = if st == 1 { 6553600 } else if st == 2 { 5898240 } else { 5242880 }
+    fuel_start = if slot == 1 { 6553600 } else if slot == 2 { 5898240 } else { 5242880 }
     {
+        difficulty: "normal",
+        refused_caps: [],
         seed,
         tick: 0,
         stage: st,
@@ -78,8 +95,13 @@ init_stage = |seed, stage, score| {
         score,
         pad_mult: 0,
         outcome: "flying",
+        paused: Bool.False,
+        endless_mode,
     }
 }
+
+init_stage : U64, U64, U64 -> Model
+init_stage = |seed, stage, score| init_stage_mode(seed, stage, score, Bool.False)
 
 init : U64 -> Model
 init = |seed| init_stage(seed, 1, 0)
@@ -89,13 +111,14 @@ init = |seed| init_stage(seed, 1, 0)
 Pad : { x_min : I64, x_max : I64, alt_m : I64, mult : U64 }
 
 stage_pads : U64 -> List(Pad)
-stage_pads = |stage|
-    if stage == 1 {
+stage_pads = |stage| {
+    slot = if stage == 0 { 1 } else { ((stage - 1) % 3) + 1 }
+    if slot == 1 {
         [
             { x_min: -3, x_max: 3, alt_m: 0, mult: 1 },
             { x_min: 7, x_max: 9, alt_m: 12, mult: 2 },
         ]
-    } else if stage == 2 {
+    } else if slot == 2 {
         [
             { x_min: -5, x_max: -1, alt_m: 0, mult: 1 },
             { x_min: 5, x_max: 7, alt_m: 20, mult: 3 },
@@ -106,6 +129,7 @@ stage_pads = |stage|
             { x_min: -9, x_max: -7, alt_m: 18, mult: 3 },
         ]
     }
+}
 
 find_pad_at : U64, I64 -> [OnPad(Pad), NoPad]
 find_pad_at = |stage, x_m|
@@ -156,15 +180,17 @@ landing_score = |mult, fuel_left_raw, vy_raw| {
 
 advance : Model -> Model
 advance = |model|
-    if model.outcome != "flying" {
+    if model.outcome != "flying" or model.paused {
         model
     } else {
         fuel_left = Fixed.to_raw(model.fuel)
         engine_on = model.thrusting and fuel_left > 0
         tv = if engine_on { thrust_vec_raw(model.angle) } else { { x: 0, y: 0 } }
+        wind_mult : I32
+        wind_mult = if model.endless_mode and model.stage > 1 { 2 } else { 1 }
         acceleration = {
-            x: Fixed.from_raw(wind_raw(model.seed, model.tick) + tv.x),
-            y: Fixed.from_raw(Fixed.to_raw(gravity) + tv.y),
+            x: Fixed.from_raw(wind_raw(model.seed, model.tick) * wind_mult + tv.x),
+            y: Fixed.from_raw(stage_gravity_raw(model.stage, model.endless_mode) + tv.y),
         }
         match Kinematics.step(model.body, acceleration, step_time) {
             Err(_) => model
@@ -193,7 +219,7 @@ advance = |model|
                     match find_pad_at(model.stage, x_m) {
                         OnPad(pad) if upright and vel_ok => {
                             pts = landing_score(pad.mult, Fixed.to_raw(fuel), vy)
-                            next_outcome = if model.stage >= max_stages { "won" } else { "landed" }
+                            next_outcome = if model.stage >= max_stages and !model.endless_mode { "won" } else { "landed" }
                             {
                                 ..next,
                                 body: impact,
@@ -238,14 +264,67 @@ parse_step_n = |s| match U64.from_str(s) {
 advance_n : Model, U64 -> Model
 advance_n = |model, n| List.fold(indices(n), model, |m, _| advance(m))
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            next = { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps, difficulty: m0.difficulty }
+            { ..next, difficulty: m0.difficulty, refused_caps: m0.refused_caps }
+        }
+    } else {
+        match id_parse_diff_cmd(ev) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => {
+                next = { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps, difficulty: m.difficulty }
+                { ..next, difficulty: m.difficulty, refused_caps: m.refused_caps }
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, raw| {
     event = Str.trim(raw)
     if event == "reset" {
-        init(model.seed)
+        { ..init(model.seed), difficulty: model.difficulty, refused_caps: model.refused_caps }
+    } else if Cohort.is_endless_cmd(event) {
+        if model.outcome == "landed" or model.outcome == "won" {
+            { ..init_stage_mode(model.seed, model.stage + 1, model.score, Bool.True), difficulty: model.difficulty, refused_caps: model.refused_caps }
+        } else {
+            { ..model, endless_mode: Bool.True }
+        }
+    } else if event == "p" or event == "P" or event == "pause" or event == "Pause" or event == "PAUSE" {
+        if model.outcome == "flying" { { ..model, paused: !model.paused } } else { model }
+    } else if event == "resume" or event == "Resume" or event == "RESUME" {
+        if model.outcome == "flying" { { ..model, paused: Bool.False } } else { model }
     } else if model.outcome == "landed" and (event == "next" or event == "x" or event == "warp") {
-        init_stage(model.seed, model.stage + 1, model.score)
-    } else if model.outcome != "flying" {
+        { ..init_stage_mode(model.seed, model.stage + 1, model.score, model.endless_mode), difficulty: model.difficulty, refused_caps: model.refused_caps }
+    } else if model.outcome != "flying" or model.paused {
         model
     } else if event == "thrust" or event == "w" or event == "\u(1b)[A" {
         advance_n({ ..model, thrusting: Bool.True }, 6)
@@ -322,7 +401,10 @@ view = |model| {
         else if agl <= 15 and model.angle != 0 { "  LEVEL OUT!" }
         else if Fixed.to_int(model.fuel) <= 15 { "  LOW FUEL" }
         else { "" }
-    "LUNAR LANDER  Stage ${model.stage.to_str()}/${max_stages.to_str()}  SCORE ${model.score.to_str()}\nAltitude ${agl.to_str()} m above ground   Vertical speed ${vy.to_str()} m/s${alarm}\nDrift ${x.to_str()} m   Lateral speed ${vx.to_str()} m/s   Tilt ${model.angle.to_str()}\nFuel ${Fixed.to_int(model.fuel).to_str()}   Main engine ${thrust}\n[${strip}]\n${outcome_text(model)}\nButtons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Next] [Reset] — each press flies. Keys w/a/s/d/o + arrows; text: tick, step N. (~ opens terminal)"
+    pause_tag = if model.paused { "  [PAUSED]" } else { "" }
+    stage_hdr = if model.endless_mode { "Wave ${model.stage.to_str()} [ENDLESS]" } else { "Stage ${model.stage.to_str()}/${max_stages.to_str()}" }
+    status_line = if model.paused { "PAUSED — press [p] or resume to continue" } else { outcome_text(model) }
+    "LUNAR LANDER  ${stage_hdr}  SCORE ${model.score.to_str()}${pause_tag}\nAltitude ${agl.to_str()} m above ground   Vertical speed ${vy.to_str()} m/s${alarm}\nDrift ${x.to_str()} m   Lateral speed ${vx.to_str()} m/s   Tilt ${model.angle.to_str()}\nFuel ${Fixed.to_int(model.fuel).to_str()}   Main engine ${thrust}\n[${strip}]\n${status_line}\nButtons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Pause] [Next] [Reset] — each press flies. Keys w/a/s/d/o/p + arrows; text: tick, step N. (~ opens terminal)"
 }
 
 layout : Model, U64, U64 -> Str
@@ -367,7 +449,10 @@ graph_proposal = |m| {
 }
 
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.stage)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     cohort = "stage-${model.stage.to_str()}"
     hint = persistence_hint(model)
     hash = state_hash(model)
@@ -407,9 +492,16 @@ records = |model| {
 }
 
 ## Real-time flight: the host clock drives the sim while flying, and
-## stops the moment the run ends.
+## stops the moment the run ends or pauses.
 wants : Model -> Str
-wants = |model| if model.outcome == "flying" { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| if model.outcome == "flying" and !model.paused {
+    ms : U64
+    ms = if model.difficulty == "easy" { 120 } else if model.difficulty == "hard" { 80 } else if model.difficulty == "insane" { 65 } else { 100 }
+    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
+} else { "{}" }
 
 # --- FNV-1a checksum-verified snapshot (LL2|...|<fnv16>) ---
 
@@ -420,8 +512,8 @@ sign_ll2 = |body| {
     "${RocText.text_of(bs)}|${chk}"
 }
 
-snapshot : Model -> Str
-snapshot = |model| {
+base_snapshot : Model -> Str
+base_snapshot = |model| {
     body = Str.join_with([
         "LL2",
         model.seed.to_str(),
@@ -439,6 +531,14 @@ snapshot = |model| {
         model.outcome,
     ], "|")
     sign_ll2(body)
+}
+
+snapshot : Model -> Str
+snapshot = |model| {
+    s0 = base_snapshot(model)
+    s1 = if model.difficulty != "normal" { "${s0}|diff:${model.difficulty}" } else { s0 }
+    s2 = if model.endless_mode { "${s1}|endless" } else { s1 }
+    if model.paused { "${s2}|paused" } else { s2 }
 }
 
 split_byte : List(U8), U8 -> List(List(U8))
@@ -476,9 +576,19 @@ fixed_b = |bs| match I64.from_str(RocText.text_of(bs)) {
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    was_paused = Str.ends_with(text, "|paused")
+    no_pause = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    was_endless = Str.ends_with(no_pause, "|endless")
+    no_endless = if was_endless { Str.drop_suffix(no_pause, "|endless") } else { no_pause }
+    diff_split = Str.split_on(no_endless, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    core = List.get(diff_split, 0) ?? no_endless
+    bytes = Str.to_utf8(core)
     n = List.len(bytes)
-    if n > 240 or n < 24 {
+    if !diff_ok or n > 240 or n < 24 {
         init(0)
     } else {
         sep_idx = n - 17
@@ -492,7 +602,10 @@ restore = |text| {
         } else {
             match split_byte(body_b, 124) {
                 [magic_b, seed_b, tick_b, stage_b, angle_b, px_b, py_b, vx_b, vy_b, fuel_b, thr_b, score_b, pad_b, out_b] if magic_b == [76, 76, 50] => {
+                    out_str = RocText.text_of(out_b)
                     candidate = {
+                        difficulty: difficulty,
+                        refused_caps: [],
                         seed: u64_b(seed_b),
                         tick: u64_b(tick_b),
                         stage: u64_b(stage_b),
@@ -505,9 +618,11 @@ restore = |text| {
                         thrusting: thr_b == [49],
                         score: u64_b(score_b),
                         pad_mult: u64_b(pad_b),
-                        outcome: RocText.text_of(out_b),
+                        outcome: out_str,
+                        paused: was_paused and out_str == "flying",
+                        endless_mode: was_endless,
                     }
-                    if valid(candidate) and snapshot(candidate) == RocText.text_of(bytes) { candidate } else { init(0) }
+                    if valid(candidate) and base_snapshot(candidate) == RocText.text_of(bytes) { candidate } else { init(0) }
                 }
                 _ => init(0)
             }
@@ -528,7 +643,8 @@ valid = |model| {
     vx = Fixed.to_raw(model.body.velocity.x)
     vy = Fixed.to_raw(model.body.velocity.y)
     fuel = Fixed.to_raw(model.fuel)
-    pre_bounds = model.stage >= 1 and model.stage <= max_stages and
+    stage_cap = if model.endless_mode { 999 } else { max_stages }
+    pre_bounds = model.stage >= 1 and model.stage <= stage_cap and
         model.angle >= -2 and model.angle <= 2 and
         model.pad_mult <= 3 and
         x >= -65536000 and x <= 65536000 and
@@ -756,3 +872,80 @@ expect {
     burned.tick == 6 and Fixed.to_raw(burned.body.velocity.y) > Fixed.to_raw(coasted.body.velocity.y)
     and fallen.outcome == "crashed"
 }
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    m0 = init(1)
+    paused = update(m0, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":100,\"now\":100}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":100,\"now\":200}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.tick == paused.tick
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.tick > resumed.tick
+}
+
+# Genuine in-loop endless escalation: landing on stage 3+ stays playable and advances to wave 4 preserving score with stronger gravity.
+expect {
+    em = update(init(7), 1, "endless")
+    s3_landed = { ..init_stage_mode(7, 3, 950, Bool.True), outcome: "landed", pad_mult: 2 }
+    wave4 = update(s3_landed, 1, "next")
+    restored_w4 = restore(snapshot(wave4))
+    em.endless_mode
+    and wave4.endless_mode
+    and wave4.stage == 4
+    and wave4.score == 950
+    and wave4.outcome == "flying"
+    and stage_gravity_raw(4, Bool.True) < stage_gravity_raw(1, Bool.True)
+    and restored_w4.endless_mode
+    and restored_w4.stage == 4
+    and restored_w4.score == 950
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:100 in wants without crashing,
+# and selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_active = init(1)
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Regression (P4-I2): difficulty persists across snapshot/restore and scales tick cadence.
+expect {
+    m_hard = update(init(7), 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_hard.difficulty == "hard"
+        and !Str.contains(snapshot(init(7)), "|diff:")
+        and Str.contains(wants(m_hard), "time.tick:80")
+}
+
+# Regression (P4-I3): reset, next, and post-landing endless preserve difficulty and refused_caps.
+expect {
+    m0 = update(update(init(7), 1, "difficulty hard"), 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_reset = update(m0, 1, "reset")
+    landed = { ..m0, outcome: "landed", score: 500 }
+    m_next = update(landed, 1, "next")
+    m_endless = update(landed, 1, "endless")
+    m_reset.difficulty == "hard"
+        and OptionalCap.is_refused(m_reset.refused_caps, "time.tick")
+        and m_next.difficulty == "hard"
+        and OptionalCap.is_refused(m_next.refused_caps, "time.tick")
+        and m_endless.difficulty == "hard"
+        and OptionalCap.is_refused(m_endless.refused_caps, "time.tick")
+        and m_endless.endless_mode
+}
+

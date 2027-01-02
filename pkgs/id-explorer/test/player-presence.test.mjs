@@ -217,11 +217,13 @@ test("oracle: startPlayerPresence runs lease pings and leave for signed-in stand
   assert.equal(requests[3].init.keepalive, true);
 });
 
-test("oracle: startPlayerPresence sends one guest open without pings for signed-out launches and skips /try/store/ embeds", async () => {
-  // Oracle: signed-out player sends exactly one {op:'open', id} POST (no timer/leave);
-  // /try/store/ iframe sends zero network requests.
+test("oracle: startPlayerPresence sends guest open + bounded guest_play interval without signed-in pings/leaves and skips /try/store/ embeds", async () => {
+  // Oracle: signed-out player sends {op:'open', id}, schedules bounded guest_play
+  // tracking (never signed-in ping/leave); /try/store/ iframe sends zero network requests.
   const requests = [];
   let intervalCalled = false;
+  let intervalTick = null;
+  let now = 1_700_000_000_000;
   const fetchImpl = async (url, init) => {
     requests.push({ url, init, body: init?.body ? JSON.parse(init.body) : null });
     if (url === "/try/player/profile") {
@@ -234,20 +236,28 @@ test("oracle: startPlayerPresence sends one guest open without pings for signed-
     appId: "chess",
     env: makeEnv({ parentMode: "top" }),
     fetchImpl,
-    setIntervalImpl: () => {
+    now: () => now,
+    setIntervalImpl: (fn) => {
       intervalCalled = true;
+      intervalTick = fn;
       return 1;
     },
     clearIntervalImpl: () => {},
   });
   const guestState = await guestHandle.ready;
   assert.deepEqual(guestState, { mode: "guest-open" });
-  assert.equal(intervalCalled, false);
+  assert.equal(intervalCalled, true);
   assert.equal(requests.length, 2);
   assert.deepEqual(requests[1].body, { op: "open", id: "chess" });
   assert.equal(requests[1].init.keepalive, true);
+  // Advancing time and firing the guest interval emits bounded guest_play (never signed-in ping).
+  now += 30_000;
+  intervalTick();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].body, { op: "guest_play", id: "chess", guestPlayMs: 30_000 });
   guestHandle.stop();
-  assert.equal(requests.length, 2, "guest stop must not send leave");
+  assert.equal(requests.length, 3, "guest stop with <1s elapsed must not send leave or extra play");
+  assert.ok(requests.every((r) => r.body?.op !== "ping" && r.body?.op !== "leave"));
 
   // Store iframe sends zero requests.
   const storeRequests = [];
@@ -476,7 +486,9 @@ test("oracle: startPlayerPresence aborts on profile HTTP/JSON errors without gue
   });
   const sentinelState = await sentinelHandle.ready;
   assert.deepEqual(sentinelState, { mode: "guest-open" });
-  assert.equal(sentinelInterval, false);
+  assert.equal(sentinelInterval, true);
   assert.equal(sentinelRequests.length, 2);
   assert.deepEqual(sentinelRequests[1].body, { op: "open", id: "chess" });
+  sentinelHandle.stop();
+  assert.ok(sentinelRequests.every((r) => r.body?.op !== "ping" && r.body?.op !== "leave"));
 });

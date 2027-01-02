@@ -443,6 +443,37 @@ Ui := {}.{
     table : Str, List(Node) -> Node
     table = |title, rows| make_container("table", [str_attr("title", title)], rows)
 
+    ## Default declarative table capabilities (progressive upgrade/downgrade).
+    default_table_caps : { sortable : Bool, resizable : Bool, filterable : Bool, searchable : Bool, default_sort : Str }
+    default_table_caps = {
+        sortable: Bool.True,
+        resizable: Bool.True,
+        filterable: Bool.False,
+        searchable: Bool.False,
+        default_sort: "",
+    }
+
+    ## Attach declarative table capability attributes (`sortable`, `resizable`,
+    ## `filterable`, `searchable`, `default-sort`) consumed by `id-render`
+    ## (`parse_table_caps` -> `data-table-caps`) and `table-enhance.mjs`.
+    with_table_caps : Node, { sortable : Bool, resizable : Bool, filterable : Bool, searchable : Bool, default_sort : Str } -> Node
+    with_table_caps = |node, caps| {
+        n1 = if caps.sortable { with_attr(node, "sortable", StrVal("true")) } else { node }
+        n2 = if caps.resizable { with_attr(n1, "resizable", StrVal("true")) } else { n1 }
+        n3 = if caps.filterable { with_attr(n2, "filterable", StrVal("true")) } else { n2 }
+        n4 = if caps.searchable { with_attr(n3, "searchable", StrVal("true")) } else { n3 }
+        clean_sort = Line.sanitize(caps.default_sort)
+        if clean_sort != "" {
+            with_attr(n4, "default-sort", StrVal(clean_sort))
+        } else {
+            n4
+        }
+    }
+
+    ## Construct a semantic `table` carrying declarative capability attributes.
+    table_with_caps : Str, { sortable : Bool, resizable : Bool, filterable : Bool, searchable : Bool, default_sort : Str }, List(Node) -> Node
+    table_with_caps = |title, caps, rows| with_table_caps(table(title, rows), caps)
+
     ## 10. `row`
     row : List(Node) -> Node
     row = |cells| make_container("row", [], cells)
@@ -1726,3 +1757,27 @@ expect {
     and !Ui.is_semantic_v2(d1)
     and Ui.is_semantic_v2(d2)
 }
+
+# Declarative table capability attributes consumed by id-render parse_table_caps
+expect {
+    caps = {
+        sortable: Bool.True,
+        resizable: Bool.True,
+        filterable: Bool.True,
+        searchable: Bool.True,
+        default_sort: "0:asc",
+    }
+    tbl = Ui.table_with_caps("Items", caps, [Ui.row([Ui.header_cell("Name")])])
+    rendered = Ui.render_json(Ui.doc("T", Ui.page("P", [tbl]), []))
+    Ui.has_attr(tbl, "sortable")
+    and Ui.has_attr(tbl, "resizable")
+    and Ui.has_attr(tbl, "filterable")
+    and Ui.has_attr(tbl, "searchable")
+    and Ui.has_attr(tbl, "default-sort")
+    and Str.contains(rendered, "\"sortable\":\"true\"")
+    and Str.contains(rendered, "\"resizable\":\"true\"")
+    and Str.contains(rendered, "\"filterable\":\"true\"")
+    and Str.contains(rendered, "\"searchable\":\"true\"")
+    and Str.contains(rendered, "\"default-sort\":\"0:asc\"")
+}
+

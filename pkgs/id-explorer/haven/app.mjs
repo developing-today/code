@@ -1,5 +1,10 @@
 import { WebWasmApp } from "../runtime.mjs";
 import { drawScene } from "./scene.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
+
+if (typeof OFFLINE_SITE !== "string") {
+  startPlayerPresence({ appId: "sky-courier" });
+}
 
 
 const $=id=>document.getElementById(id);

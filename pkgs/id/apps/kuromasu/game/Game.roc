@@ -2,6 +2,7 @@ import lib.RocJson
 import lib.Pointer
 import rng.Rng
 import lib.RocList
+import primitives.Cohort
 
 # Kuromasu: a seeded 7x7 grid. The seed scatters shaded cells that never touch
 # and keep the white cells connected, then numbers a few white cells with how
@@ -25,6 +26,7 @@ Command : [
 ]
 
 Model : {
+    difficulty : Str,
     seed : U64,
     puzzle : U64,
     clues : List(U64),
@@ -108,6 +110,7 @@ puzzle_model : U64, U64 -> Model
 puzzle_model = |seed, puzzle| {
     made = generate(puzzle)
     {
+        difficulty: "normal",
         seed: seed,
         puzzle: puzzle,
         clues: made.clues,
@@ -134,34 +137,56 @@ neighbours = |c| {
     List.concat(List.concat(right, down), List.concat(left, up))
 }
 
-## Which cells are reachable from start through cells that pass ok.
-reach : U64, (U64 -> Bool) -> List(Bool)
-reach = |start, ok| flood([start], RocList.replace_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
+cell_bits : List(U64)
+cell_bits = List.map(all_cells, |c| U64.shl_wrap(1, c.to_u8_wrap()))
 
-flood : List(U64), List(Bool), (U64 -> Bool) -> List(Bool)
-flood = |frontier, seen, ok| {
-    if list_empty(frontier) {
-        seen
+cell_bit : U64 -> U64
+cell_bit = |c| List.get(cell_bits, c) ?? 0
+
+## Which cells are reachable from start through cells that pass ok, as a
+## 49-bit U64 mask plus the count of reached cells.
+reach_mask : U64, (U64 -> Bool) -> { mask : U64, count : U64 }
+reach_mask = |start, ok| flood_mask([start], cell_bit(start), 1, ok)
+
+try_step : U64, { mask : U64, count : U64, next : List(U64) }, (U64 -> Bool) -> { mask : U64, count : U64, next : List(U64) }
+try_step = |n, acc, ok| {
+    b = cell_bit(n)
+    if U64.bitwise_and(acc.mask, b) == 0 and ok(n) {
+        { mask: U64.bitwise_or(acc.mask, b), count: acc.count + 1, next: List.append(acc.next, n) }
     } else {
-        out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
-            List.fold(neighbours(c), acc, |a, n| {
-                fresh = ok(n) and !(List.get(a.seen, n) ?? Bool.True)
-                if fresh { { seen: RocList.replace_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
-            }))
-        flood(out.next, out.seen, ok)
+        acc
+    }
+}
+
+flood_mask : List(U64), U64, U64, (U64 -> Bool) -> { mask : U64, count : U64 }
+flood_mask = |frontier, seen, count, ok| {
+    if list_empty(frontier) {
+        { mask: seen, count }
+    } else {
+        out = List.fold(frontier, { mask: seen, count, next: [] }, |acc, c| {
+            x = c % side
+            y = c / side
+            a1 = if x + 1 < side { try_step(c + 1, acc, ok) } else { acc }
+            a2 = if y + 1 < side { try_step(c + side, a1, ok) } else { a1 }
+            a3 = if x > 0 { try_step(c - 1, a2, ok) } else { a2 }
+            if y > 0 { try_step(c - side, a3, ok) } else { a3 }
+        })
+        flood_mask(out.next, out.mask, out.count, ok)
     }
 }
 
 ## How many separate pieces the cells passing ok form.
 parts : (U64 -> Bool) -> U64
 parts = |ok| {
-    out = List.fold(all_cells, { seen: List.repeat(Bool.False, cell_count), count: 0 }, |acc, c|
-        if ok(c) and !(List.get(acc.seen, c) ?? Bool.True) {
-            piece = reach(c, ok)
-            { seen: List.map_with_index(acc.seen, |s, i| s or (List.get(piece, i) ?? Bool.False)), count: acc.count + 1 }
+    out = List.fold(all_cells, { seen: 0, count: 0 }, |acc, c| {
+        b = cell_bit(c)
+        if U64.bitwise_and(acc.seen, b) == 0 and ok(c) {
+            piece = reach_mask(c, ok)
+            { seen: U64.bitwise_or(acc.seen, piece.mask), count: acc.count + 1 }
         } else {
             acc
-        })
+        }
+    })
     out.count
 }
 
@@ -185,16 +210,17 @@ shuffle_from = |items, i, r| {
 
 at = |items, index| List.get(items, index) ?? 0
 
-## Leading cells of a walk that pass, stopping at the first that does not.
-walk : List(U64), (U64 -> Bool) -> U64
-walk = |cells, pass| {
-    out = List.fold(cells, { n: 0, open: Bool.True }, |acc, k| {
-        more = { n: acc.n + 1, open: Bool.True }
-        stop = { n: acc.n, open: Bool.False }
-        if acc.open and pass(k) { more } else { stop }
-    })
-    out.n
-}
+walk_right : U64, U64, (U64 -> Bool), U64 -> U64
+walk_right = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_right(k + 1, rem - 1, pass, n + 1) }
+
+walk_left : U64, U64, (U64 -> Bool), U64 -> U64
+walk_left = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_left(k - 1, rem - 1, pass, n + 1) }
+
+walk_down : U64, U64, (U64 -> Bool), U64 -> U64
+walk_down = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_down(k + side, rem - 1, pass, n + 1) }
+
+walk_up : U64, U64, (U64 -> Bool), U64 -> U64
+walk_up = |k, rem, pass, n| if rem == 0 or !pass(k) { n } else if rem == 1 { n + 1 } else { walk_up(k - side, rem - 1, pass, n + 1) }
 
 ## Cells seen from c along its row and column, c itself included, walking
 ## outward while pass holds.
@@ -202,11 +228,11 @@ sight : U64, (U64 -> Bool) -> U64
 sight = |c, pass| {
     x = c % side
     y = c / side
-    right = List.map(count_to(side - 1 - x), |i| c + i + 1)
-    down = List.map(count_to(side - 1 - y), |i| c + (i + 1) * side)
-    left = List.map(count_to(x), |i| c - i - 1)
-    up = List.map(count_to(y), |i| c - (i + 1) * side)
-    1 + walk(right, pass) + walk(down, pass) + walk(left, pass) + walk(up, pass)
+    1 +
+        walk_right(c + 1, side - 1 - x, pass, 0) +
+        walk_down(c + side, side - 1 - y, pass, 0) +
+        (if x > 0 { walk_left(c - 1, x, pass, 0) } else { 0 }) +
+        (if y > 0 { walk_up(c - side, y, pass, 0) } else { 0 })
 }
 
 ## What every white cell of a shading sees, and 0 for shaded cells.
@@ -226,8 +252,12 @@ clue_fits = |state, k, clues| {
         Bool.True
     } else {
         high = sight(k, |j| (List.get(state, j) ?? 0) != 1)
-        low = sight(k, |j| (List.get(state, j) ?? 0) == 2)
-        low <= want and high >= want
+        if high < want {
+            Bool.False
+        } else {
+            low = sight(k, |j| (List.get(state, j) ?? 0) == 2)
+            low <= want
+        }
     }
 }
 
@@ -245,7 +275,7 @@ fits = |state, c, clues| {
         } else {
             open = |k| (List.get(state, k) ?? 0) != 1
             total = List.count_if(state, |v| v != 1)
-            List.count_if(reach(first_open(state, 0), open), |b| b) == total
+            reach_mask(first_open(state, 0), open).count == total
         }
     } else {
         Bool.True
@@ -438,8 +468,40 @@ solved = |model| clues_off(model) == 0 and touching(model) == 0 and white_parts(
 
 # --- commands --------------------------------------------------------------------
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(id_diff_parts) =>
+            if id_diff_parts.before == "difficulty" or id_diff_parts.before == "DIFFICULTY" or id_diff_parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(id_diff_parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _player, raw| {
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(d) => { ..m, difficulty: d }
+        Err(_) => {
+            next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and next.difficulty == "normal" {
+                { ..next, difficulty: m.difficulty }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _player, raw| {
     command = parse_command(raw)
     next = apply(model, command)
     if next == model {
@@ -732,7 +794,56 @@ clue_text = |model| Str.join_with(List.map(model.clues, |n| n.to_str()), ",")
 
 ## Public records hold the numbers and the player's marks, never the hidden shading.
 records : Model -> Str
-records = |model| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |id_ce_rem, id_ce_needle, id_ce_diff, id_ce_acc|
+    match Str.split_first(id_ce_rem, id_ce_needle) {
+        Err(_) => "${id_ce_acc}${id_ce_rem}"
+        Ok(id_ce_parts) => {
+            id_ce_after = Str.trim_start(id_ce_parts.after)
+            id_ce_bytes = Str.to_utf8(id_ce_after)
+            id_ce_parsed = id_scan_u64_digits(id_ce_bytes, 0, 0)
+            if id_ce_parsed.digits == 0 {
+                id_scale_json_u64_all(id_ce_parts.after, id_ce_needle, id_ce_diff, "${id_ce_acc}${id_ce_parts.before}${id_ce_needle}")
+            } else {
+                id_ce_scaled = Cohort.difficulty_score_bonus(id_ce_parsed.value, id_ce_diff)
+                id_ce_rest = match Str.from_utf8(List.drop_first(id_ce_bytes, id_ce_parsed.digits)) {
+                    Ok(id_ce_s) => id_ce_s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(id_ce_rest, id_ce_needle, id_ce_diff, "${id_ce_acc}${id_ce_parts.before}${id_ce_needle}${U64.to_str(id_ce_scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                id_ce_digit = (b - 48).to_u64()
+                id_ce_next = if acc > 1844674407370955160 { acc } else { acc * 10 + id_ce_digit }
+                id_scan_u64_digits(bytes, idx + 1, id_ce_next)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     cells = Str.join_with(List.map(model.marks, |m| if m == 1 { "#" } else if m == 2 { "o" } else { "." }), "")
     RocJson.encode_or(RocJson.Object([
@@ -770,7 +881,89 @@ records = |model| {
 ## alone cannot reproduce it; every other field (marks, moves, hints, undo
 ## stack, won) is rebuilt exactly by the replay.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |id_ce_raw, id_ce_difficulty| {
+    id_ce_d = Cohort.normalize_difficulty(id_ce_difficulty)
+    if id_ce_d == "normal" {
+        id_ce_raw
+    } else {
+        id_ce_trimmed = Str.trim(id_ce_raw)
+        if Str.starts_with(id_ce_trimmed, "{") and Str.ends_with(id_ce_trimmed, "}") {
+            if Str.contains(id_ce_trimmed, "\"difficulty\":") {
+                id_ce_raw
+            } else {
+                id_ce_prefix = Str.drop_suffix(id_ce_trimmed, "}")
+                id_ce_sep = if Str.trim(id_ce_prefix) == "{" { "" } else { "," }
+                "${id_ce_prefix}${id_ce_sep}\"difficulty\":\"${id_ce_d}\"}"
+            }
+        } else if Str.contains(id_ce_raw, "|diff=") {
+            id_ce_raw
+        } else {
+            "${id_ce_raw}|diff=${id_ce_d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |id_ce_raw| {
+    id_ce_trimmed = Str.trim(id_ce_raw)
+    if Str.starts_with(id_ce_trimmed, "{") and Str.ends_with(id_ce_trimmed, "}") {
+        match Str.split_last(id_ce_trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(id_ce_parts) =>
+                match Str.split_first(id_ce_parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(id_ce_val) => Cohort.normalize_difficulty(id_ce_val.before)
+                }
+        }
+    } else {
+        match Str.split_last(id_ce_raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(id_ce_parts) =>
+                match Str.split_first(id_ce_parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(id_ce_parts.after)
+                    Ok(id_ce_val) => Cohort.normalize_difficulty(id_ce_val.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |id_ce_raw| {
+    id_ce_trimmed = Str.trim(id_ce_raw)
+    if Str.starts_with(id_ce_trimmed, "{") and Str.ends_with(id_ce_trimmed, "}") {
+        match Str.split_last(id_ce_trimmed, ",\"difficulty\":\"") {
+            Ok(id_ce_parts) =>
+                match Str.split_first(id_ce_parts.after, "\"") {
+                    Ok(id_ce_rest) => if id_ce_rest.after == "}" { "${id_ce_parts.before}}" } else { id_ce_raw }
+                    Err(_) => id_ce_raw
+                }
+            Err(_) =>
+                match Str.split_last(id_ce_trimmed, "{\"difficulty\":\"") {
+                    Ok(id_ce_parts) =>
+                        if id_ce_parts.before == "" {
+                            match Str.split_first(id_ce_parts.after, "\"") {
+                                Ok(id_ce_rest) => if id_ce_rest.after == "}" { "{}" } else { id_ce_raw }
+                                Err(_) => id_ce_raw
+                            }
+                        } else {
+                            id_ce_raw
+                        }
+                    Err(_) => id_ce_raw
+                }
+        }
+    } else {
+        match Str.split_last(id_ce_raw, "|diff=") {
+            Err(_) => id_ce_raw
+            Ok(id_ce_parts) => id_ce_parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "history", value: RocJson.from_strings(model.history) },
@@ -785,7 +978,14 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
 ## message field existed have none and keep the replayed message. Any parse,
 ## validation, replay or hash failure restores a fresh seed-zero game.
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed")
         if !well_formed {
@@ -947,4 +1147,36 @@ expect {
 expect {
     old = "{\"version\":1,\"seed\":3,\"history\":[\"shade A1\",\"shade B2\",\"keep B2\",\"undo\",\"new\",\"shade A2\",\"keep G7\"],\"hash\":\"18301105213669492941\"}"
     restore(old) == play(3, ["shade a1", "b2", "b2", "undo", "new", "a2", "keep g7"])
+}
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    id_ce_sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(id_ce_sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(id_ce_sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(id_ce_sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

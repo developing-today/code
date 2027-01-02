@@ -9,17 +9,23 @@ use id_caps::world_caps::{
     DefaultCeiling, PRODUCTION_CATALOG_ENTRIES, ProviderKind, default_ceiling_names,
 };
 
-const EXPECTED_SUBSCRIPTIONS: [&str; 5] = [
+const EXPECTED_SUBSCRIPTIONS: [&str; 11] = [
     "time.tick",
     "players",
     "loc.watch",
     "speech.capture",
     "ipc.subscribe",
+    "boards",
+    "chat",
+    "feed",
+    "issues",
+    "media",
+    "notes",
 ];
 
 const EXPECTED_EVENTS: [&str; 1] = ["form.result"];
 
-const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 60] = [
+const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 72] = [
     "http.fetch",
     "notify",
     "loc.position",
@@ -80,6 +86,18 @@ const EXPECTED_EXCLUDED_RUNTIME_PROVIDERS: [&str; 60] = [
     "program.genesis",
     "program.psx",
     "program.z64",
+    "graph.get",
+    "graph.query",
+    "hints.suggest",
+    "activity.recent",
+    "search.atlas",
+    "boards",
+    "chat",
+    "feed",
+    "issues",
+    "media",
+    "notes",
+    "terminal.direct",
 ];
 
 #[test]
@@ -97,10 +115,10 @@ fn runtime_providers_partition_into_78_requests_5_subscriptions_and_1_event() {
         }
     }
 
-    assert_eq!(requests.len(), 78);
+    assert_eq!(requests.len(), 85);
     assert_eq!(subscriptions.as_slice(), &EXPECTED_SUBSCRIPTIONS);
     assert_eq!(events.as_slice(), &EXPECTED_EVENTS);
-    assert_eq!(requests.len() + subscriptions.len() + events.len(), 84);
+    assert_eq!(requests.len() + subscriptions.len() + events.len(), 97);
 }
 
 #[test]
@@ -125,12 +143,12 @@ fn runtime_providers_partition_into_24_included_and_53_excluded_default_ceilings
         }
     }
 
-    assert_eq!(included_runtime.len(), 24);
+    assert_eq!(included_runtime.len(), 25);
     assert_eq!(
         excluded_runtime.as_slice(),
         &EXPECTED_EXCLUDED_RUNTIME_PROVIDERS
     );
-    assert_eq!(included_runtime.len() + excluded_runtime.len(), 84);
-    // 24 included runtime providers + 12 included PlatformModules = 36 total default ceiling entries.
-    assert_eq!(default_ceiling.len(), 36);
+    assert_eq!(included_runtime.len() + excluded_runtime.len(), 97);
+    // 25 included runtime providers + 12 included PlatformModules = 37 total default ceiling entries.
+    assert_eq!(default_ceiling.len(), 37);
 }

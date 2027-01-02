@@ -1132,6 +1132,24 @@ impl ServeWorlds {
             "serve startup: world service built (#190 breadcrumb)"
         );
 
+        let graph_services = if self.ephemeral {
+            id_worlds::world_native::graph_services::OwnedGraphHostServices::for_ephemeral_world(
+                name,
+            )
+            .map_err(|err| {
+                anyhow::anyhow!("initializing ephemeral graph services for world {name:?}: {err}")
+            })?
+        } else {
+            id_worlds::world_native::graph_services::OwnedGraphHostServices::for_world_dir(
+                &dir, name,
+            )
+            .map_err(|err| anyhow::anyhow!("opening graph index for world {name:?}: {err}"))?
+        };
+        service
+            .world()
+            .attach_graph_services(Some(Arc::new(graph_services)))
+            .await;
+
         let service = if self.native {
             service.with_native_enabled()
         } else {

@@ -303,12 +303,12 @@ code defaults in `scripts/atlas/enrichment/`:
 
 | Lane                                                        | Schedule (UTC)  | Cap/run                         | Neurons/day         |
 | ----------------------------------------------------------- | --------------- | ------------------------------- | ------------------- |
-| embeddings (bge-m3 shadow)                                  | none hosted yet | `--neuron-budget 3000` when run | 3,000               |
+| embeddings (bge-m3 shadow)                                  | none hosted yet | `--neuron-budget <=1000` when run (enforced in script) | 1,000               |
 | summaries (`atlas-summaries.yml`, session-level)            | `7 3,9,15,21`   | 625                             | 2,500               |
 | tagging (`atlas-tagging.yml`)                               | `27 */6`        | 375                             | 1,500               |
 | classification (`atlas-enrichment.yml`)                     | `37 *` hourly   | 41                              | 984 (<=1,000 slice) |
 | quality/audit (`audit.py`, spot-checks)                     | in-loop         | deterministic, 0 today          | 500 reserved        |
-| reserve (reranking, manual, bursts)                         | —               | —                               | 1,500               |
+| reserve (reranking, manual, bursts)                         | —               | —                               | 3,500               |
 | ingestion (`atlas-ingestion.yml`, `12,42 *`)                | hourly          | no model                        | 0                   |
 | embeddings Snowflake backfill (`atlas-embeddings.yml`, `52 *`) | hourly | local ONNX, no hosted model | 0 |
 | dedup (`atlas-dedup.yml`, `57 */6`)                         | 6-hourly        | no model                        | 0                   |
@@ -320,9 +320,11 @@ Before this re-cut the scheduled caps summed to 15,200/day
 1,000x4=4,000 + tagging 1,000x4=4,000, the latter added after the
 cycle-2 reconciliation) — past the free allocation, so late-day
 runs would have hit the account wall or paid neurons. Embeddings
-has no hosted loop yet; its 3,000/day slice is the budget any
-backfill run or future workflow must pass, and scheduling it
-inside the slice needs no further re-cut. Quality's 500/day is
+has no hosted loop yet; metric census F (2027-01-02) re-cut
+its slice 3,000 -> 1,000/day (shadow sample duplicating the
+$0 Snowflake space; enforced as MAX_NEURON_BUDGET in
+bge_m3_backfill.py), freeing 2,000/day to reserve. Scheduling
+it inside the slice needs no further re-cut. Quality's 500/day is
 reserved headroom: `audit.py` and the tagging spot-check are
 deterministic counts today and spend 0. Record:
 `doc/2027-01-02T11-52-00Z_audit_atlas-neuron-allocation/`.

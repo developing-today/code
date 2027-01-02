@@ -194,7 +194,7 @@ fn storage_scope_ordering_wire_names_and_partition_isolation() {
 
 #[test]
 fn builtin_surfaces_aliases_identities_and_conformance_pass() {
-    assert_eq!(BuiltinSurface::ALL.len(), 6);
+    assert_eq!(BuiltinSurface::ALL.len(), 11);
 
     let mut seen_names = BTreeSet::new();
     let mut seen_aliases = BTreeSet::new();
@@ -231,11 +231,11 @@ fn builtin_surfaces_aliases_identities_and_conformance_pass() {
 
     let identity = default_surface_identity(BuiltinSurface::WebHtml);
     let decls = all_builtin_surface_declarations(identity, 1, 1_700_000_000);
-    assert_eq!(decls.len(), 6);
+    assert_eq!(decls.len(), 11);
 
     let reports =
         verify_all_builtin_surfaces_conformance(identity, 1, 1_700_000_000, &PROVIDER_REGISTRY);
-    assert_eq!(reports.len(), 6);
+    assert_eq!(reports.len(), 11);
     for report in &reports {
         assert!(
             report.all_passed(),

@@ -9,6 +9,7 @@
 import rng.Rng
 import lib.RocList
 import kit.Tape
+import primitives.Cohort
 
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
@@ -18,12 +19,11 @@ Bed : { x : I64, y : I64 }
 Model : {
     seed : U64, difficulty : U64, sim : Sim, order : List(U64), fed : U64,
     moves : U64, col : U64, row : U64, phase : Str, path : Str,
-    note : Str, hints : U64,
+    note : Str, hints : U64, wave : U64, banked : U64, endless : Bool,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -271,6 +271,13 @@ beds = [{ x: 175, y: 150 }, { x: 825, y: 150 }, { x: 825, y: 850 }, { x: 175, y:
 budget : U64 -> U64
 budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } else { 44 }
 
+wave_budget : Model -> U64
+wave_budget = |m| {
+    base = budget(m.difficulty)
+    drop = if m.wave <= 1 { 0 } else { (m.wave - 1) * 4 }
+    if base > 28 + drop { base - drop } else { 28 }
+}
+
 level_name : Model -> Str
 level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
 
@@ -288,7 +295,7 @@ bed_order = |s| {
 begin : U64, U64 -> Model
 begin = |seed, difficulty| {
     s = seed % seed_count
-    { seed: s, difficulty, sim: init(s + 1, school_size), order: bed_order(s), fed: 0, moves: 0, col: 10, row: 5, phase: "in_progress", path: "", note: "", hints: 0 }
+    { seed: s, difficulty, sim: init(s + 1, school_size), order: bed_order(s), fed: 0, moves: 0, col: 10, row: 5, phase: "in_progress", path: "", note: "", hints: 0, wave: 1, banked: 0, endless: Bool.False }
 }
 
 new_game : U64 -> Model
@@ -334,15 +341,23 @@ swim_with = |m, ticks, pull, cost, mark| {
     moves = m.moves + cost
     in_count = in_bed(sim, current_bed(m))
     fed = if in_count * 2 >= school_size { m.fed + 1 } else { m.fed }
-    phase = if fed == 4 { "won" } else if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
+    limit = wave_budget(m)
+    phase = if fed == 4 { "won" } else if moves >= limit { "lost" } else { "in_progress" }
     beds_left = 4 - fed
-    note =
-        if fed == 4 { "NOTICE: WIN! All four beds are fed." }
-        else if fed > m.fed { "NOTICE: Bed ${fed.to_str()} fed! ${beds_left.to_str()} to go; the next bed is marked :." }
-        else if phase == "lost" { "NOTICE: Out of swims with ${fed.to_str()} of 4 beds fed." }
-        else if mark == "c" { "NOTICE: Surged: ${in_count.to_str()} of 48 fish in the bed; need 24." }
-        else { "NOTICE: Swam: ${in_count.to_str()} of 48 fish in the bed; need 24." }
-    { ..m, sim, moves, fed, phase, note, path: "${m.path}${mark}" }
+    if fed == 4 and m.endless {
+        earned = points({ ..m, sim, moves, fed, phase: "won" })
+        next_w = m.wave + 1
+        fresh = begin(m.seed + m.wave, m.difficulty)
+        { ..fresh, seed: m.seed, difficulty: m.difficulty, wave: next_w, banked: earned, endless: Bool.True, path: "${m.path}${mark}", note: "NOTICE: Wave ${m.wave.to_str()} cleared! Endless wave ${next_w.to_str()} - score ${earned.to_str()} banked, tighter swim budget." }
+    } else {
+        note =
+            if fed == 4 { "NOTICE: WIN! All four beds are fed." }
+            else if fed > m.fed { "NOTICE: Bed ${fed.to_str()} fed! ${beds_left.to_str()} to go; the next bed is marked :." }
+            else if phase == "lost" { "NOTICE: Out of swims with ${fed.to_str()} of 4 beds fed." }
+            else if mark == "c" { "NOTICE: Surged: ${in_count.to_str()} of 48 fish in the bed; need 24." }
+            else { "NOTICE: Swam: ${in_count.to_str()} of 48 fish in the bed; need 24." }
+        { ..m, sim, moves, fed, phase, note, path: "${m.path}${mark}" }
+    }
 }
 
 swim : Model -> Model
@@ -386,6 +401,7 @@ normalize = |raw|
     else if raw == "r" or raw == "R" or raw == "retry" or raw == "Retry" or raw == "RETRY" or raw == "rematch" or raw == "Rematch" or raw == "REMATCH" or raw == "again" or raw == "Again" or raw == "AGAIN" or raw == "restart" or raw == "Restart" or raw == "RESTART" { "r" }
     else if raw == "n" or raw == "N" or raw == "next" or raw == "Next" or raw == "NEXT" { "n" }
     else if raw == "reset" or raw == "Reset" or raw == "RESET" { "reset" }
+    else if raw == "e" or raw == "E" or raw == "endless" or raw == "Endless" or raw == "ENDLESS" { "e" }
     else { "" }
 
 ## A hint names the next bed's centre square. It is not free: at most
@@ -414,6 +430,18 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = normalize(raw)
     if key == "reset" { begin(m.seed, m.difficulty) }
+    else if key == "e" {
+        if m.phase == "won" {
+            earned = points(m)
+            next_w = m.wave + 1
+            fresh = begin(m.seed + m.wave, m.difficulty)
+            capped({ ..fresh, seed: m.seed, difficulty: m.difficulty, wave: next_w, banked: earned, endless: Bool.True, path: "${m.path}e", note: "NOTICE: Endless wave ${next_w.to_str()} - score ${earned.to_str()} banked." })
+        } else if m.phase == "in_progress" {
+            capped({ ..m, endless: !m.endless, path: "${m.path}e", note: if !m.endless { "NOTICE: Endless mode ON: feeding all 4 beds launches the next tighter reef." } else { "NOTICE: Endless mode OFF." } })
+        } else {
+            { ..m, note: "ERROR: Run over. Retry the same reef, Next for a new reef, Level to change difficulty, or Reset." }
+        }
+    }
     else if m.phase != "in_progress" {
         if key == "r" { begin(m.seed, m.difficulty) }
         else if key == "n" { begin(m.seed + 1, m.difficulty) }
@@ -445,8 +473,9 @@ bed_points = |fed|
 
 points : Model -> U64
 points = |m| {
-    spare = if m.phase == "won" and m.moves < budget(m.difficulty) { 10 * (budget(m.difficulty) - m.moves) } else { 0 }
-    bed_points(m.fed) + spare
+    limit = wave_budget(m)
+    spare = if m.phase == "won" and m.moves < limit { 10 * (limit - m.moves) } else { 0 }
+    m.banked + bed_points(m.fed) + spare
 }
 
 ## S-F grade, awarded only when the run ends (no mid-run grade to farm
@@ -531,7 +560,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level_name(m)
     ar_pts = points(m).to_str()
     ar_elig_json = if m.hints == 0 { "true" } else { "false" }
@@ -773,6 +805,31 @@ expect {
     won = play(new_game(0), route_zero)
     over = { ..won, moves: 99 }
     points(over) == 700 and grade(over) == "C"
+}
+
+## Endless mode auto-advances past 4 fed beds without stopping on "won", banking score and tightening swim budget.
+expect {
+    e0 = update(new_game(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.wave == 2
+        and points(e2) == 780
+        and wave_budget(e2) < wave_budget(new_game(0))
+        and restore(snapshot(e2)) == e2
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = new_game(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_norm), "\"score_multiplier_pct\":100")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
 }
 
 expect {

@@ -15,7 +15,7 @@ use proptest::prelude::*;
 fn app_strategy() -> impl Strategy<Value = FlagshipApp> {
     prop_oneof![
         Just(FlagshipApp::Checklist),
-        Just(FlagshipApp::Obsidian),
+        Just(FlagshipApp::Vault),
         Just(FlagshipApp::Notebook),
         Just(FlagshipApp::Bookmarks),
     ]

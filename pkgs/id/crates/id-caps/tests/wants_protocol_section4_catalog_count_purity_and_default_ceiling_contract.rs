@@ -34,8 +34,8 @@ const EXPECTED_PLATFORM_MODULES: [&str; 13] = [
 
 #[test]
 fn production_catalog_has_ninety_entries_and_platform_modules_at_slice_28_to_40() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let mut runtime_count = 0usize;
     let mut platform_indices = Vec::new();
@@ -54,7 +54,7 @@ fn production_catalog_has_ninety_entries_and_platform_modules_at_slice_28_to_40(
         }
     }
 
-    assert_eq!(runtime_count, 84);
+    assert_eq!(runtime_count, 97);
     assert_eq!(platform_indices.len(), 13);
     let expected_indices: Vec<usize> = (28..=40).collect();
     assert_eq!(platform_indices, expected_indices);

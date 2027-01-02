@@ -3,6 +3,8 @@ import lib.RocJson
 import lib.RocText
 import lib.RocList
 import rng.Rng
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Rhythm Lanes: notes fall down four lanes on a fixed beat grid.
 #
@@ -46,11 +48,15 @@ Model : {
     best : U64,
     last : Str,
     outcome : Str,
+    paused : Bool,
+    endless_mode : Bool,
+    wave : U64,
+    difficulty : Str,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -108,13 +114,15 @@ miss_penalty = |note| {
 ## Host tick period in milliseconds: the tempo quickens by section.
 tempo_ms : Model -> U64
 tempo_ms = |model| {
-    if model.ticks >= (lead_in + 32) * beat_ticks {
+    base = if model.ticks >= (lead_in + 32) * beat_ticks {
         35
     } else if model.ticks >= (lead_in + 16) * beat_ticks {
         42
     } else {
         50
     }
+    drop = if model.endless_mode and model.wave > 1 { (model.wave - 1) * 4 } else { 0 }
+    if drop + 20 >= base { 20 } else { base - drop }
 }
 
 ## Points a stray tap costs, and a hint costs.
@@ -159,7 +167,23 @@ chart = |seed| {
 init : U64 -> Model
 init = |seed| {
     notes = chart(seed)
-    { seed, ticks: 0, notes, marks: List.repeat(0, List.len(notes)), score: 0, combo: 0, best: 0, last: "", outcome: "" }
+    { difficulty: "normal", refused_caps: [], seed, ticks: 0, notes, marks: List.repeat(0, List.len(notes)), score: 0, combo: 0, best: 0, last: "", outcome: "", paused: Bool.False, endless_mode: Bool.False, wave: 1 }
+}
+
+escalate_wave : Model -> Model
+escalate_wave = |model| {
+    next_seed = if model.seed >= 18446744073709551615 { 0 } else { model.seed + 1 }
+    notes = chart(next_seed)
+    {
+        ..model,
+        seed: next_seed,
+        ticks: 0,
+        notes,
+        marks: List.repeat(0, List.len(notes)),
+        wave: model.wave + 1,
+        outcome: "wave_up",
+        last: "wave ${(model.wave + 1).to_str()}",
+    }
 }
 
 ## Groove (health), derived from the judgements so the legacy snapshot
@@ -210,12 +234,47 @@ canonical = |ev| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps }
+    } else {
+        m_cap = { ..m, refused_caps: cap_res.refused_caps }
+        trimmed = Str.trim(ev)
+        if Str.starts_with(trimmed, "difficulty ") {
+            match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+                Ok(d) => { ..m_cap, difficulty: d }
+                Err(_) => m_cap
+            }
+        } else {
+            next = { ..id_raw_update(m_cap, pid, ev), refused_caps: m_cap.refused_caps, difficulty: m_cap.difficulty }
+            if next.score > m_cap.score and m_cap.difficulty != "normal" {
+                delta = next.score - m_cap.score
+                { ..next, score: m_cap.score + Cohort.difficulty_score_bonus(delta, m_cap.difficulty) }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, ev| {
     cmd = canonical(ev)
     lane = lane_of(cmd)
     if cmd == "reset" or cmd == "restart" or cmd == "retry" or cmd == "rematch" or cmd == "again" {
         # Restart/rematch preserve the setup: the same seed, same chart.
         { ..init(model.seed), outcome: "reset" }
+    } else if Cohort.is_endless_cmd(ev) {
+        { ..model, endless_mode: Bool.True, outcome: "endless" }
+    } else if cmd == "p" or cmd == "pause" or cmd == "resume" {
+        if over(model) {
+            { ..model, outcome: "refused" }
+        } else if cmd == "resume" or model.paused {
+            { ..model, paused: Bool.False, outcome: "resumed" }
+        } else {
+            { ..model, paused: Bool.True, outcome: "paused" }
+        }
     } else if cmd == "next" or cmd == "new" or cmd == "next chart" {
         # Next chart: the following seed, everything else fresh. The
         # largest seed wraps to 0 instead of overflowing.
@@ -229,6 +288,11 @@ update = |model, _pid, ev| {
         }
     } else if cmd == "help" or cmd == "?" {
         { ..model, outcome: "help" }
+    } else if model.paused {
+        match RocJson.decode(cmd) {
+            Ok(doc) => if string_field(doc, "cap") == "time.tick" or string_field(doc, "kind") == "tick" { model } else { { ..model, outcome: "paused" } }
+            Err(_) => { ..model, outcome: "paused" }
+        }
     } else if cmd == "hint" {
         if over(model) {
             { ..model, outcome: "refused" }
@@ -304,7 +368,9 @@ lane_of = |text| {
 
 advance : Model, U64 -> Model
 advance = |model, count| {
-    if over(model) {
+    if model.paused {
+        model
+    } else if over(model) {
         # The song is over: the clock is dead, say so instead of
         # silently ticking a finished chart.
         { ..model, outcome: "refused" }
@@ -313,7 +379,11 @@ advance = |model, count| {
         # A miss during this advance is this command's outcome, so its
         # notice shows once and then clears instead of going stale.
         missed = count_marks(ran, 3) > count_marks(model, 3)
-        { ..ran, outcome: if cleared(ran) { "won" } else if failed(ran) { "failed" } else if missed { "miss" } else { "ticked" } }
+        if cleared(ran) and ran.endless_mode {
+            escalate_wave(ran)
+        } else {
+            { ..ran, outcome: if cleared(ran) { "won" } else if failed(ran) { "failed" } else if missed { "miss" } else { "ticked" } }
+        }
     }
 }
 
@@ -321,7 +391,7 @@ advance = |model, count| {
 ## empties the groove ends the song at this tick: later ticks no-op.
 tick : Model -> Model
 tick = |model| {
-    if over(model) {
+    if over(model) or model.paused {
         model
     } else {
         now = model.ticks + 1
@@ -343,7 +413,7 @@ points = |base, combo| base * (10 + (if combo > 30 { 30 } else { combo })) / 10
 
 tap : Model, U64 -> Model
 tap = |model, lane| {
-    if over(model) {
+    if over(model) or model.paused {
         { ..model, outcome: "refused" }
     } else {
         open = List.keep_if(RocList.indices(List.len(model.notes)), |i| {
@@ -369,7 +439,9 @@ tap = |model, lane| {
                     last: judged,
                     outcome: judged,
                 }
-                if cleared(landed) {
+                if cleared(landed) and landed.endless_mode {
+                    escalate_wave(landed)
+                } else if cleared(landed) {
                     { ..landed, outcome: "won" }
                 } else if failed(landed) {
                     { ..landed, outcome: "failed" }
@@ -487,19 +559,23 @@ notice_line = |model| {
 
 view : Model -> Str
 view = |model| {
-    header = "Rhythm Lanes  score ${model.score.to_str()}  combo ${model.combo.to_str()}  best ${model.best.to_str()}  groove ${groove(model).to_str()}"
+    pause_tag = if model.paused { "  [PAUSED]" } else { "" }
+    wave_tag = if model.endless_mode { "  wave ${model.wave.to_str()}" } else { "" }
+    header = "Rhythm Lanes${wave_tag}  score ${model.score.to_str()}  combo ${model.combo.to_str()}  best ${model.best.to_str()}  groove ${groove(model).to_str()}${pause_tag}"
     goal = "GOAL: clear the chart — tap D F J K as notes cross the line, keep groove above 0, finish at ${clear_accuracy.to_str()}%+ accuracy. Perfect 300, good 100, stray -${stray_cost.to_str()}."
     field = List.map(RocList.indices(rows), |row| "|${Str.join_with(List.map(RocList.indices(4), |lane| cell(model, lane, row)), "|")}|")
     keys = "  D   F   J   K"
     judged = List.len(model.marks) - count_marks(model, 0)
     accuracy_text = if judged == 0 { "--" } else { "${accuracy(model).to_str()}%" }
     tally = "perfect ${count_marks(model, 1).to_str()}  good ${count_marks(model, 2).to_str()}  miss ${count_marks(model, 3).to_str()}  left ${count_marks(model, 0).to_str()}  accuracy ${accuracy_text}  section ${section_now(model).to_str()}/3  seed ${model.seed.to_str()}  tempo ${tempo_ms(model).to_str()}ms"
-    status = if cleared(model) {
+    status = if model.paused {
+        "PAUSED — press [p] or resume to continue"
+    } else if cleared(model) {
         "WIN — Finished: grade ${grade(model)}, ${accuracy(model).to_str()}% accuracy"
     } else if failed(model) {
         "LOSE — Finished: grade ${grade(model)}, ${accuracy(model).to_str()}% accuracy, groove ${groove(model).to_str()}"
     } else if model.last == "" {
-        "Tap d f j k as notes reach the line"
+        "Tap d f j k as notes reach the line (p pauses)"
     } else {
         "Last: ${model.last}"
     }
@@ -519,6 +595,8 @@ view = |model| {
     # label is a verbatim accepted command in both states.
     buttons = if over(model) {
         "Buttons: [Rematch] [Next] [Help]"
+    } else if model.paused {
+        "Buttons: [Resume] [Help] [Reset]"
     } else {
         "Buttons: [D] [F] [J] [K] [Tick] [Step 8] [Hint] [Help] [Reset] [Rematch] [Next]"
     }
@@ -529,16 +607,21 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 ## Notes fall on the host's tick clock, quickening by section (50 ms a
-## tick, then 42, then 35); the subscription clears when the song ends,
-## win or lose.
+## tick, then 42, then 35); the subscription clears when paused or when the song ends.
 wants : Model -> Str
-wants = |model| if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model| if over(model) or model.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_endless_json(Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty)), m.endless_mode, m.wave)
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "tick", value: num(model.ticks) },
         { key: "score", value: num(model.score) },
@@ -574,9 +657,92 @@ records = |model| encode_or_crash(
 ## clock, the scores and one digit per note. Groove, win and lose are
 ## derived from those digits, so this legacy v1 format is unchanged.
 snapshot : Model -> Str
-snapshot = |model| {
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
     marks = Str.join_with(List.map(model.marks, |m| m.to_str()), "")
-    "rhythm-lanes v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${model.score.to_str()} ${model.combo.to_str()} ${model.best.to_str()} ${marks}"
+    base = "rhythm-lanes v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${model.score.to_str()} ${model.combo.to_str()} ${model.best.to_str()} ${marks}"
+    if model.paused { "${base}|paused" } else { base }
 }
 
 ## The most points a mark sequence could ever have earned: hits pay
@@ -623,8 +789,17 @@ trailing_run = |marks| List.fold(marks, 0, |acc, mark| {
 })
 
 restore : Str -> Model
-restore = |text| {
-    words = Str.split_on(RocText.trim(text), " ")
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
+    was_paused = Str.ends_with(RocText.trim(text), "|paused")
+    core = if was_paused { Str.drop_suffix(RocText.trim(text), "|paused") } else { RocText.trim(text) }
+    words = Str.split_on(core, " ")
     field = |i| digits(Str.to_utf8(List.get(words, i) ?? ""), 20)
     seed = field(2)
     ticks = field(3)
@@ -635,14 +810,6 @@ restore = |text| {
     fresh = init(seed.value)
     marks = List.map(marks_text, |b| if b >= 48 and b <= 57 { (b - 48).to_u64() } else { 9 })
     sane_marks = List.all(marks_text, |b| b >= 48 and b <= 51) and List.len(marks) == List.len(fresh.notes)
-    # Notes the clock has carried well past the line must have been
-    # judged. The bound stays the legacy three ticks so every snapshot
-    # the old rules could produce still restores; a miss is also
-    # accepted once the note's (possibly tightened) window has passed,
-    # which is the only state the new rules add. A hit, though, can
-    # only exist once its window has opened: without that, a forged
-    # snapshot could mark the whole future chart perfect at tick 0.
-    # Format is unchanged.
     consistent = List.all(RocList.indices(List.len(fresh.notes)), |i| {
         note = List.get(fresh.notes, i) ?? { lane: 0, at: 0 }
         mark = List.get(marks, i) ?? 0
@@ -660,14 +827,10 @@ restore = |text| {
     numbers = seed.ok and ticks.ok and score.ok and combo.ok and best.ok and combo.value <= best.value
     if shape and numbers and sane_marks and consistent {
         hits = List.len(List.keep_if(marks, |m| m == 1 or m == 2))
-        # Score and combos must be reachable from the marks alone:
-        # the chronological points ceiling, the longest hit run for
-        # best, the trailing run for the live combo, and a best of at
-        # least one once anything has been hit. Every snapshot real
-        # play (legacy included) produces satisfies all four.
         reachable = score.value <= max_score_for(marks) and best.value <= longest_run(marks) and combo.value <= trailing_run(marks) and (hits == 0 or best.value >= 1)
         if reachable {
-            { ..fresh, ticks: ticks.value, marks, score: score.value, combo: combo.value, best: best.value }
+            built = { ..fresh, ticks: ticks.value, marks, score: score.value, combo: combo.value, best: best.value }
+            { ..built, paused: was_paused and !over(built) }
         } else {
             init(0)
         }
@@ -980,3 +1143,71 @@ expect kept_restore(kept_snapshot(midway)) == midway
 expect kept_restore(kept_snapshot({ ..perfect_run, outcome: "won", last: "perfect" })) == { ..perfect_run, outcome: "won", last: "perfect" }
 expect kept_restore(Str.concat(snapshot(seed0), "\n#outcome won\n#last perfect")) == init(0)
 expect kept_restore(Str.concat(snapshot(seed0), "\n#outcome jackpot\n#last perfect")) == init(0)
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    m0 = init(7)
+    paused = update(m0, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":50,\"now\":50}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":50,\"now\":100}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.ticks == paused.ticks
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.ticks == resumed.ticks + 1
+}
+
+# Genuine in-loop endless escalation: clearing wave 1 advances to wave 2 preserving score & combo with faster tempo.
+expect {
+    em = update(init(7), 1, "endless")
+    last_idx = List.len(em.notes) - 1
+    last_note = List.get(em.notes, last_idx) ?? { lane: 0, at: 32 }
+    almost_marks = List.set(List.repeat(1, List.len(em.notes)), last_idx, 0) ?? em.marks
+    almost = { ..em, ticks: last_note.at, score: 4200, combo: 12, best: 12, marks: almost_marks }
+    wave2 = tap(almost, last_note.lane)
+    wave2.wave == 2
+    and wave2.score > 4200
+    and wave2.combo == 13
+    and !over(wave2)
+    and tempo_ms(wave2) < tempo_ms(em)
+    and Str.contains(records(wave2), "\"endless_mode\":true")
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = init(0)
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:50\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:50\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}

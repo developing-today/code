@@ -1,5 +1,7 @@
 import lib.RocText
 import lib.RocJson
+import primitives.OptionalCap
+import primitives.Cohort
 
 # The barge crosses the dock one row behind its tug. The two channels
 # share a clock and a course. Neither skipper sees the other's new state.
@@ -21,7 +23,7 @@ Tug : {
     bursts : U64,
     helm : U8,
 }
-Model : { a : Tug, b : Tug, tape : List(U8), level : U64, course : U64, notice : Str }
+Model : { a : Tug, b : Tug, tape : List(U8), level : U64, course : U64, notice : Str, paused : Bool, refused_caps : List(Str), difficulty : Str }
 
 Game := {}.{
     State : Model
@@ -49,8 +51,14 @@ tug_for = |level| { ..moored, bursts: if level >= 3 { 1 } else { 2 } }
 launched_for : U64 -> Tug
 launched_for = |level| { ..tug_for(level), helm: 65 }
 
+tug_for_diff : U64, Str -> Tug
+tug_for_diff = |level, diff| { ..moored, bursts: turbo_limit_for(level, diff) }
+
+launched_for_diff : U64, Str -> Tug
+launched_for_diff = |level, diff| { ..tug_for_diff(level, diff), helm: 65 }
+
 init : U64 -> Model
-init = |seed| { a: moored, b: moored, tape: [], level: 0, course: seed % 5, notice: "" }
+init = |seed| { a: moored, b: moored, tape: [], level: 0, course: seed % 5, notice: "", paused: Bool.False, refused_caps: [], difficulty: "normal" }
 
 over : Model -> Bool
 over = |m| m.a.distance == 14 or m.b.distance == 14
@@ -158,10 +166,16 @@ race = |m, a, b|
     if over(m) or !valid(m.a, a) or !valid(m.b, b) {
         m
     } else {
+        raw_a = sail(m.course, m.a, a)
+        raw_b = sail(m.course, m.b, b)
+        bumped = !hull_bump(m.a, m.b) and hull_bump(raw_a, raw_b) and raw_a.distance > 0 and raw_a.distance < 14
+        slow_on_bump = bumped and (m.difficulty == "hard" or m.difficulty == "insane")
+        next_a = if slow_on_bump and raw_a.distance > m.a.distance { { ..raw_a, distance: raw_a.distance - 1 } } else { raw_a }
+        next_b = if slow_on_bump and raw_b.distance > m.b.distance { { ..raw_b, distance: raw_b.distance - 1 } } else { raw_b }
         {
             ..m,
-            a: sail(m.course, m.a, a),
-            b: sail(m.course, m.b, b),
+            a: next_a,
+            b: next_b,
             tape: List.append(List.append(m.tape, a), b),
         }
     }
@@ -277,39 +291,84 @@ bad : Model -> Model
 bad = |m| { ..m, notice: error_notice }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, a: tug_for_diff(m.level, d), b: tug_for_diff(m.level, d), tape: [], notice: "", paused: Bool.False, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else if trimmed_diff_ev == "ramp" or trimmed_diff_ev == "jump" {
+        if m.a.bursts > 0 and !over(m) {
+            on_ramp = ramp_at(m.course, m.a.distance, m.a.bow) or ramp_at(m.course, m.a.distance + 1, m.a.bow)
+            boost_rows = if on_ramp { 3 } else { 2 }
+            jumped_dist = if m.a.distance + boost_rows <= 14 { m.a.distance + boost_rows } else { 14 }
+            bumped = hull_bump({ ..m.a, distance: jumped_dist }, m.b)
+            final_dist = if bumped and jumped_dist > m.a.distance + 1 { jumped_dist - 1 } else { jumped_dist }
+            {
+                ..m,
+                a: { ..m.a, distance: final_dist, bursts: m.a.bursts - 1, snag: "" },
+                notice: if bumped { "Hull bump slowed jump!" } else if on_ramp { "Floating ramp launch! Boosted (+3 rows, 1 burst spent)." } else { "Ramp launch! Cleared piling (+2 rows, 1 burst spent)." },
+            }
+        } else {
+            { ..m, notice: "No turbo bursts left for ramp launch." }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
     if List.len(Str.to_utf8(key)) > 512 { bad(m) }
     else {
         cmd = canon(key)
         if is_reset(cmd) {
             # Re-moor at the same level and course: reset can neither
             # reroll the seed's channel nor drop back to an easy level.
-            { ..m, a: tug_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+            { ..m, a: tug_for_diff(m.level, m.difficulty), b: tug_for_diff(m.level, m.difficulty), tape: [], notice: "", paused: Bool.False }
+        } else if cmd == "pause" {
+            if over(m) { bad(m) }
+            else { { ..m, paused: !m.paused, notice: "" } }
+        } else if cmd == "resume" {
+            if over(m) { bad(m) }
+            else { { ..m, paused: Bool.False, notice: "" } }
         } else if over(m) {
             # The finish line is not a dead end: solo/launch (or
             # w/i/c) start the rematch directly, next levels up.
             if is_solo(cmd) {
-                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for_diff(m.level, m.difficulty), b: tug_for_diff(m.level, m.difficulty), tape: [], notice: "", paused: Bool.False }
             } else if is_launch(cmd) {
-                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for_diff(m.level, m.difficulty), b: launched_for_diff(m.level, m.difficulty), tape: [], notice: "", paused: Bool.False }
             } else if cmd == "next" and next_open(m) {
                 harder = m.level + 1
-                rival = if m.b.helm == 64 { tug_for(harder) } else { launched_for(harder) }
+                rival = if m.b.helm == 64 { tug_for_diff(harder, m.difficulty) } else { launched_for_diff(harder, m.difficulty) }
                 {
                     ..m,
-                    a: launched_for(harder),
+                    a: launched_for_diff(harder, m.difficulty),
                     b: rival,
                     tape: [],
                     level: harder,
                     course: (m.course + 1) % 5,
                     notice: "",
+                    paused: Bool.False,
                 }
             } else { bad(m) }
         } else if m.a.helm == 64 {
             if is_launch(cmd) {
-                { ..m, a: launched_for(m.level), b: launched_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for_diff(m.level, m.difficulty), b: launched_for_diff(m.level, m.difficulty), tape: [], notice: "", paused: Bool.False }
             } else if is_solo(cmd) {
-                { ..m, a: launched_for(m.level), b: tug_for(m.level), tape: [], notice: "" }
+                { ..m, a: launched_for_diff(m.level, m.difficulty), b: tug_for_diff(m.level, m.difficulty), tape: [], notice: "", paused: Bool.False }
             } else { bad(m) }
         } else if a_letter(cmd) != "" {
             if a_letter(cmd) == "x" and m.a.bursts == 0 { bad(m) }
@@ -318,12 +377,16 @@ update = |m, _pid, key|
             if b_letter(cmd) == "m" and m.b.bursts == 0 { bad(m) }
             else { { ..m, b: steer(m.b, b_letter(cmd)), notice: "" } }
         } else if clock(cmd) {
-            if m.b.helm == 64 {
+            if m.paused {
+                m
+            } else if m.b.helm == 64 {
                 raced = race(m, m.a.helm, cpu_code(m))
-                { ..raced, b: { ..raced.b, helm: 64 }, notice: "" }
+                bump_note = if !hull_bump(m.a, m.b) and hull_bump(raced.a, raced.b) { "Hull bump in lane ${raced.a.bow.to_str()}!" } else { "" }
+                { ..raced, b: { ..raced.b, helm: 64 }, notice: bump_note }
             } else {
                 raced2 = race(m, m.a.helm, m.b.helm)
-                { ..raced2, notice: "" }
+                bump_note2 = if !hull_bump(m.a, m.b) and hull_bump(raced2.a, raced2.b) { "Hull bump in lane ${raced2.a.bow.to_str()}!" } else { "" }
+                { ..raced2, notice: bump_note2 }
             }
         } else { bad(m) }
     }
@@ -491,22 +554,30 @@ view = |m| {
     deck = buttons(m)
     note = status(m)
     alert = if m.notice == "" { "" } else { "${m.notice}\n" }
-    "DOCKYARD DASH   Level ${lvl} Course ${crs}   Tick ${ticks}\nGOAL: dock your whole tow, barge included, at row 14 before the other tug; docking unlocks the next level.\nDANGER: # pilings and the quay walls snag hull or tow and cost a tick; the tide clock quickens near the dock.\n${alert}  ${left}     ${right}\n${board}\n${deck}\nKeys: A w/a/d, s winch, x burst - B i/j/l, k winch, m burst. Words work too.\n${note}"
+    legend = "Controls: A w/a/d, s winch, x burst - B i/j/l, k winch, m burst, pause/resume. Words work too."
+    paused_line = if m.paused { "PAUSED - send resume or pause to continue.\n" } else { "" }
+    "DOCKYARD DASH   Level ${lvl} Course ${crs}   Tick ${ticks}\nGOAL: dock your whole tow, barge included, at row 14 before the other tug; docking unlocks the next level.\nDANGER: # pilings and the quay walls snag hull or tow and cost a tick; the tide clock quickens near the dock.\n${paused_line}${alert}  ${left}     ${right}\n${board}\n${deck}\n${legend}\n${note}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m|
-    if over(m) or m.a.helm == 64 { "{}" }
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
+    if over(m) or m.a.helm == 64 or m.paused { "{}" }
     else {
         pace = interval(m).to_str()
         "{\"v\":1,\"subscribe\":[\"time.tick:${pace}\"],\"requests\":[]}"
     }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     a = m.a.distance.to_str()
     b = m.b.distance.to_str()
     result = winner(m)
@@ -552,7 +623,7 @@ snapshot = |m| {
     }
     bytes = if m.notice == "" { leveled } else { List.append(leveled, 33) }
     match Str.from_utf8(bytes) {
-        Ok(text) => text
+        Ok(text) => if m.difficulty == "normal" { text } else { "${text}|diff:${m.difficulty}" }
         Err(_) => ""
     }
 }
@@ -567,64 +638,76 @@ pending = |boat, code| { ..boat, helm: code }
 # trailing "!" is peeled first and puts the ERROR notice back.
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
-    n = List.len(bytes)
-    noticed = if n > 0 { RocText.byte_at(bytes, n - 1) == 33 } else { Bool.False }
-    body_len = if noticed { n - 1 } else { n }
-    suffixed = if body_len >= 8 {
-        RocText.byte_at(bytes, body_len - 4) == 124 and RocText.byte_at(bytes, body_len - 1) == 124
-    } else {
-        Bool.False
+    (core_text, diff, diff_ok) = match Str.split_last(text, "|diff:") {
+        Ok(parts) => match Cohort.parse_difficulty(parts.after) {
+            Ok(d) => if d != "normal" { (parts.before, d, Bool.True) } else { (parts.before, "normal", Bool.False) }
+            Err(_) => (parts.before, "normal", Bool.False)
+        }
+        Err(_) => (text, "normal", Bool.True)
     }
-    core_len = if suffixed { body_len - 4 } else { body_len }
-    level = if suffixed { digit_value(RocText.byte_at(bytes, body_len - 3)) } else { 0 }
-    course = if suffixed { digit_value(RocText.byte_at(bytes, body_len - 2)) } else { 0 }
-    suffix_ok = !suffixed or (level <= 3 and course <= 4 and !(level == 0 and course == 0))
-    core = List.take_first(bytes, core_len)
-    if core_len < 4 or core_len > 60 or core_len % 2 != 0 or !suffix_ok or
-        RocText.byte_at(core, 0) != 68 or RocText.byte_at(core, 1) != 49 {
+    if !diff_ok {
         init(0)
     } else {
-        a = RocText.byte_at(core, 2)
-        b = RocText.byte_at(core, 3)
-        tape = List.drop_first(core, 4)
-        solo = b == 64 and a != 64
-        base = { a: tug_for(level), b: tug_for(level), tape: [], level: level, course: course, notice: "" }
-        indices = List.map_with_index(tape, |_z, i| i)
-        replayed = List.fold(indices, { m: base, ok: Bool.True }, |acc, i|
-            if i % 2 != 0 or !acc.ok { acc }
-            else {
-                code_a = RocText.byte_at(tape, i)
-                code_b = RocText.byte_at(tape, i + 1)
-                cpu_ok = if solo { code_b == cpu_code(acc.m) } else { Bool.True }
-                if over(acc.m) or !valid(acc.m.a, code_a) or !valid(acc.m.b, code_b) or !cpu_ok {
-                    { ..acc, ok: Bool.False }
-                } else {
-                    raced = race(acc.m, code_a, code_b)
-                    fixed = if solo { { ..raced, b: { ..raced.b, helm: 64 } } } else { raced }
-                    { m: fixed, ok: Bool.True }
-                }
-            })
-        m = replayed.m
-        pending_ok =
-            if a == 64 { b == 64 and List.len(tape) == 0 }
-            else if !valid(m.a, a) { Bool.False }
-            else if b == 64 { Bool.True }
-            else { valid(m.b, b) }
-        # A snag consumes the tick and retains the helm, even on
-        # the beat when the other tug docks. Require the precise
-        # helm from replay so no new input can follow a finish.
-        finish_ok = !over(m) or (a == m.a.helm and b == m.b.helm)
-        candidate = {
-            ..m,
-            a: pending(m.a, a),
-            b: pending(m.b, b),
-            notice: if noticed { error_notice } else { "" },
-        }
-        if replayed.ok and pending_ok and finish_ok and snapshot(candidate) == text {
-            candidate
+        bytes = Str.to_utf8(core_text)
+        n = List.len(bytes)
+        noticed = if n > 0 { RocText.byte_at(bytes, n - 1) == 33 } else { Bool.False }
+        body_len = if noticed { n - 1 } else { n }
+        suffixed = if body_len >= 8 {
+            RocText.byte_at(bytes, body_len - 4) == 124 and RocText.byte_at(bytes, body_len - 1) == 124
         } else {
+            Bool.False
+        }
+        core_len = if suffixed { body_len - 4 } else { body_len }
+        level = if suffixed { digit_value(RocText.byte_at(bytes, body_len - 3)) } else { 0 }
+        course = if suffixed { digit_value(RocText.byte_at(bytes, body_len - 2)) } else { 0 }
+        suffix_ok = !suffixed or (level <= 3 and course <= 4 and !(level == 0 and course == 0))
+        core = List.take_first(bytes, core_len)
+        if core_len < 4 or core_len > 60 or core_len % 2 != 0 or !suffix_ok or
+            RocText.byte_at(core, 0) != 68 or RocText.byte_at(core, 1) != 49 {
             init(0)
+        } else {
+            a = RocText.byte_at(core, 2)
+            b = RocText.byte_at(core, 3)
+            tape = List.drop_first(core, 4)
+            solo = b == 64 and a != 64
+            base = { a: tug_for_diff(level, diff), b: tug_for_diff(level, diff), tape: [], level: level, course: course, notice: "", paused: Bool.False, refused_caps: [], difficulty: diff }
+            indices = List.map_with_index(tape, |_z, i| i)
+            replayed = List.fold(indices, { m: base, ok: Bool.True }, |acc, i|
+                if i % 2 != 0 or !acc.ok { acc }
+                else {
+                    code_a = RocText.byte_at(tape, i)
+                    code_b = RocText.byte_at(tape, i + 1)
+                    cpu_ok = if solo { code_b == cpu_code(acc.m) } else { Bool.True }
+                    if over(acc.m) or !valid(acc.m.a, code_a) or !valid(acc.m.b, code_b) or !cpu_ok {
+                        { ..acc, ok: Bool.False }
+                    } else {
+                        raced = race(acc.m, code_a, code_b)
+                        fixed = if solo { { ..raced, b: { ..raced.b, helm: 64 } } } else { raced }
+                        { m: fixed, ok: Bool.True }
+                    }
+                })
+            m = replayed.m
+            pending_ok =
+                if a == 64 { b == 64 and List.len(tape) == 0 }
+                else if !valid(m.a, a) { Bool.False }
+                else if b == 64 { Bool.True }
+                else { valid(m.b, b) }
+            # A snag consumes the tick and retains the helm, even on
+            # the beat when the other tug docks. Require the precise
+            # helm from replay so no new input can follow a finish.
+            finish_ok = !over(m) or (a == m.a.helm and b == m.b.helm)
+            candidate = {
+                ..m,
+                a: pending(m.a, a),
+                b: pending(m.b, b),
+                notice: if noticed { error_notice } else { "" },
+                difficulty: diff,
+            }
+            if replayed.ok and pending_ok and finish_ok and snapshot(candidate) == text {
+                candidate
+            } else {
+                init(0)
+            }
         }
     }
 }
@@ -846,4 +929,144 @@ expect {
     saved = "D1CAAGADAAAAAAACAAAAAAADAAAGAGBACA|02|!"
     snapshot(restore(saved)) == saved
     and restore("D1BAAGADAAAAAAACAAAAAAADAAAGAGBACA|02|!") == init(0)
+}
+
+# Pause freezes tide clock and unsubscribes wants; resume continues.
+expect {
+    live = run(["w"])
+    paused = update(live, 1, "pause")
+    frozen = update(paused, 1, "tick")
+    resumed = update(frozen, 1, "resume")
+    paused.paused
+        and frozen == paused
+        and wants(paused) == "{}"
+        and !resumed.paused
+        and update(resumed, 1, "tick").a.distance == 1
+        and Str.contains(view(live), "Controls:")
+}
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+## R4.18 Powerboat Physics: floating dock ramps, hull-to-hull bump slowdown, and finite turbo limits.
+
+ramp_at : U64, U64, U64 -> Bool
+ramp_at = |course, row, col|
+    !pile_at(course, row, col) and ((row + col + course) % 7 == 3) and row >= 2 and row <= 12
+
+hull_bump : Tug, Tug -> Bool
+hull_bump = |a, b|
+    a.distance == b.distance and a.bow == b.bow
+
+turbo_limit_for : U64, Str -> U64
+turbo_limit_for = |level, diff|
+    if diff == "easy" {
+        3
+    } else if diff == "hard" or diff == "insane" or diff == "expert" or level >= 3 {
+        1
+    } else {
+        2
+    }
+
+expect {
+    # R4.18 Powerboat ramps, hull-bump slowdown, and finite turbo limits verification.
+    m0 = init(1)
+    hard_m = update(m0, 1, "difficulty hard")
+    easy_m = update(m0, 1, "difficulty easy")
+    jumped = update(m0, 1, "ramp")
+    bump_case = hull_bump({ ..m0.a, distance: 4, bow: 2 }, { ..m0.b, distance: 4, bow: 2 })
+    no_bump = hull_bump({ ..m0.a, distance: 4, bow: 1 }, { ..m0.b, distance: 4, bow: 3 })
+    on_ramp_m = { ..m0, course: 0, a: { ..m0.a, distance: 3, bow: 0, bursts: 2 } }
+    # (0 + 3 + 0) % 7 == 3 -> check ramp_at(0, 2, 1): (2+1+0)%7 == 3
+    ramp_cell_m = { ..m0, course: 0, a: { ..m0.a, distance: 2, bow: 1, bursts: 2 } }
+    ramp_launched = update(ramp_cell_m, 1, "ramp")
+    colliding_m = { ..hard_m, a: { ..hard_m.a, distance: 3, bow: 1, stern: 1, helm: 67 }, b: { ..hard_m.b, distance: 3, bow: 2, stern: 2, helm: 65 } }
+    after_bump = race(colliding_m, 67, 65)
+    turbo_limit_for(0, "easy") == 3
+        and turbo_limit_for(0, "normal") == 2
+        and turbo_limit_for(0, "hard") == 1
+        and hard_m.a.bursts == 1
+        and easy_m.a.bursts == 3
+        and jumped.a.distance == 2
+        and jumped.a.bursts == m0.a.bursts - 1
+        and bump_case
+        and !no_bump
+        and (!ramp_at(0, 3, 0))
+        and ramp_at(0, 2, 1)
+        and ramp_launched.a.distance == 5
+        and after_bump.a.distance == 3
+        and on_ramp_m.a.distance == 3
+}
+
+# Regression (P4-I3): difficulty persists additively across snapshot/restore while normal stays byte-identical.
+expect {
+    m_norm = init(1)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    r_hard = restore(snapshot(m_hard))
+    r_bad = restore("${snapshot(m_norm)}|diff:bogus")
+    !Str.contains(snapshot(m_norm), "|diff:")
+        and r_hard.difficulty == "hard"
+        and r_bad.difficulty == "normal"
+}
+
+# Regression (P4-I4): restore honors turbo_limit_for(level, diff) so hard restores 1 burst,
+# easy restores 3 bursts, and an easy race spending all 3 bursts round-trips without wiping.
+expect {
+    m_hard = update(init(0), 1, "difficulty hard")
+    m_easy = update(init(0), 1, "difficulty easy")
+    spent3 = List.fold(["c", "x", "tick", "a", "x", "tick", "a", "x", "tick", "tick"], m_easy, |m, ev| update(m, 1, ev))
+    r_hard = restore(snapshot(m_hard))
+    r_easy = restore(snapshot(m_easy))
+    r_spent3 = restore(snapshot(spent3))
+    r_hard.a.bursts == 1
+        and r_easy.a.bursts == 3
+        and spent3.a.bursts == 0
+        and spent3.a.distance == 6
+        and r_spent3 == spent3
+        and r_spent3.difficulty == "easy"
+}
+
+# Regression (P4-I5): mid-race difficulty change re-moors cleanly with tape == [] and exact bursts,
+# preventing burst-refill exploits and ensuring restore(snapshot(m)) == m.
+expect {
+    mid_norm = run(["c", "x", "tick"])
+    re_norm = update(mid_norm, 1, "difficulty normal")
+    mid_easy = List.fold(["c", "x", "tick", "a", "x", "tick"], update(init(0), 1, "difficulty easy"), |m, ev| update(m, 1, ev))
+    to_hard = update(mid_easy, 1, "difficulty hard")
+    mid_norm.a.bursts == 1
+        and List.is_empty(re_norm.tape)
+        and re_norm.a.bursts == 2
+        and re_norm.a.distance == 0
+        and restore(snapshot(re_norm)) == re_norm
+        and mid_easy.a.bursts == 1
+        and to_hard.difficulty == "hard"
+        and to_hard.a.bursts == 1
+        and to_hard.b.bursts == 1
+        and List.is_empty(to_hard.tape)
+        and restore(snapshot(to_hard)) == to_hard
 }

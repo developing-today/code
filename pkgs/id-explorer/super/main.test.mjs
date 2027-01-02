@@ -7,6 +7,13 @@ import { floor } from './floor.mjs'
 import { near } from './play.mjs'
 import { skin, tailor } from './wardrobe.mjs'
 import * as marks from './marks.mjs'
+import { createAvatarState, stepAvatar } from './engine/physics.mjs'
+import { HOTEL_ROOMS, SOCCER_FIELDS, SOCCER_NETS, SOCCER_NET_COLLIDERS } from './engine/topology.mjs'
+import { createBall, stepBall } from './engine/soccer-physics.mjs'
+import { trajectory } from './atmosphere.mjs'
+import { obstacleMap } from './world.mjs'
+import { drawWarehouseItem, PIPE_ELBOW_R, PIPE_GLASS_W, PIPE_HEADER_OFFSET } from './tube.mjs'
+import { resolveCabinetMediaTiers } from './cabinet.mjs'
 
 test('main.mjs chat.push oracle • records finite epoch ms timestamp at alongside existing chat fields', () => {
   const before = Date.now()
@@ -529,3 +536,141 @@ test('Back oracle • dismiss the top cabinet layer only, then close the game', 
     }
   }
 })
+
+test('F2 soccer pitch back wall depth sorting oracle • players north/outside render behind pitch rail, players south/inside render in front', () => {
+  const hotel = floor({ read: (_k, f) => f })
+  const backWall = hotel.objects.find((o) => o.kind === 'rail' && o.w > o.h && o.y === 1590 && o.x === 2470)
+  assert.ok(backWall, 'expected pitch 1 north/back horizontal rail at y=1590')
+  assert.equal(painterOrderY(backWall), backWall.y)
+  const outsideActor = { id: 'out', x: 2470, y: 1575 }
+  const insideActor = { id: 'in', x: 2470, y: 1605 }
+  assert.ok(painterOrderY(outsideActor) < painterOrderY(backWall), 'outside/north player must paint behind pitch back wall')
+  assert.ok(painterOrderY(insideActor) > painterOrderY(backWall), 'inside/south player must paint in front of pitch back wall')
+})
+
+test('F3 overhead tube gating oracle • main.mjs only calls tube.drawOverhead when tube.riding() is true', () => {
+  const src = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
+  const match = src.match(/if\(([^\n]*)\)tube\.drawOverhead\?\.\(ctx,x,y,w,h\)/)
+  assert.ok(match, 'expected gated tube.drawOverhead call in main.mjs')
+  const cond = match[1].replace(/\s+/g, '')
+  assert.equal(cond, 'showWarehouse&&tube.riding()', 'drawOverhead must only run when showWarehouse && tube.riding()')
+})
+
+test('W1 R1.01/R1.02 oracle • Pitch C FieldC tile coords, net/net_panel painterOrderY, avatar-vs-net_panel blocking, and soft ball-vs-net bounce', () => {
+  // 1. FieldC and net_c_west / net_c_east live inside Arcade (0..18 x 0..22).
+  const arcade = HOTEL_ROOMS.Arcade
+  const fc = SOCCER_FIELDS.FieldC
+  assert.ok(fc.x >= arcade.x && fc.x + fc.w <= arcade.x + arcade.w, 'FieldC x bounds inside Arcade')
+  assert.ok(fc.y >= arcade.y && fc.y + fc.h <= arcade.y + arcade.h, 'FieldC y bounds inside Arcade')
+  const netCW = SOCCER_NETS.find((n) => n.id === 'net_c_west')
+  const netCE = SOCCER_NETS.find((n) => n.id === 'net_c_east')
+  assert.ok(netCW && netCE, 'FieldC west & east nets must exist')
+  for (const net of [netCW, netCE]) {
+    assert.ok(net.x >= arcade.x && net.x + net.w <= arcade.x + arcade.w, `${net.id} x inside Arcade`)
+    assert.ok(net.y >= arcade.y && net.y + net.h <= arcade.y + arcade.h, `${net.id} y inside Arcade`)
+  }
+
+  // 2. Depth sorting on Pitch C & all pitches: net roof paints OVER inside players; net_panel back paints BEHIND inside players and OVER north/outside players.
+  const hotel = floor({ read: (_k, f) => f })
+  const netCWest = hotel.objects.find((o) => o.kind === 'net' && o.id === 'net_c_west')
+  const backCWest = hotel.objects.find((o) => o.kind === 'net_panel' && o.id === 'net_c_west_back')
+  assert.ok(netCWest && backCWest, 'expected Pitch C net and net_panel back in floor objects')
+  const insideGoalActor = { id: 'inside', x: netCWest.x, y: netCWest.y }
+  const northOutsideActor = { id: 'north', x: backCWest.x, y: backCWest.y - backCWest.h / 2 - 12 }
+  const southOutsideActor = { id: 'south', x: netCWest.x, y: netCWest.y + netCWest.h / 2 + 12 }
+  assert.ok(painterOrderY(insideGoalActor) < painterOrderY(netCWest), 'net roof/crossbar must sort in front of player inside goal')
+  assert.ok(painterOrderY(southOutsideActor) > painterOrderY(netCWest), 'player south of goal must sort in front of net roof')
+  assert.ok(painterOrderY(northOutsideActor) < painterOrderY(backCWest), 'player north/outside must sort behind net_panel back')
+  assert.ok(painterOrderY(insideGoalActor) > painterOrderY(backCWest), 'player inside goal must sort in front of net_panel back')
+
+  // 3. Server-side obstacleMap blocks avatars walking into net_panel.
+  const blocked = obstacleMap((_k, f) => f, hotel.objects)
+  assert.equal(blocked({ x: backCWest.x, y: backCWest.y }), true, 'world obstacleMap must block net_panel')
+
+  // 4. Engine physics blocks avatars solidly against net_panel (even when jumping).
+  const panel = SOCCER_NET_COLLIDERS.find((c) => c.id === 'net_a_west_back')
+  assert.ok(panel, 'expected net_a_west_back collider')
+  let avatar = createAvatarState({ x: panel.x + panel.w + 0.36, y: panel.y + panel.h / 2, z: 0 })
+  for (let i = 0; i < 30; i++) {
+    avatar = stepAvatar(avatar, { dx: -1, dy: 0 }, { getColliders: () => [panel] }, 1 / 60).avatar
+  }
+  assert.ok(avatar.x >= panel.x + panel.w, 'avatar must not pass through net_panel back')
+
+  // 5. Soccer physics ball collides softly with net mesh (never hard-wall wall_bounce on net_panel).
+  const netA = SOCCER_NETS.find((n) => n.id === 'net_a_west')
+  let ball = createBall('b1', netA.mouthX + 0.2, netA.y + netA.h / 2, 0.2, {
+    room: 'BigRoom',
+    vx: -6.0,
+    vy: 0,
+    vz: 0,
+  })
+  const allEvents = []
+  for (let i = 0; i < 40; i++) {
+    const res = stepBall(ball, { getColliders: () => SOCCER_NET_COLLIDERS, getNets: () => SOCCER_NETS }, 1 / 60)
+    ball = res.ball
+    allEvents.push(...res.events)
+  }
+  assert.ok(allEvents.some((e) => e.type === 'goal' && e.netId === 'net_a_west'), 'ball must enter goal mouth and score')
+  assert.ok(!allEvents.some((e) => e.type === 'wall_bounce' && e.kind === 'net_panel'), 'ball must never hard-wall bounce off net_panel')
+
+  // 6. Atmosphere trajectory excludes net_panel so soft 0.27 damping applies instead of hard 0.78 bounce.
+  const netBWest = hotel.objects.find((o) => o.kind === 'net' && o.id === 'net_b_west')
+  assert.ok(netBWest, 'expected Pitch B west net')
+  const traj = trajectory(
+    { x: netBWest.x + netBWest.w / 2 + 12, y: netBWest.y, z: 4, vx: -500, vy: 0, vz: 0 },
+    hotel.objects
+  )
+  const bounced = traj.frames.find((f) => f.vx > 0)
+  assert.ok(bounced, 'ball should bounce off soft net back')
+  assert.ok(bounced.vx < 220, `expected soft net bounce (~0.27 damping, got vx=${bounced.vx})`)
+})
+
+test('W1 R1.03/R1.04/R4.21-R4.23 oracle • tube walking collar, drop westbound bend + fallback, mediaTiers resize, and single terminal hotkey', () => {
+  const makeCtx = (withArc = true) => {
+    const arcs = [], rects = [], ovals = []
+    return {
+      arcs, rects, ovals,
+      save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, fill() {}, stroke() {}, fillText() {},
+      fillRect(x, y, w, h) { rects.push({ x, y, w, h, fill: this.fillStyle }) },
+      ellipse(x, y, rx, ry) { ovals.push({ x, y, rx, ry, fill: this.fillStyle }) },
+      ...(withArc ? { arc(cx, cy, r, a0, a1, ccw) { arcs.push({ cx, cy, r, a0, a1, ccw }) } } : {}),
+    }
+  }
+  // Walking (showOverhead: false) suppresses 90-degree ceiling elbow and draws outer #132f4399 riser stroke.
+  const walkCtx = makeCtx(true)
+  drawWarehouseItem(walkCtx, { kind: 'tube', x: 0, y: 0, w: 64, h: 46 }, { showOverhead: false })
+  assert.equal(walkCtx.arcs.length, 0, 'walking tube must not draw floating ceiling elbow')
+  assert.ok(walkCtx.rects.some((r) => r.w === PIPE_GLASS_W + 6 && r.fill === '#132f4399'), 'vertical riser must include #132f4399 outer stroke')
+
+  // Drop westbound bend (dir: -1) and non-arc rect fallback.
+  const westCtx = makeCtx(true)
+  drawWarehouseItem(westCtx, { kind: 'drop', x: 0, y: 124, w: 64, h: 40, dir: -1, station: { x: 1, y: 0 } }, { showOverhead: true })
+  assert.ok(westCtx.arcs.some((a) => a.cx === -PIPE_ELBOW_R && a.ccw === true), 'westbound drop must bend left')
+  const noArcCtx = makeCtx(false)
+  drawWarehouseItem(noArcCtx, { kind: 'drop', x: 0, y: 124, w: 64, h: 40, station: { x: 0, y: 0 } }, { showOverhead: true })
+  assert.ok(noArcCtx.rects.some((r) => r.h === PIPE_GLASS_W && r.fill === '#a7ffff24'), 'drop must have non-arc rect fallback')
+
+  // resolveCabinetMediaTiers reads mediaTiers and emits /try/media/resize for screenshot.
+  const tiers = resolveCabinetMediaTiers({
+    id: 'vault',
+    screenshot: '/try/store/screenshots/vault.png',
+    mediaTiers: { thumb32: '/try/store/cabinet-icons/vault-32.png' },
+  }, 'https://developing.today')
+  assert.equal(tiers.thumb32, '/try/store/cabinet-icons/vault-32.png')
+  assert.equal(tiers.mid64, '/try/media/resize?src=%2Ftry%2Fstore%2Fscreenshots%2Fvault.png&w=64')
+  assert.equal(tiers.hi128, '/try/media/resize?src=%2Ftry%2Fstore%2Fscreenshots%2Fvault.png&w=128')
+
+  // Single keydown listener for Uber terminal in main.mjs (no double toggle).
+  const mainSrc = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8')
+  const hotkeyBindings = mainSrc.match(/__idSuperUberHotkeyBound\s*=\s*true/g) || []
+  assert.equal(hotkeyBindings.length, 1, 'main.mjs must bind the Uber terminal hotkey exactly once')
+  assert.ok(mainSrc.includes("game.id==='forums'||game.id==='phpbb'"), 'main.mjs must route canonical forums id')
+  assert.ok(mainSrc.includes("startPlayerPresence({appId:'super'})"), 'main.mjs must start player presence for super')
+  assert.ok(
+    mainSrc.includes('demoGif,demoMp4,demoFrames,mediaTiers'),
+    'main.mjs must forward demoGif, demoMp4, demoFrames, and mediaTiers from store.listings into Super catalog',
+  )
+})
+
+

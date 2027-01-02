@@ -4,6 +4,9 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Metric census D: Durable Objects requests/duration + Queues ops (#37353)](2027-01-02T13-45-00Z_audit_metric-census-d-do-queues/README.md) — DO 46.8k req/1d (PublicLaunchpad 15.6k, MessageStore 11k), wall SuperWorld 61%; Queues 38.3k ops/7d, no retry storm; ranked reductions + DecisionSetEvents ping auto-response.
+- [Metric census F: Workers AI neurons + Vectorize](2027-01-02T13-48-00Z_audit_metric-census-f-neurons-vectorize/README.md) — 7,541/10,000 neurons today (09-11Z bursts, pre-re-cut), bge-m3 shadow 2,980 + clef 2,972 + granite 1,495; Vectorize unwired/duplicative of Atlas Turso store, do not adopt; bge-m3 slice 3,000->1,000 enforced + classify state 24k->6k applied.
+- [Metric census A: Workers requests + CPU (#37270)](2027-01-02T13-33-00Z_audit_workers-census-a/README.md) — 1.58M req/day + 4.47M CPU-ms/day pace; d1-gateway 66% req / 80% CPU; nix-cache edge caching activated (env creds + guard fixes nix-cache#39/#40).
 - [Atlas tagging cycle 4, lane 3/8 (#37138)](2027-01-02T13-05-00Z_report_atlas-tagging-cycle4/README.md) — index verified live, bounded indexed batches: 2,749 new sessions stamped (112,151/112,151, 0 unstamped), 2,000 empty head-text upgrade (+62 tagged), $0.
 - [Atlas neuron allocation re-cut, cycle-3 lane 8/8 (#37138)](2027-01-02T11-52-00Z_audit_atlas-neuron-allocation/README.md) — 10,000/day free allocation split by lane, per-run caps enforced in workflows + code defaults, today's actuals vs cap, quality deltas vs baseline.
 - [Atlas tagging-loop scheduling lane (#37138)](2027-01-02T10-39-32Z_report_atlas-tagging-schedule/README.md) — hosted 6-hourly topic/tag stamps, batch submit/retrieve cross-session, caps, spot-check; 98/100 bounded batch tagged at $0.

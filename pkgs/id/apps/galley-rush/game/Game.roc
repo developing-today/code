@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import primitives.Cohort
 
 # Galley Rush: two cooks share one oven and must coordinate each ticket.
 #
@@ -29,6 +30,10 @@ Model : {
     hints : U64,
     restarts : U64,
     hint_round : U64,
+    wave : U64,
+    carry_points : U64,
+    endless : Bool,
+    difficulty : Str,
 }
 
 Game := {}. {
@@ -77,6 +82,10 @@ init = |seed| {
     hints: 0,
     restarts: 0,
     hint_round: 0,
+    wave: 1,
+    carry_points: 0,
+    endless: Bool.False,
+    difficulty: "normal",
 }
 
 ## Win target / rush start escalate with level (win -> level up on Next,
@@ -147,13 +156,44 @@ next_shift = |model| {
 
 ## No clock subscription: every key, touch or line command is one manual step.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |model, _pid, raw| {
     event = canonical(raw)
     if event == "" {
         # Empty line / keepalive: never drops a pending claim or a paid hint.
         model
     } else if event == "reset" or event == "r" {
         restart_shift(model)
+    } else if event == "endless" or event == "e" {
+        if model.done and model.score >= target(model) {
+            next_lvl = if model.level >= 5 { 5 } else { model.level + 1 }
+            next_w = model.wave + 1
+            banked = model.carry_points + model.points
+            {
+                ..init(model.seed + 1),
+                solo: model.solo,
+                level: next_lvl,
+                wave: next_w,
+                carry_points: banked,
+                best_streak: model.best_streak,
+                endless: Bool.True,
+                notice: "Endless Shift ${next_w.to_str()} (Level ${next_lvl.to_str()})! ${banked.to_str()} pts banked.",
+            }
+        } else {
+            { ..model, endless: !model.endless, notice: if !model.endless { "Endless mode ON: passing a shift launches a harder dinner rush keeping points." } else { "Endless mode OFF." } }
+        }
     } else if model.done and (event == "next" or event == "n") {
         next_shift(model)
     } else if model.done {
@@ -254,20 +294,39 @@ settle = |model| {
         burned = if won { 0 } else { 1 }
         streak = if won { model.streak + 1 } else { 0 }
         earned = if won { 100 + 25 * model.streak } else { 0 }
-        {
-            ..model,
-            round: if finished { model.round } else { model.round + 1 },
-            score: model.score + gained,
-            burnt: model.burnt + burned,
-            baked: model.baked + 1,
-            claim_a: claim_none,
-            claim_b: claim_none,
-            active: 0,
-            done: finished,
-            points: model.points + earned,
-            streak,
-            best_streak: if streak > model.best_streak { streak } else { model.best_streak },
-            notice: if won { "Matched ${recipe_name(ticket(model))}! +${earned.to_str()} pts${if streak >= 2 { "  COMBO x${streak.to_str()}" } else { "" }}" } else { "Burned — ticket was ${recipe_name(ticket(model))}. Streak lost." },
+        next_score = model.score + gained
+        next_points = model.points + earned
+        next_best = if streak > model.best_streak { streak } else { model.best_streak }
+        if finished and model.endless and next_score >= target(model) {
+            next_lvl = if model.level >= 5 { 5 } else { model.level + 1 }
+            next_w = model.wave + 1
+            banked = model.carry_points + next_points
+            {
+                ..init(model.seed + 1),
+                solo: model.solo,
+                level: next_lvl,
+                wave: next_w,
+                carry_points: banked,
+                best_streak: next_best,
+                endless: Bool.True,
+                notice: "Shift saved! Endless Shift ${next_w.to_str()} (Level ${next_lvl.to_str()}, target ${target({ ..model, level: next_lvl }).to_str()}/8) - ${banked.to_str()} pts banked!",
+            }
+        } else {
+            {
+                ..model,
+                round: if finished { model.round } else { model.round + 1 },
+                score: next_score,
+                burnt: model.burnt + burned,
+                baked: model.baked + 1,
+                claim_a: claim_none,
+                claim_b: claim_none,
+                active: 0,
+                done: finished,
+                points: next_points,
+                streak,
+                best_streak: next_best,
+                notice: if won { "Matched ${recipe_name(ticket(model))}! +${earned.to_str()} pts${if streak >= 2 { "  COMBO x${streak.to_str()}" } else { "" }}" } else { "Burned — ticket was ${recipe_name(ticket(model))}. Streak lost." },
+            }
         }
     }
 }
@@ -417,7 +476,56 @@ result_summary = |model|
     }
 
 records : Model -> Str
-records = |model| encode_or_crash(
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| encode_or_crash(
     RocJson.Object([
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
@@ -450,80 +558,192 @@ records = |model| encode_or_crash(
 ## Versioned and bounded portable save. The game stores only small counters,
 ## two pending choices and a clamped seed; invalid or oversized saves reset.
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
-        { key: "version", value: RocJson.Number("4") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "round", value: RocJson.Number(model.round.to_str()) },
-        { key: "score", value: RocJson.Number(model.score.to_str()) },
-        { key: "burnt", value: RocJson.Number(model.burnt.to_str()) },
-        { key: "baked", value: RocJson.Number(model.baked.to_str()) },
-        { key: "claim_a", value: RocJson.Number(model.claim_a.to_str()) },
-        { key: "claim_b", value: RocJson.Number(model.claim_b.to_str()) },
-        { key: "active", value: RocJson.Number(model.active.to_str()) },
-        { key: "points", value: RocJson.Number(model.points.to_str()) },
-        { key: "streak", value: RocJson.Number(model.streak.to_str()) },
-        { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
-        { key: "solo", value: RocJson.Number(if model.solo { "1" } else { "0" }) },
-        { key: "level", value: RocJson.Number(model.level.to_str()) },
-        { key: "debt", value: RocJson.Number(model.debt.to_str()) },
-        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
-        { key: "restarts", value: RocJson.Number(model.restarts.to_str()) },
-        { key: "hint_round", value: RocJson.Number(model.hint_round.to_str()) },
-    ]),
-)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
 
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        version = u64_field(doc, "version")
-        seed = u64_field(doc, "seed")
-        round = u64_field(doc, "round")
-        score = u64_field(doc, "score")
-        burnt = u64_field(doc, "burnt")
-        baked = u64_field(doc, "baked")
-        claim_a = u64_field(doc, "claim_a")
-        claim_b = u64_field(doc, "claim_b")
-        active = u64_field(doc, "active")
-        points = if version >= 2 { u64_field(doc, "points") } else { 0 }
-        streak = if version >= 2 { u64_field(doc, "streak") } else { 0 }
-        best_streak = if version >= 2 { u64_field(doc, "best_streak") } else { 0 }
-        solo = version >= 3 and u64_field(doc, "solo") == 1
-        level = if version >= 4 { u64_field(doc, "level") } else { 1 }
-        debt = if version >= 4 { u64_field(doc, "debt") } else { 0 }
-        hints = if version >= 4 { u64_field(doc, "hints") } else { 0 }
-        restarts = if version >= 4 { u64_field(doc, "restarts") } else { 0 }
-        hint_round = if version >= 4 { u64_field(doc, "hint_round") } else { 0 }
-        spent = if hints == 0 { 0 } else if hints == 1 { 25 } else { 100 }
-        done = baked == round_limit
-        valid = Str.count_utf8_bytes(text) <= 512
-            and (version == 1 or version == 2 or version == 3 or version == 4)
-            and (version < 3 or u64_field(doc, "solo") <= 1)
-            and level >= 1 and level <= 5 and debt <= 1500 and hints <= 2
-            and restarts <= 99 and hint_round <= round_limit
-            and (hints > 0 or hint_round == 0)
-            and points + spent <= (if score == 0 { 0 } else { 100 * score + 25 * score * (score - 1) / 2 })
-            and streak <= score and best_streak <= score and best_streak >= streak
-            and (!solo or (claim_a == claim_none and claim_b == claim_none))
-            and seed <= seed_limit
-            and round >= 1 and round <= round_limit
-            and score <= round_limit and burnt <= round_limit
-            and baked == score + burnt
-            and (if done { score + burnt == round_limit } else { score + burnt == round - 1 })
-            and (claim_a == claim_none or claim_a <= 2)
-            and (claim_b == claim_none or claim_b <= 2)
-            and !(claim_a != claim_none and claim_b != claim_none)
-            and active <= 1
-            and (claim_a == claim_none or active == 1)
-            and (claim_b == claim_none or active == 0)
-            and (!done or (claim_a == claim_none and claim_b == claim_none))
-        if !valid {
-            init(0)
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
         } else {
-            { seed, round, score, burnt, baked, claim_a, claim_b, active, done, points, streak, best_streak, notice: "", solo, level, debt, hints, restarts, hint_round }
+            "${raw}|diff=${d}"
         }
     }
-    Err(_) => init(0)
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| {
+    base = encode_or_crash(
+        RocJson.Object([
+            { key: "version", value: RocJson.Number("4") },
+            { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+            { key: "round", value: RocJson.Number(model.round.to_str()) },
+            { key: "score", value: RocJson.Number(model.score.to_str()) },
+            { key: "burnt", value: RocJson.Number(model.burnt.to_str()) },
+            { key: "baked", value: RocJson.Number(model.baked.to_str()) },
+            { key: "claim_a", value: RocJson.Number(model.claim_a.to_str()) },
+            { key: "claim_b", value: RocJson.Number(model.claim_b.to_str()) },
+            { key: "active", value: RocJson.Number(model.active.to_str()) },
+            { key: "points", value: RocJson.Number(model.points.to_str()) },
+            { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+            { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
+            { key: "solo", value: RocJson.Number(if model.solo { "1" } else { "0" }) },
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+            { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+            { key: "restarts", value: RocJson.Number(model.restarts.to_str()) },
+            { key: "hint_round", value: RocJson.Number(model.hint_round.to_str()) },
+        ]),
+    )
+    if model.endless or model.wave > 1 or model.carry_points > 0 {
+        e_flag = if model.endless { "1" } else { "0" }
+        "${base}|E${e_flag}:${model.wave.to_str()}:${model.carry_points.to_str()}"
+    } else {
+        base
+    }
+}
+
+restore : Str -> Model
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw_text| {
+    split = Str.split_on(raw_text, "|E")
+    text = List.get(split, 0) ?? raw_text
+    has_e = List.len(split) == 2
+    e_parts = Str.split_on(List.get(split, 1) ?? "", ":")
+    e_flag = has_e and (List.get(e_parts, 0) ?? "0") == "1"
+    e_wave = match U64.from_str(List.get(e_parts, 1) ?? "1") {
+        Ok(v) => if v == 0 { 1 } else { v }
+        Err(_) => 1
+    }
+    e_carry = match U64.from_str(List.get(e_parts, 2) ?? "0") {
+        Ok(v) => v
+        Err(_) => 0
+    }
+    match RocJson.decode(text) {
+        Ok(doc) => {
+            version = u64_field(doc, "version")
+            seed = u64_field(doc, "seed")
+            round = u64_field(doc, "round")
+            score = u64_field(doc, "score")
+            burnt = u64_field(doc, "burnt")
+            baked = u64_field(doc, "baked")
+            claim_a = u64_field(doc, "claim_a")
+            claim_b = u64_field(doc, "claim_b")
+            active = u64_field(doc, "active")
+            points = if version >= 2 { u64_field(doc, "points") } else { 0 }
+            streak = if version >= 2 { u64_field(doc, "streak") } else { 0 }
+            best_streak = if version >= 2 { u64_field(doc, "best_streak") } else { 0 }
+            solo = version >= 3 and u64_field(doc, "solo") == 1
+            level = if version >= 4 { u64_field(doc, "level") } else { 1 }
+            debt = if version >= 4 { u64_field(doc, "debt") } else { 0 }
+            hints = if version >= 4 { u64_field(doc, "hints") } else { 0 }
+            restarts = if version >= 4 { u64_field(doc, "restarts") } else { 0 }
+            hint_round = if version >= 4 { u64_field(doc, "hint_round") } else { 0 }
+            spent = if hints == 0 { 0 } else if hints == 1 { 25 } else { 100 }
+            done = baked == round_limit
+            valid = Str.count_utf8_bytes(text) <= 512
+                and (version == 1 or version == 2 or version == 3 or version == 4)
+                and (version < 3 or u64_field(doc, "solo") <= 1)
+                and level >= 1 and level <= 5 and debt <= 1500 and hints <= 2
+                and restarts <= 99 and hint_round <= round_limit
+                and (hints > 0 or hint_round == 0)
+                and points + spent <= (if score == 0 { 0 } else { 100 * score + 25 * score * (score - 1) / 2 })
+                and streak <= score and (has_e or best_streak <= score) and best_streak >= streak
+                and (!solo or (claim_a == claim_none and claim_b == claim_none))
+                and seed <= seed_limit
+                and round >= 1 and round <= round_limit
+                and score <= round_limit and burnt <= round_limit
+                and baked == score + burnt
+                and (if done { score + burnt == round_limit } else { score + burnt == round - 1 })
+                and (claim_a == claim_none or claim_a <= 2)
+                and (claim_b == claim_none or claim_b <= 2)
+                and !(claim_a != claim_none and claim_b != claim_none)
+                and active <= 1
+                and (claim_a == claim_none or active == 1)
+                and (claim_b == claim_none or active == 0)
+                and (!done or (claim_a == claim_none and claim_b == claim_none))
+            if !valid {
+                init(0)
+            } else {
+                { seed, round, score, burnt, baked, claim_a, claim_b, active, done, points, streak, best_streak, notice: "", solo, level, debt, hints, restarts, hint_round, wave: if has_e { e_wave } else { 1 }, carry_points: if has_e { e_carry } else { 0 }, endless: e_flag, difficulty: "normal" }
+            }
+        }
+        Err(_) => init(0)
+    }
 }
 
 ticket_clue : U64 -> Str
@@ -859,4 +1079,55 @@ expect {
         and legacy3.level == 1 and legacy3.debt == 0 and legacy3.points == 100
         and Str.contains(records(rush), "clue: hearty")
         and Str.contains(records(rush), "\"ticket\":\"Stew\"") == Bool.False
+}
+
+# Endless mode auto-advances past a winning shift without stopping, banking points and escalating level/rush_start.
+expect {
+    e0 = update(init(0), 1, "endless")
+    e2 = List.fold(["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup", "a stew", "b stew"], e0, |m, a| update(m, 0, a))
+    restored = restore(snapshot(e2))
+    e0.endless
+        and !e2.done
+        and e2.wave == 2
+        and e2.level == 2
+        and e2.carry_points > 0
+        and rush_start(e2) < rush_start(init(0))
+        and restored.endless
+        and restored.wave == 2
+        and restored.carry_points == e2.carry_points
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

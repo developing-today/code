@@ -209,6 +209,8 @@ test("oracle: boardId validation, dynamic synthesis, prototype-pollution & TOCTO
     "match:elo",
     "match:kda",
     "match:wl",
+    "a:b:c:d:e",
+    "diff:hard:aspect:16x9:scale:large",
   ];
   for (const id of validIds) {
     assert.equal(isValidBoardId(id), true, `expected valid boardId: ${id}`);
@@ -227,7 +229,7 @@ test("oracle: boardId validation, dynamic synthesis, prototype-pollution & TOCTO
     "track:prototype:race",
     "Main",
     "a".repeat(65),
-    "a:b:c:d:e",
+    "a:b:c:d:e:f:g",
     "level:",
     ":main",
     "bad space",

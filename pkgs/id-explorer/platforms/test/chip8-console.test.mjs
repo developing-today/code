@@ -876,6 +876,7 @@ test("oracle (M3-B2 fix-up): multi-profile catalog, constructor fail-closed, des
       ...cartA,
       cartridgeId: `chip8/${slug}`,
       profileId,
+      boardId: `system:${profileId}:cart:${slug}`,
       title: slug,
       sha256: digest,
       sizeBytes: bytes.byteLength,

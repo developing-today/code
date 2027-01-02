@@ -3,6 +3,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Maze Race: beat the solver ghost through a seeded perfect maze.
 #
@@ -29,9 +31,10 @@ import lib.RocList
 # to the tape tokens below. Unknown or extra-word commands are loud errors
 # that change no race state.
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, clear : List(Bool), keys : List(U64), left : List(U64),
     route : List(U64), pos : U64, beat : U64, bumps : U64, phase : Str, path : Str, hint : Bool,
-    hints : U64, resets : U64, note : Str,
+    hints : U64, resets : U64, note : Str, paused : Bool,
 }
 
 Game := {}.{
@@ -204,9 +207,10 @@ start = |seed, difficulty| {
     carved = carve(difficulty, { rng: s + 1, clear: List.set(blank, square(difficulty, 0), Bool.True) ?? blank, seen: first_seen, stack: [0] })
     placed = place_keys(difficulty, { rng: carved.rng, keys: [] })
     {
+        refused_caps: [],
         seed: s, difficulty, clear: carved.clear, keys: placed.keys, left: placed.keys,
         route: ghost_route(difficulty, carved.clear, placed.keys), pos: 0, beat: 0, bumps: 0, phase: "in_progress", path: "", hint: Bool.False,
-        hints: 0, resets: 0, note: "",
+        hints: 0, resets: 0, note: "", paused: Bool.False,
     }
 }
 
@@ -283,6 +287,8 @@ canon = |m, key|
     else if key == "r" or key == "R" or key == "restart" or key == "Restart" or key == "RESTART" or key == "reset" or key == "Reset" or key == "RESET" or key == "retry" or key == "Retry" { "r" }
     else if key == "x" or key == "quit" or key == "Quit" or key == "QUIT" or key == "forfeit" or key == "Forfeit" { "x" }
     else if key == "g" or key == "help" or key == "Help" or key == "HELP" or key == "goal" or key == "?" { "g" }
+    else if key == "p" or key == "P" or key == "pause" or key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { "resume" }
     else if key == "~" and m.resets >= 90 { "~" }
     else if key == "!" and m.phase == "in_progress" and m.resets > 0 and m.beat == 0 and m.pos == 0 and !m.hint and m.hints < hint_limit and Str.count_utf8_bytes(m.path) == m.resets + m.hints { "!" }
     else { "q" }
@@ -371,17 +377,47 @@ buy_hint = |m|
 ## commands are loud and change no race state, only the note and its
 ## tape code, so a replay shows the same refusal.
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, note: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = canon(m, raw)
     if key == "r" or key == "~" { reset_game(m) }
     else if key == "!" { capped({ ..m, hints: m.hints + 1, path: "${m.path}!", note: debt_note(m.resets, m.hints + 1) }) }
     else if key == "g" { capped(noted(m, "g", help_note(m))) }
+    else if key == "pause" or key == "resume" {
+        if m.phase != "in_progress" {
+            { ..m, note: "NOTICE: The race is over. Restart retries; Next opens only after a win." }
+        } else if key == "resume" or m.paused {
+            { ..m, paused: Bool.False, note: "Resumed. Race the ghost to the door!" }
+        } else {
+            { ..m, paused: Bool.True, note: "PAUSED - press [p] or resume to continue." }
+        }
+    }
     else if RocCap.is_beat(raw) or raw == "tick" or raw == "Tick" or raw == "TICK" {
-        if m.phase != "in_progress" { capped(noted(m, ".", "NOTICE: The race is over. Restart retries; Next opens only after a win.")) }
+        if m.paused { m }
+        else if m.phase != "in_progress" { capped(noted(m, ".", "NOTICE: The race is over. Restart retries; Next opens only after a win.")) }
         else if m.beat == 0 { capped(noted(m, ".", "NOTICE: The clock has not started. Your first move or bump starts it; tick waits once racing.")) }
         else { capped(tick(m)) }
     }
-    else if key == "q" { capped(noted(m, "q", "ERROR: Unknown command. Use up, down, left, right, tick, hint, level, restart, quit, next, or help.")) }
+    else if m.paused { { ..m, note: "PAUSED - press [p] or resume to continue." } }
+    else if key == "q" { capped(noted(m, "q", "ERROR: Unknown command. Use up, down, left, right, tick, pause, hint, level, restart, quit, next, or help.")) }
     else if key == "n" and m.phase == "won" { start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 }) }
     else if key == "n" { capped(noted(m, "n", "NOTICE: Next is earned by winning. Beat the ghost to the door first; restart retries this seed.")) }
     else if key == "x" and m.phase == "in_progress" {
@@ -399,7 +435,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.beat > 0 and m.phase == "in_progress", 300)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.beat > 0 and m.phase == "in_progress" and !m.paused, 300)
 
 keys_found : Model -> U64
 keys_found = |m| List.len(m.keys) - List.len(m.left)
@@ -534,6 +573,7 @@ buttons : Model -> Str
 buttons = |m|
     if m.phase == "won" { "Buttons: [next] [restart] [help]" }
     else if m.phase == "lost" { "Buttons: [restart] [help]" }
+    else if m.paused { "Buttons: [resume] [restart] [help]" }
     else {
         hint_btn = if m.hints < hint_limit and !m.hint { " [hint]" } else { "" }
         level_btn = if can_level(m) { " [level]" } else { "" }
@@ -546,6 +586,7 @@ view = |m| {
     gb = ghost_beats(m)
     banner = if m.phase == "won" { "*** YOU WIN — Grade ${grade(m)} — ${points(m).to_str()} pts ***" }
         else if m.phase == "lost" { "*** GAME OVER — Grade ${grade(m)} — ${points(m).to_str()} pts ***" }
+        else if m.paused { "*** PAUSED — press [p]/resume to continue ***" }
         else { "Keys ${keys_found(m).to_str()} of ${List.len(m.keys).to_str()}  Ghost home in ${gb.to_str()} beats" }
     hint_line = if m.hint and m.phase == "in_progress" { "\nHint: head ${hint_step(m)} (one bought step; clears on your next move or beat)" } else { "" }
     hint_status = if m.hints >= hint_limit { "hints exhausted" } else { "next hint -${hint_cost(m).to_str()} pts" }
@@ -559,7 +600,7 @@ view = |m| {
         status,
         "${notice(m)}${hint_line}",
         buttons(m),
-        "Commands: up/down/left/right (WASD/arrows) move - tick waits - hint buys one step - level before play - restart new attempt - quit forfeits - next after a win - help",
+        "Commands: up/down/left/right (WASD/arrows) move - tick waits - p/pause pauses - hint buys one step - level before play - restart new attempt - quit forfeits - next after a win - help",
     ]
     Str.join_with(lines, "\n")
 }
@@ -568,7 +609,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = points(m).to_str()
     ar_debt = hint_debt(m)
@@ -598,10 +642,20 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 # blocked level/next, so refused inputs replay as the same refusal and a
 # forged tape padded with unreachable codes fails the replay check.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("MR1", m.seed, m.difficulty, m.path)
+snapshot = |m| {
+    base = Tape.write("MR1", m.seed, m.difficulty, m.path)
+    if m.paused { "${base}|paused" } else { base }
+}
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "MR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text| {
+    was_paused = Str.ends_with(text, "|paused")
+    base = if was_paused { Str.drop_suffix(text, "|paused") } else { text }
+    match Tape.replay(base, "MR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) {
+        Ok(replayed) => if was_paused and replayed.phase == "in_progress" { { ..replayed, paused: Bool.True } } else { replayed }
+        Err(_) => init(0)
+    }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -784,6 +838,41 @@ expect {
     levelled = update(again, 1, "level")
     levelled.difficulty == 3 and levelled.resets == 1 and levelled.path == "r" and restore(snapshot(levelled)) == levelled
     and update({ ..play(start(89, 3), "d"), phase: "won" }, 1, "next") == start(0, 3)
+}
+
+# Pause freezes time.tick, suppresses wants, renders PAUSED, round-trips snapshot, and resumes cleanly.
+expect {
+    started = update(init(0), 1, "d")
+    paused = update(started, 1, "p")
+    after_tick = update(paused, 0, "{\"cap\":\"time.tick\",\"interval\":300,\"now\":300}")
+    resumed = update(paused, 1, "resume")
+    after_resume_tick = update(resumed, 0, "{\"cap\":\"time.tick\",\"interval\":300,\"now\":600}")
+    paused.paused
+    and wants(paused) == "{}"
+    and after_tick.beat == paused.beat
+    and Str.contains(view(paused), "PAUSED")
+    and restore(snapshot(paused)).paused
+    and restore(snapshot(paused)).beat == paused.beat
+    and !resumed.paused
+    and Str.contains(wants(resumed), "time.tick")
+    and after_resume_tick.beat == resumed.beat + 1
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:300 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:300\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }
 
 expect {
