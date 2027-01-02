@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { commandPad } from "../player/commands.mjs";
 
-// Run from pkgs/id-explorer with GUEST_DIR containing catalog.json and the four -web.wasm bundles.
+// Run from pkgs/id-explorer with GUEST_DIR containing catalog.json and the five -web.wasm bundles.
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
   for (const touch of [false,true]) {
@@ -23,6 +23,7 @@ try {
       ["mirror-vault","up",/Cursor: \(4,2\)/,"ArrowDown",/Cursor: \(4,3\)/,"/",/Steps: 3/,"test",/Steps: 4/],
       ["hex-pulse","right",/T1 Point \| Score 1[\s\S]*L1 \[@\]/,"ArrowLeft",/T2 /,"hold",/T3 /,"flip",/T4 /],
       ["well-plunge","left",/1\/100m .*Pts 2[\s\S]*001 \|...@/,"ArrowRight",/2\/100m/,"shoot",/Shots: 1/,"shoot",/Shots: 2/],
+      ["apex-chrono","gas",/Ticks 1/,"ArrowRight",/Ticks 2/,"drift",/Ticks 3/,"boost",/Ticks 4/],
     ]) {
       const page = await context.newPage();
       await page.clock.setFixedTime(new Date(1700000137184));

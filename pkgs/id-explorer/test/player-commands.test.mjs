@@ -22,6 +22,29 @@ test("oracle: all pad buttons deliver commands, raw guest JSON and unrelated gam
   assert.deepEqual(commands("chess","e2e4"),["e2e4"]);
 });
 
+test("oracle: Apex Chrono named cabinet buttons use its advertised guest commands", () => {
+  const game = readFileSync(new URL("../../id/apps/apex-chrono/game/Game.roc", import.meta.url), "utf8");
+  const advertised = game.match(/"Buttons: (\[[^\\n]+)"/)?.[1];
+  assert.ok(advertised, "Apex Chrono guest view declares its button command vocabulary");
+  const expected = ["gas", "brake", "left", "right", "drift", "boost", "wait", "reset", "help"];
+  assert.deepEqual([...advertised.matchAll(/\[([a-z]+)\]/g)].map(([, command]) => command), expected);
+
+  const pad = commandPad("apex-chrono");
+  assert.deepEqual(pad.keys.map(([command]) => command), expected);
+  for (const [command, label] of pad.keys) {
+    assert.ok(label, command + " has an accessible label");
+    assert.deepEqual(commands("apex-chrono", command), [command]);
+  }
+  for (const [key, command] of [
+    ["ArrowUp", "gas"], ["w", "gas"], ["ArrowDown", "brake"], ["s", "brake"],
+    ["ArrowLeft", "left"], ["a", "left"], ["ArrowRight", "right"], ["d", "right"],
+    [" ", "boost"], ["Enter", "boost"],
+    ["[a", "gas"], ["[b", "brake"], ["[c", "right"], ["[d", "left"],
+  ]) assert.deepEqual(commands("apex-chrono", key), [command], key);
+  assert.deepEqual(commands("apex-chrono", "seed 137184"), ["seed 137184"]);
+  assert.deepEqual(commands("apex-chrono", "commands"), ["help"]);
+});
+
 test("Bubble Keep's legend maps to distinct built-in Jump and Bubble actions", () => {
   const game = readFileSync(new URL("../../id/apps/bubble-keep/game/Game.roc", import.meta.url), "utf8");
   assert.ok(game.includes("[Left][Right][Jump][Bubble][P][?]"));
