@@ -105,8 +105,8 @@ interface IdApp {
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
   renameSaveLocked: boolean;
-  persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
-  dropDraft: (filename: string) => void;
+  persistDraft: (filename: string, baseHash: string, doc: unknown, attempt: number) => void;
+  dropDraft: (filename: string, attempt: number) => void;
   syncDraft: (filename: string) => Promise<void>;
   _editorChangeHandler: (() => void) | null;
   triggerSave: () => void;
@@ -1164,6 +1164,7 @@ async function init(): Promise<void> {
 
       // Get current editor state
       const state = getEditorState(this.collab.editor.view);
+      const draftAttempt = draftPersistenceNotice.begin();
       const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
 
       try {
@@ -1198,7 +1199,7 @@ async function init(): Promise<void> {
           console.error("[id] Save failed:", errorText);
           // Offline drafts (#14774 slice 4): keep the edited doc in the
           // local store so a failed save no longer loses it.
-          this.persistDraft(filename, hash, state.doc);
+          this.persistDraft(filename, hash, state.doc, draftAttempt);
           return isStaleSaveConflict(response.status, errorText) ? { ok: false, staleBase: true } : { ok: false };
         }
 
@@ -1215,13 +1216,13 @@ async function init(): Promise<void> {
         delete editorContainer.dataset.draftRestored;
 
         // The server now holds this content; any offline draft is stale.
-        this.dropDraft(filename);
+        this.dropDraft(filename, draftAttempt);
 
         return { ok: true };
       } catch (err) {
         console.error("[id] Save error:", err);
         // Network-level failure (offline): persist a local draft.
-        this.persistDraft(filename, hash, state.doc);
+        this.persistDraft(filename, hash, state.doc, draftAttempt);
         return { ok: false };
       } finally {
         // Always re-enable save button — fixes the disabled-forever bug (#17070)
@@ -1236,8 +1237,7 @@ async function init(): Promise<void> {
      * Persist an offline draft for `filename` through the store layer
      * (#14774 slice 4). Best-effort: never throws into the save flow.
      */
-    persistDraft(filename: string, baseHash: string, doc: unknown): void {
-      const attempt = draftPersistenceNotice.begin();
+    persistDraft(filename: string, baseHash: string, doc: unknown, attempt: number): void {
       void (async () => {
         const store = await getDraftStore();
         if (!store) {
@@ -1255,8 +1255,8 @@ async function init(): Promise<void> {
     },
 
     /** Drop the offline draft for `filename`. Best-effort, like persistDraft. */
-    dropDraft(filename: string): void {
-      draftPersistenceNotice.clear();
+    dropDraft(filename: string, attempt: number): void {
+      draftPersistenceNotice.clear(attempt);
       void (async () => {
         const store = await getDraftStore();
         if (!store) return;

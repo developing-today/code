@@ -419,6 +419,7 @@ describe("DraftPersistenceNotice", () => {
     status.settle(second, false);
     expect(notice?.textContent).toContain("could not be saved locally or synced");
     status.settle(first, true);
+    status.clear(first);
     expect(notice?.textContent).toContain("could not be saved locally or synced");
     expect(document.querySelectorAll("[data-id-draft-persistence-notice]")).toHaveLength(1);
     status.clear();
