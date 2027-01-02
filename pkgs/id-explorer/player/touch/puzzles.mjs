@@ -19,6 +19,47 @@ function marks(r, { n, clue, look, status, guide }) {
 }
 
 export const puzzles = {
+  masyu({ r }) {
+    if (!r.pearls || !r.lines) return null;
+    const drawing = r.phase === "draw", watching = r.viewer === "spectator";
+    const point = (row, col) => {
+      const clue = r.pearls[row][col];
+      const pearl = clue === "o" ? "white pearl" : clue === "*" ? "black pearl" : "";
+      return { tone: pearl || "dot", name: `row ${row}, column ${col}${pearl && ", " + pearl}` };
+    };
+    // Interleave points with one button per shared edge. The guest stores
+    // right (2) and down (4) in the hex digit at the starting point.
+    const columns = r.cols * 2;
+    const items = range(columns * r.rows * 2).map(i => {
+      const y = Math.floor(i / columns), x = i % columns;
+      const row = (y - 1) >> 1, col = (x - 1) >> 1;
+      if (!y || !x) return { t: x % 2 ? col : y % 2 ? row : "" };
+      if (x % 2 && y % 2) return point(row, col);
+      if (!(x % 2 || y % 2)) return {};
+      const down = !(y % 2), direction = down ? "down" : "right";
+      const end = down ? point(row + 1, col) : point(row, col + 1);
+      const on = !!(parseInt(r.lines[row][col], 16) & (down ? 4 : 2));
+      return {
+        tone: direction, do: `link ${row} ${col} ${direction}`, off: watching || !drawing,
+        name: `${direction} edge from ${point(row, col).name} to ${end.name}, ${on ? "drawn" : "clear"}`,
+        on,
+      };
+    });
+    const progress = r.phase === "done" ? "Solved! Choose Next for another puzzle"
+      : r.phase === "lost" ? "Lost. Choose Reset to retry or Next to skip"
+      : plural(items.filter(item => item.on).length, "line");
+    return {
+      cells: { columns, items, look: "masyu" },
+      status: `Puzzle ${r.puzzle} · ${progress} · Score ${r.score} · Strikes ${r.strikes}/${r.strike_limit} · Hints ${r.hints_puzzle}/${r.hint_limit}`,
+      notes: [r.last_msg],
+      guide: "Tap a gap to draw or erase a line. Make one loop. Go straight through white pearls and turn immediately before or after. Turn at black pearls and go straight on both sides.",
+      groups: watching ? [] : [
+        keys(key("Undo", "undo"), key("Check", "check"), key("Hint", "hint", { off: !drawing })),
+        keys(key("Reset", "reset"), key("Next", "next", { off: drawing }), key("New", "new 1"), key("Help", "help")),
+      ],
+    };
+  },
+
   kenken({ r, state }) {
     const n = 6, cage = [], goal = {}, values = [...r.values].map(v => v === "0" ? "" : v), bad = repeats(values, n);
     r.cages.forEach((line, k) => {
@@ -220,7 +261,7 @@ export const puzzles = {
           : { t, do: { at: from === i ? null : i }, on: from === i, tone: /^(IS|AND|NOT)$/.test(t) ? "verb" : "" };
       }) },
       notes: [r.active_rules.join(" · "), text.split("\n").at(-2)],
-      groups: [pad(["w", "a", "s", "d"], { repeat: 220 }), keys(key("Undo", "undo", { off: !r.moves }), key("Retry", "retry"),
+      groups: [pad(["w", "a", "s", "d"], { stick: "4way", repeat: 220 }), keys(key("Undo", "undo", { off: !r.moves }), key("Retry", "retry"),
         key(won ? "Next room" : "Skip room", "next", { tone: won ? "primary" : "" }))],
       guide: "The words are the rules. Tap a word, then an empty square beside it to slide it there. Make a sentence such as FLAG IS WIN, then walk to it.",
     };
@@ -337,6 +378,267 @@ export const puzzles = {
       notes: done ? [lines.find(line => line.startsWith("Last (")) ?? ""] : [`Them (blue): ${r.current.opp_pips} pips. You (red): ${r.current.me_pips} pips. You are on roll with the cube in the middle.`, lines.find(line => line.startsWith("Last (")) ?? ""].filter(Boolean),
       groups: [!done && keys(key("No double", "nd"), key("Double, they take", "dt"), key("Double, they pass", "dp")), keys(key("Repeat drill", "restart", { off: !last && !done }), key("New drill", `new ${nextSeed(r)}`, { tone: done ? "primary" : "" }))].filter(Boolean),
       guide: "Backgammon endings. Should you offer the doubling cube, and should they accept it?",
+    };
+  },
+  "mini-crossword"({ r, text }) {
+    const over = Boolean(r.solved || r.failed);
+    const body = text.split("\nButtons:")[0];
+    return {
+      status: r.solved
+        ? `Solved! Grade ${r.grade ?? "-"} · ${r.score ?? 0} pts`
+        : r.failed
+          ? `Grid failed · ${r.score ?? 0} pts`
+          : `Grid ${r.puzzle_index ?? 1}/${r.puzzle_count ?? 16} · ${r.filled ?? 0}/${(r.filled ?? 0) + (r.open ?? 0)} filled · Strikes ${r.strikes ?? 0}/${r.strike_limit ?? 12}`,
+      shown: body,
+      notes: [`Round ${r.round ?? 1} · Streak ${r.streak ?? 0} · Hints ${r.hints ?? 0}/${r.hint_cap ?? 3} · Reveals ${r.reveals ?? 0}/${r.reveal_cap ?? 5}`],
+      field: !over ? { label: "Word or command (e.g. across 1 CRAB, type HI)", go: "Enter", send: value => value } : undefined,
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { stick: "4way", repeat: 160, mid: key("Turn", "turn") }),
+        keys(
+          !over && key("Hint", "hint"),
+          !over && key("Check", "check", { tone: "primary" }),
+          !over && key("Undo", "undo"),
+          !over && key("Reveal", "reveal"),
+          !over && key("Erase", "erase"),
+          !over && key("Surrender", "surrender"),
+          key("Next", "next", { tone: over ? "primary" : "" }),
+          key("Restart", "restart"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Type `across 1 WORD`, `down 2 WORD`, or move the cursor and `type LETTERS`. Check marks wrong letters; budgets cap hints, reveals, and strikes.",
+    };
+  },
+  "quarry-four"({ r, text }) {
+    const outcome = r.outcome ?? r.app_result?.outcome ?? "in_progress";
+    const over = outcome !== "in_progress";
+    const seatLabel = `Seat ${["A", "B", "C", "D"][(r.seat ?? 1) - 1] ?? "A"}`;
+    return {
+      status: over
+        ? `${outcome === "draw" ? "Draw" : `Winner: ${outcome}`} · ${r.turns ?? 0} moves`
+        : `${seatLabel} to play${r.cpu ? " (CPU)" : ""} · ${r.moves_left ?? 0} left`,
+      shown: text.split("\nButtons:")[0],
+      notes: [`Scores: A ${r.p1 ?? 0} · B ${r.p2 ?? 0} · C ${r.p3 ?? 0} · D ${r.p4 ?? 0}${r.threat ? " · Threat!" : ""}`],
+      groups: [
+        !over && group("Column", [key("◀ Left", "a"), key("Drop", "x", { tone: "primary" }), key("Right ▶", "d")], "row"),
+        keys(
+          !over && r.cpu && key("CPU move", "c", { tone: "primary" }),
+          !over && !r.cpu && key("Hint", "h"),
+          !over && key("Auto", "b"),
+          !over && key("Undo", "z"),
+          r.turns === 0 && key(`Humans (${r.humans ?? 1})`, "u"),
+          r.turns === 0 && key(`Level (${r.difficulty ?? 1})`, "v"),
+          over && key("Next", "n", { tone: "primary" }),
+          key("Reset", "reset"),
+        ),
+      ].filter(Boolean),
+      guide: "Drop stones with A/D and X. First seat to connect four in a row, column, or diagonal wins.",
+    };
+  },
+  "eight-queens"({ r, text }) {
+    const outcome = r.app_result?.outcome ?? "in_progress";
+    const solved = outcome === "solved";
+    return {
+      status: solved
+        ? `Solved! ${r.found ?? 0}/92 found · ${r.score ?? 0} pts`
+        : `Round ${r.round ?? 1} · ${r.queens ?? 0}/8 queens · ${r.conflicts ?? 0} conflicts`,
+      shown: text.split("\nButtons:")[0],
+      notes: [`Moves ${r.moves ?? 0} · Hints ${r.hints ?? 0} · Found ${r.found ?? 0}/92 · Banked ${r.banked ?? 0}`],
+      groups: [
+        !solved && pad(["w", "a", "s", "d"], { stick: "4way", repeat: 160, mid: key("Queen", "x", { tone: "primary" }) }),
+        keys(
+          !solved && key("Hint", "h"),
+          !solved && key("Undo", "undo"),
+          solved && key("Next", "next", { tone: "primary" }),
+          key("Restart", "restart"),
+        ),
+      ].filter(Boolean),
+      guide: "Move the cursor with W/A/S/D and press X to place or remove a queen. Keep all 8 queens safe from row, column, and diagonal attacks.",
+    };
+  },
+  "twelve-bridges"({ r, text }) {
+    const outcome = r.app_result?.outcome ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      status: over
+        ? `${outcome === "draw" ? "Draw" : `${outcome} wins!`} · Grade ${r.grade ?? "-"}`
+        : `${r.bridges ?? 12} bridges left · A ${r.score_a ?? 0} · B ${r.score_b ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      notes: [`Turns ${r.turns ?? 0} · Streak ${r.streak ?? 0}${r.cpu ? " · Solo vs CPU" : " · Hotseat"}`],
+      groups: [
+        !over && group("Bridge", [key("◀ Prev", "a"), key("Cross", "x", { tone: "primary" }), key("Next ▶", "d")], "row"),
+        keys(
+          (r.turns === 0 || over) && key(r.cpu ? "Hotseat" : "Solo vs CPU", "cpu"),
+          over && key("Next", "next", { tone: "primary" }),
+          r.turns > 0 && key("Reset", "reset"),
+        ),
+      ].filter(Boolean),
+      guide: "Match the drawn colour card when a bridge of that colour is available. Crossed bridges burn behind you; trap your rival to win.",
+    };
+  },
+  "river-crossing"({ r, text }) {
+    const phase = r.phase ?? "in_progress";
+    const over = phase === "won" || phase === "lost";
+    const fieldVal = name => Array.isArray(r.fields) ? r.fields.find(f => f?.name === name)?.value : undefined;
+    const homes = fieldVal("homes") ?? 0;
+    const lives = fieldVal("lives") ?? 3;
+    return {
+      status: over
+        ? `${phase === "won" ? "All bays filled!" : "Out of lives"} · ${r.score ?? 0} pts`
+        : `Level ${r.level ?? 1} · Homes ${homes}/3 · Lives ${lives} · ${r.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { repeat: 180, stick: "4way", mid: key("Wait", "wait") }),
+        keys(
+          !over && key("Wait", "wait"),
+          !over && key("Hint", "hint"),
+          (phase === "lost" || r.score === 0) && key("Level", "level"),
+          phase === "won" && key("Next", "next", { tone: "primary" }),
+          key("Retry", "retry", { tone: phase === "lost" ? "primary" : "" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Dodge cars, ride logs and turtles, and fill all three bays (_) on the far bank before the clock runs out.",
+    };
+  },
+  "basalt-borough"({ r, text }) {
+    const lines = text.split("\n");
+    const buttonsLine = lines.find(line => /^Buttons:\s*/i.test(line)) ?? "";
+    const lower = buttonsLine.toLowerCase();
+    const hasRow = buttonsLine.length > 0;
+    const can = tok => !hasRow || lower.includes(`[${tok}]`);
+    const over = /\b(LOSE|WIN):/i.test(text);
+    const status = r?.day !== undefined ? `Day ${r.day} · Basalt Borough` : "Basalt Borough";
+    return {
+      status,
+      shown: lines.filter(line => !/^Buttons:\s*/i.test(line)).join("\n"),
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { repeat: 180, stick: "4way", mid: key("Mine", "mine", { tone: "primary" }) }),
+        keys(
+          !over && can("build") && key("Build", "build", { tone: "primary" }),
+          !over && can("light") && key("Light", "light"),
+          !over && can("stair01") && key("Stair 0-1", "stair01"),
+          !over && can("stair12") && key("Stair 1-2", "stair12"),
+          !over && can("step") && key("Step", "step"),
+          can("undo") && key("Undo", "undo"),
+          can("endless") && key("Endless", "endless", { tone: "primary" }),
+          can("next") && key("Next", "next", { tone: "primary" }),
+          can("retry") && key("Retry", "retry", { tone: over ? "primary" : "" }),
+          can("help") && key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Mine basalt, place lights, link strata with stairs, and build your borough.",
+    };
+  },
+  colony({ r, text }) {
+    const lines = text.split("\n");
+    const buttonRows = lines.filter(line => /^Buttons:\s*/i.test(line)).join(" ").toLowerCase();
+    const hasRow = buttonRows.length > 0;
+    const can = tok => !hasRow || buttonRows.includes(`[${tok}]`);
+    const over = r?.phase === "won" || r?.phase === "lost";
+    const status = r?.day !== undefined ? `Day ${r.day} · Colony` : "Colony";
+    return {
+      status,
+      shown: lines.filter(line => !/^Buttons:\s*/i.test(line)).join("\n"),
+      groups: [
+        !over && pad(["w", "a", "s", "d"], { repeat: 180, stick: "4way", mid: key("Mine", "mine", { tone: "primary" }) }),
+        !over && group("Actions", [
+          can("harvest") && key("Harvest", "harvest"),
+          can("build farm") && key("Build farm", "build farm"),
+          can("build workshop") && key("Build workshop", "build workshop"),
+          can("deposit") && key("Deposit", "deposit"),
+          can("undo") && key("Undo", "undo"),
+          can("hint") && key("Hint", "hint"),
+        ], "row"),
+        keys(
+          can("next") && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+          can("quit") && key("Quit", "quit"),
+        ),
+      ].filter(Boolean),
+      guide: "Explore, mine and harvest resources, and build farms and workshops to grow the colony.",
+    };
+  },
+  sokoban({ r, text }) {
+    const lines = text.split("\n");
+    const buttonsLine = lines.find(line => /^Buttons:\s*/i.test(line)) ?? "";
+    const lower = buttonsLine.toLowerCase();
+    const hasRow = buttonsLine.length > 0;
+    const can = tok => !hasRow || lower.includes(`[${tok}]`);
+    const won = Boolean(r?.won) || r?.phase === "won" || r?.phase === "cleared";
+    const gaveUp = r?.phase === "gave_up" || r?.phase === "lost";
+    const over = won || gaveUp;
+    const status = won
+      ? `Cleared!${r?.moves !== undefined ? ` · ${plural(r.moves, "move")}` : ""}`
+      : `Episode ${r?.episode ?? 1}${r?.moves !== undefined ? ` · ${plural(r.moves, "move")}` : ""}${r?.pushes !== undefined ? ` · ${plural(r.pushes, "push", "pushes")}` : ""}`;
+    return {
+      status,
+      shown: lines.filter(line => !/^Buttons:\s*/i.test(line)).join("\n"),
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { repeat: 180, stick: "4way" }),
+        keys(
+          !over && can("undo") && key("Undo", "undo"),
+          !over && can("hint") && key("Hint", "hint"),
+          can("next") && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          !over && can("give up") && key("Give up", "giveup"),
+        ),
+      ].filter(Boolean),
+      guide: "Push every crate onto a goal. Crates can only be pushed, never pulled.",
+    };
+  },
+  "mirror-market"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    const trades = r?.trades ?? 0, par = r?.par ?? 0, score = r?.score ?? 0;
+    const status = over ? `${outcome === "won" ? "Solved!" : "Finished"} · ${score} pts` : `Trades ${trades}${par ? ` / par ${par}` : ""} · ${score} pts`;
+    return {
+      status,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && group("Move", [key("Left", "a"), key("Swap / Flip", "x", { tone: "primary" }), key("Right", "d")], "row"),
+        keys(
+          !over && key("Undo", "u"),
+          !over && key("Hint", "h"),
+          over && key("Next", "n", { tone: "primary" }),
+          key("Reset", "r"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Move between stalls (A/D) and trade or mirror (X) to align every stall under par.",
+    };
+  },
+  cells({ r, text }) {
+    const gen = r?.generation ?? 0, pop = r?.population ?? 0, score = r?.score ?? 0;
+    const mode = r?.mode ?? "challenge", edits = r?.edits_left ?? 0;
+    const status = `Gen ${gen} · Pop ${pop} · ${score} pts${mode === "challenge" ? ` · ${edits} edit${edits === 1 ? "" : "s"} left` : ""}`;
+    const live = Array.isArray(r?.live) ? r.live : [];
+    const w = Math.max(0, Number(r?.width ?? 0)), h = Math.max(0, Number(r?.height ?? 0));
+    const showGrid = w > 0 && h > 0 && w * h <= 400;
+    const liveSet = new Set(live.map(pt => `${pt[0]},${pt[1]}`));
+    return {
+      status,
+      notes: [r?.goal ? `Goal: ${r.goal}` : ""].filter(Boolean),
+      cells: showGrid ? {
+        columns: w,
+        items: range(w * h).map(i => {
+          const x = i % w, y = Math.floor(i / w), alive = liveSet.has(`${x},${y}`);
+          return { t: alive ? "■" : "", tone: alive ? "given" : "", do: `toggle ${x} ${y}`, name: `Cell ${x},${y}: ${alive ? "alive" : "dead"}` };
+        }),
+      } : undefined,
+      shown: showGrid ? undefined : text.split("\nButtons:")[0],
+      groups: [
+        keys(
+          key("Step", "step", { tone: "primary" }),
+          key("Run", "run"),
+          key("Hint", "hint"),
+          key("Next", "next"),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ],
+      guide: "Tap cells to toggle life, then Step or Run Conway's Game of Life to reach the goal.",
     };
   },
 };

@@ -79,7 +79,7 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   assert.match(starter, /href="#recipe-scaler"/);
   const links = [...starter.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>/g)];
   const targets = links.map(([,href]) => new URL(href.replaceAll("&amp;", "&"),origin));
-  for (const app of ["file-explorer","obsidian"]) {
+  for (const app of ["file-explorer","vault"]) {
     assert.ok(targets.some(url=>url.pathname==="/try/player/" &&
       url.searchParams.get("app")===app && url.searchParams.get("dns")==="here"));
   }
@@ -600,3 +600,70 @@ test("oracle: authenticated action → typed references → content, no unverifi
   const {id}=await simple.json();
   assert.equal((await pullObject(id,opts)).action.value.verb,"post");
 });
+
+test("oracle: W3 contracts — cross-device activity, guest_play, league global/history, media resize & panel IIFE", async t => {
+  const mf = await worker(t);
+  const { cookie } = await signIn(mf);
+
+  // 1. Authenticated POST/GET /try/graph/api?op=activity
+  const postAct = await ok(mf.dispatchFetch(api + "?op=activity", {
+    method: "POST",
+    headers: { origin, cookie, "content-type": "application/json" },
+    body: JSON.stringify({ app: "vault", ref_id: "note:roadmap", device: "laptop-linux", summary: "Edited roadmap" }),
+  }));
+  const posted = await postAct.json();
+  assert.equal(posted.ok, true);
+  assert.equal(posted.op, "activity");
+  assert.equal(posted.entry.device, "laptop-linux");
+
+  const getAct = await ok(mf.dispatchFetch(api + "?op=activity&limit=10", { headers: { cookie } }));
+  const actBody = await getAct.json();
+  assert.equal(actBody.ok, true);
+  assert.equal(actBody.op, "activity");
+  assert.equal(actBody.available, true);
+  assert.ok(actBody.entries.some(e => e.app === "vault" && e.ref_id === "note:roadmap" && e.device === "laptop-linux"));
+
+  // 2. Guest POST /try/store/api { op: "guest_play" }
+  const gpRes = await ok(mf.dispatchFetch(origin + "/try/store/api", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ op: "guest_play", id: "pacifism", guestPlayMs: 12345 }),
+  }));
+  const gpBody = await gpRes.json();
+  assert.deepEqual(gpBody, { id: "pacifism", guestPlayMs: 12345 });
+
+  // 3. League global projection & history endpoints
+  const globalRes = await ok(mf.dispatchFetch(origin + "/try/league/api?scope=pacifism&boardId=global"));
+  const globalBody = await globalRes.json();
+  assert.equal(globalBody.format, "id.leaderboard/v1");
+  assert.equal(globalBody.scope, "pacifism");
+  assert.equal(globalBody.boardId, "global");
+  assert.ok(Array.isArray(globalBody.rows));
+
+  const histRes = await ok(mf.dispatchFetch(origin + "/try/league/api?scope=pacifism&history=1"));
+  const histBody = await histRes.json();
+  assert.equal(histBody.format, "id.leaderboard-history/v1");
+  assert.equal(histBody.scope, "pacifism");
+  assert.ok(Array.isArray(histBody.periods));
+
+  // 4. Media resize endpoint rejects traversal/SSRF and snaps tiers
+  const badResize = await mf.dispatchFetch(origin + "/try/media/resize?src=/try/store/screenshots/../secret.png&w=64");
+  assert.equal(badResize.status, 400);
+  const ssrfResize = await mf.dispatchFetch(origin + "/try/media/resize?src=https://evil.test/a.png&w=64");
+  assert.equal(ssrfResize.status, 400);
+  const okResize = await mf.dispatchFetch(origin + "/try/media/resize?src=/try/store/screenshots/pacifism.png&w=84");
+  assert.equal(okResize.status, 200);
+  assert.equal(okResize.headers.get("x-media-tier"), "128");
+
+  // 5. community/panel.mjs bundles cleanly in esbuild IIFE format (no top-level await)
+  const built = await build({
+    entryPoints: ["community/panel.mjs"],
+    format: "iife",
+    bundle: true,
+    write: false,
+    external: ["../player/midway.mjs", "/try/store/device-id.mjs"],
+  });
+  assert.equal(built.errors.length, 0);
+  assert.ok(built.outputFiles[0].text.length > 0);
+});
+

@@ -42,6 +42,7 @@ fn production_default_ceiling_exact_36_included_and_61_excluded_match_section4()
         "speech.synthesize",
         "layout.self",
         "embed.slot",
+        "terminal.sandboxed",
         // §4.2 Platform modules (12 Included; AudioOut is Excluded)
         "Key",
         "Screen",
@@ -61,15 +62,15 @@ fn production_default_ceiling_exact_36_included_and_61_excluded_match_section4()
     .collect();
 
     let actual_included = default_ceiling_from(PRODUCTION_CATALOG_ENTRIES);
-    assert_eq!(actual_included.len(), 36);
+    assert_eq!(actual_included.len(), 37);
     assert_eq!(actual_included, expected_included);
 
     let excluded_count = PRODUCTION_CATALOG_ENTRIES
         .iter()
         .filter(|e| e.default_ceiling == DefaultCeiling::Excluded)
         .count();
-    assert_eq!(excluded_count, 61);
-    assert_eq!(actual_included.len() + excluded_count, 97);
+    assert_eq!(excluded_count, 73);
+    assert_eq!(actual_included.len() + excluded_count, 110);
 }
 
 #[test]

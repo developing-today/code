@@ -103,12 +103,12 @@ Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/G
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity**: `game/Game.roc:417-418` returns `wants = |_m| "{}"`
+- **Wants & capability parity**: `game/Game.roc:412-413` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:16-26`, 43 inline `expect` checks).
+  `game/Game.roc:16-26`, 44 inline `expect` checks).
 
 ## Fleet Schedule & CI Governance
 
@@ -116,3 +116,13 @@ Verified line-by-line at `1f4cb891098c` against [`app.toml`](app.toml), [`game/G
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [ID Roc Game Workflow](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+### Manifest (`app.toml`) Audit
+
+- **Run:** `20270102-130832z` (`2027-01-02T13:08:32Z` / `2027-01-02T07:08:32-06:00`)
+- **Model:** `Gemini (executing runtime only exposes the generic name Gemini)`
+- **Selection seed:** `Gemini|2027-01-02T13:08:32Z`
+- **Base SHA:** `98467c849b00cca941cab0c02a832903e01b335e`
+- **Parity:** `id = "coral-casino"`, `name = "Coral Casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `purity = "pure"`, `permissions = []`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `wasm_bundle = "web/coral-casino-web.wasm"`; verified against `game/Game.roc` (637 lines, 44 col-0 `expect` checks at `L499-637`, `program` `L16-26`, `wants` `L412-413` returning `{}`, `records` `L415-425` with `app_id: "coral-casino"` at `L421`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:18` via `Inspect.stdio(Game.program)`), and `build-midway.sh` wrappers (`L9`).
+- **Notes:** Fixed stale `README.md` references (`game/Game.roc:417-418` -> `L412-413`, `43` -> `44` inline `expect` checks); zero manifest-vs-code drift.
+- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

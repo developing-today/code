@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "37bbec9e1f4b55a93537ce0cc2526210148d9012"
+      "lastDeployedCommit": "37c2ebf5e4404a391664863ded0f0e80d68033e5"
     },
     {
       "name": "github-ci",
@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "234aecb8a6becfd2f5b75775a8cb5435c07227bc"
+      "lastDeployedCommit": "31ffe318aa32ddf27390d1ceb4472d3e01abef24"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
+      "lastDeployedCommit": "37c2ebf5e4404a391664863ded0f0e80d68033e5"
     },
     {
       "name": "fleet-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "8bbf7a7de3758ce2a8f312d53adc1d51f5c23151"
+      "lastDeployedCommit": "7ea37fa3828c2f01fa93c9809dc36cb36934c09f"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -274,7 +274,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "77c77b6c4bd8f7e184a912271fac4b2ee46d2aed"
+      "lastDeployedCommit": "31ffe318aa32ddf27390d1ceb4472d3e01abef24"
     },
     {
       "name": "cold-store-rehydrator",
@@ -300,7 +300,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "c9e307bff0b3509e000668aaf26b5b8e509e40f3"
+      "lastDeployedCommit": "1dbdf3194a8dde037e896b6733f566e9acc12d72"
     },
     {
       "name": "fleet-git-rehost",

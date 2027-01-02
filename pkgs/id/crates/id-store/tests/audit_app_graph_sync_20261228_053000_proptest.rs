@@ -12,7 +12,7 @@ use id_core::graph::live_sub::HostConfig;
 use id_store::app_graph_sync::{
     AppGraphSyncError, CONFLICT_PREDICATE, FlagshipApp, MAX_LINE_BYTES, MAX_RECORDS_PER_SNAPSHOT,
     ParsedTriple, ReconciledGraph, ReplicaSnapshot, app_graph_id,
-    apply_reconciled_to_index_and_bridge, cross_app_obsidian_bookmark_join,
+    apply_reconciled_to_index_and_bridge, cross_app_vault_bookmark_join,
     parse_app_graph_records, reconcile_app_snapshots,
 };
 use id_store::graph_index::GraphIndex;
@@ -73,10 +73,12 @@ fn valid_triple_strategy(app: FlagshipApp) -> impl Strategy<Value = ParsedTriple
 
 fn mixed_triple_strategy(app: FlagshipApp) -> impl Strategy<Value = ParsedTriple> {
     let other_app = match app {
-        FlagshipApp::Checklist => FlagshipApp::Obsidian,
-        FlagshipApp::Obsidian => FlagshipApp::Notebook,
+        FlagshipApp::Checklist => FlagshipApp::Vault,
+        FlagshipApp::Vault => FlagshipApp::Notebook,
         FlagshipApp::Notebook => FlagshipApp::Bookmarks,
-        FlagshipApp::Bookmarks => FlagshipApp::Checklist,
+        FlagshipApp::Bookmarks => FlagshipApp::Issues,
+        FlagshipApp::Issues => FlagshipApp::Workspace,
+        FlagshipApp::Workspace => FlagshipApp::Checklist,
     };
     let own_prefix = app.prefix().to_owned();
     let foreign_prefix = other_app.prefix().to_owned();
@@ -117,8 +119,8 @@ fn flagship_app_metadata_is_distinct_and_well_formed() {
         assert!(slugs.insert(app.as_str()));
         assert!(prefixes.insert(app.prefix()));
     }
-    assert_eq!(slugs.len(), 4);
-    assert_eq!(prefixes.len(), 4);
+    assert_eq!(slugs.len(), FlagshipApp::ALL.len());
+    assert_eq!(prefixes.len(), FlagshipApp::ALL.len());
 }
 
 #[test]
@@ -284,10 +286,12 @@ proptest! {
     ) {
         // Build deterministic mixed triples from seeds so we can parameterize `app` dynamically.
         let other_app = match app {
-            FlagshipApp::Checklist => FlagshipApp::Obsidian,
-            FlagshipApp::Obsidian => FlagshipApp::Notebook,
+            FlagshipApp::Checklist => FlagshipApp::Vault,
+            FlagshipApp::Vault => FlagshipApp::Notebook,
             FlagshipApp::Notebook => FlagshipApp::Bookmarks,
-            FlagshipApp::Bookmarks => FlagshipApp::Checklist,
+            FlagshipApp::Bookmarks => FlagshipApp::Issues,
+            FlagshipApp::Issues => FlagshipApp::Workspace,
+            FlagshipApp::Workspace => FlagshipApp::Checklist,
         };
         let preds = ["title", "done", "links_to", "depends_on", "tagged", CONFLICT_PREDICATE];
         let build_triples = |seeds: &[u8], tag: &str| -> Vec<ParsedTriple> {
@@ -406,16 +410,16 @@ proptest! {
     }
 
     #[test]
-    fn cross_app_obsidian_bookmark_join_binds_expected_clauses(
-        ns_obs in token_strategy(),
+    fn cross_app_vault_bookmark_join_binds_expected_clauses(
+        ns_vault in token_strategy(),
         ns_bm in token_strategy(),
     ) {
-        let obs_gid = app_graph_id(FlagshipApp::Obsidian, &ns_obs);
+        let vault_gid = app_graph_id(FlagshipApp::Vault, &ns_vault);
         let bm_gid = app_graph_id(FlagshipApp::Bookmarks, &ns_bm);
-        let clauses = cross_app_obsidian_bookmark_join(obs_gid, bm_gid);
+        let clauses = cross_app_vault_bookmark_join(vault_gid, bm_gid);
 
         prop_assert_eq!(clauses.len(), 2);
-        prop_assert_eq!(clauses[0].graph, *obs_gid.as_bytes());
+        prop_assert_eq!(clauses[0].graph, *vault_gid.as_bytes());
         prop_assert_eq!(&clauses[0].predicate, &Term::Const(b"links_to".to_vec()));
         prop_assert_eq!(&clauses[0].object, &Term::Var("topic".to_owned()));
 

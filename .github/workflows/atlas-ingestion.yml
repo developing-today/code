@@ -1,0 +1,87 @@
+name: atlas ingestion
+
+# CI tier policy: see .github/ci-policy.md
+#
+# #35226/#37138: hosted shard-landing writer, GitHub estate leg
+# first. Twice-hourly schedule chances (GitHub drops most schedule
+# triggers in this repo — verified 2027-01-02 cycle 4: 0 firings of
+# the hourly cron in 3 chances, all six atlas workflows at 0, and a
+# */15 workflow firing 3x in 13h; runs are idempotent and a caught-up
+# run is ~1 min, so denser chances cost nothing and each firing that
+# lands drains up to the bound). A bounded delta of issues/PRs/comments updated since
+# the shard-held watermark lands in the scan shard + content store +
+# keyword store under one allocated chunk id (keyword-searchable
+# through the fan-out immediately; vectors stay vec_pending in
+# ingest_ledger for the embed lane — no foreign-model vectors, no
+# spend). Nothing relies on the laptop; the Turso token is fetched
+# per run over Actions OIDC (grant in
+# pkgs/fleet/hosted-worker/src/secrets-door.ts), masked, and never
+# staged as a GitHub secret. GitHub reads use the Actions token.
+# Output is counts only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_records:
+        description: "Max GitHub records this run"
+        default: "1000"
+      since:
+        description: "Override watermark (ISO8601 Z; recovery replay, never regresses stored watermark)"
+        default: ""
+      dry_run:
+        description: "Dry run (fetch + anti-join only, no writes)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "12,42 * * * *"
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  id-token: write
+
+concurrency:
+  group: atlas-ingestion
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    name: "full (main tier): atlas ingestion publish"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the publish unit tests
+        working-directory: scripts/atlas/ingestion
+        run: python3 -m unittest test_publish -v
+      - name: Fetch the Turso token through the secrets door OIDC grant
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r '.value')"
+          echo "::add-mask::$oidc_token"
+          lookup="$(curl -fsS -H "Authorization: Bearer $oidc_token" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?names=turso.platform-api-token-atlas-search")"
+          turso_token="$(printf '%s' "$lookup" | jq -r '.value // (.entries[] | select(.name=="turso.platform-api-token-atlas-search") | .value)')"
+          test -n "$turso_token" && test "$turso_token" != "null"
+          echo "::add-mask::$turso_token"
+          echo "ATLAS_TURSO_PLATFORM_TOKEN=$turso_token" >> "$GITHUB_ENV"
+          unset oidc_response oidc_token lookup turso_token
+      - name: Census before
+        run: python3 scripts/atlas/ingestion/publish.py census
+      - name: Land the GitHub estate delta
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAX_RECORDS: ${{ inputs.max_records || '1000' }}
+          SINCE: ${{ inputs.since || '' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ "$DRY_RUN" = "true" ]; then extra="--dry-run"; fi
+          if [ -n "$SINCE" ]; then extra="$extra --since $SINCE"; fi
+          python3 scripts/atlas/ingestion/publish.py run \
+            --max-records "$MAX_RECORDS" $extra

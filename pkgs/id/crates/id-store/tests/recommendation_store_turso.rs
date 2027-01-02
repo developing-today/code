@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 269, 2027-01-02T10:29:24Z, base c00e21e2750b):
+//! Pure Rust host-side integration test for `TursoRecordBackend` (#18781; parent
+//! #9140) over an in-process SQLite stand-in. Verified zero FFI exports or Roc
+//! platform ABI symbols and zero code-vs-spec drift (Refs #20792, Refs #20785).
 //! The durable Turso [`RecordBackend`] for the recommendation
 //! store (#18781; parent #9140).
 //!

@@ -1923,6 +1923,59 @@ const SURFACE: &[GroupSpec] = &[
         verbs: &[v("", &["bundle", "hosts"], &["json"])],
     },
     GroupSpec {
+        name: "new-root-bundle",
+        verbs: &[v("", NEW_SET_VALUE_FLAGS, NEW_SET_BOOL_FLAGS)],
+    },
+    GroupSpec {
+        name: "cycle-intermediate",
+        verbs: &[v(
+            "",
+            &["set", "name", "base", "out", "valid-for"],
+            &["rotate", "json"],
+        )],
+    },
+    GroupSpec {
+        name: "revoke-any",
+        verbs: &[v("", &["bundle", "reason", "at"], &["json"])],
+    },
+    GroupSpec {
+        name: "intermediate-for",
+        verbs: &[v(
+            "",
+            &["set", "name", "base", "algorithm", "fetch"],
+            &["json"],
+        )],
+    },
+    GroupSpec {
+        name: "ssh",
+        verbs: &[v("new", &["name", "out", "install", "comment"], &["json"])],
+    },
+    GroupSpec {
+        name: "make-bundle",
+        verbs: &[v(
+            "",
+            &[
+                "kind",
+                "issuer",
+                "name",
+                "dns",
+                "ip",
+                "cn",
+                "out",
+                "base",
+                "algorithm",
+                "issuer-algorithm",
+                "renew",
+                "install",
+            ],
+            &["json"],
+        )],
+    },
+    GroupSpec {
+        name: "package-leaf",
+        verbs: &[v("", &["bundle", "kind", "out"], &["json"])],
+    },
+    GroupSpec {
         name: "completions",
         verbs: &[v("", &[], &[])],
     },
@@ -1962,6 +2015,18 @@ fn value_candidates(flag: &str) -> Option<Vec<String>> {
         "profile" => Some(profile_names()),
         "to" => Some(
             ["r2", "git", "both"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        ),
+        "kind" => Some(
+            ["ssh", "http", "signing", "client"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        ),
+        "install" => Some(
+            ["user", "machine", "this-dir", "none"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),

@@ -15,9 +15,9 @@ mode = "adapter"
 route = "/comet-rally"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/comet-rally-web.wasm"
 purity = "impure"
-permissions = ["time.tick", "graph", "graph.read"]
+permissions = ["time.tick", "graph.get", "graph.query"]

@@ -345,3 +345,18 @@ Documented exceptions — the ref is not a version pin:
 - Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
   same-repo reusable-workflow refs: they resolve inside this repo, so
   no external code is fetched by ref.
+
+## Check orchestrator runner placement (January 2, 2027 owner clarification)
+
+At 07:24 Central on January 2, Drew explicitly confirmed "Keep Blacksmith disabled"
+and at 07:25 explained that the remaining free allowance cannot be known reliably.
+This later direct decision supersedes the Blacksmith-first section introduced by
+#37255 (P0-7 / #37008), not the multi-organization check enrollment.
+
+All new checks, for every repository and every input including a historical
+explicit request for Blacksmith, use GitHub-hosted ubuntu-24.04. Do not select
+Blacksmith as a default, fallback, manual override or speculative free-tier
+runner. Preserve reconciliation and GitHub-hosted fallback of existing
+historical Blacksmith records without creating any new Blacksmith dispatch.
+Normal GitHub-hosted pool load and soft owner preference remain independent.
+Do not re-enable Blacksmith without a new explicit owner decision.

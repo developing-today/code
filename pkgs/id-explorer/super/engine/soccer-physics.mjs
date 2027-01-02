@@ -220,7 +220,7 @@ function stepSanitizedBallInPlace(next, topology, dt, events) {
 
     // Collide against solid obstacles whose height >= ball.z.
     for (const c of colliders) {
-      if (c.solid === false) continue;
+      if (c.solid === false || c.kind === "net_panel") continue;
       const colHeight = getObstacleHeight(c);
       if (next.z > colHeight) continue;
 

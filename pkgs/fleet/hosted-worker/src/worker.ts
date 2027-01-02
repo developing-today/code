@@ -294,8 +294,6 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     fleetParityStore: resolvedFleetParityStore,
     hostTelemetryStore: resolvedHostTelemetryStore,
     ...(env.PM_MANAGED_AUTHORITY ? { pmManagedAuthority: env.PM_MANAGED_AUTHORITY } : {}),
-    ...(env.AI_ROUTER ? { aiRouter: env.AI_ROUTER } : {}),
-    ...(env.AI_ROUTER_TOKEN ? { aiRouterToken: env.AI_ROUTER_TOKEN } : {}),
     queueRecords: resolvedQueueRecords,
     queueStore: resolvedQueueStore,
     githubComments: githubWriter,

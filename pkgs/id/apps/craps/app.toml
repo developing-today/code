@@ -2,7 +2,7 @@
 id = "craps"
 name = "Craps"
 version = "0.1.0"
-description = "A one-player Roc world Craps dice game with play chips and seeded rolls."
+description = "A one-player Craps dice game with play chips and seeded rolls."
 primary_genre = "dice"
 genres = ["dice", "push-your-luck"]
 

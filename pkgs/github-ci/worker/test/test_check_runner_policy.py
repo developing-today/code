@@ -31,6 +31,21 @@ class CheckRunnerPolicy(unittest.TestCase):
                 self.assertNotIn("blacksmith", label.lower())
                 self.assertNotIn("${{", label)
 
+    def test_worker_new_dispatch_always_uses_github(self):
+        ts = (ROOT / "pkgs/github-ci/worker/src/checks_orchestrator.ts").read_text()
+        fn = re.search(
+            r"export function selectRunner\(([^)]*)\):\s*RunnerProvider\s*\{(.*?)\n\}",
+            ts,
+            re.S,
+        )
+        self.assertIsNotNone(fn)
+        body = "\n".join(
+            line
+            for line in fn.group(2).splitlines()
+            if not line.strip().startswith("//")
+        ).strip()
+        self.assertEqual(body, 'return "github";')
+
 
 if __name__ == "__main__":
     unittest.main()

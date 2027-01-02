@@ -72,8 +72,8 @@ function makeMockKv(initial: Record<string, string> = {}) {
 }
 
 describe("MCPX unified AuthZ adapter (authz-adapter.ts)", () => {
-  it("oracle: ALL_CANONICAL_SCOPES has exact 43-scope parity with MCPX_CANONICAL_SCOPES", () => {
-    expect(ALL_CANONICAL_SCOPES.length).toBe(43);
+  it("oracle: ALL_CANONICAL_SCOPES has exact 49-scope parity with MCPX_CANONICAL_SCOPES", () => {
+    expect(ALL_CANONICAL_SCOPES.length).toBe(49);
     expect([...ALL_CANONICAL_SCOPES]).toEqual([...MCPX_CANONICAL_SCOPES]);
     expect(ALL_CANONICAL_SCOPES).toBe(MCPX_CANONICAL_SCOPES);
   });

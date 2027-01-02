@@ -145,12 +145,12 @@ definition on main at `a98910fab3ec810b144b3afb5bcfe33d104f121c`, immediately
 before issue #29671 was filed (2026-12-24). This avoids counting subsequent
 consumers as part of that denominator:
 
-| Shared command layer | Original apps |
-| --- | --- |
-| WorkspaceLine (2) | Aquarium Stocking, Case Slug Convert |
+| Shared command layer   | Original apps                                                                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WorkspaceLine (2)      | Aquarium Stocking, Case Slug Convert                                                                                                                                   |
 | WorkspaceCommands (11) | Fence Post Calc, Floor Pack, Frame Mitre Calc, Paint Plan, Print Fit, Rain Harvest Calc, Shift Hours, Stair Stringer, Text Counter, Tile Grout Calc, Tyre Size Compare |
-| WorkspaceModes (8) | EV Charging Planner, Laundry Symbols, Power Cost, Race Pace Splits, Rent Affordability, Solar Tilt Planner, Sourdough Hydration, UPS Runtime |
-| Held (1) | Compost Ratio (#31311); remains independently owned, not migrated by this tranche |
+| WorkspaceModes (8)     | EV Charging Planner, Laundry Symbols, Power Cost, Race Pace Splits, Rent Affordability, Solar Tilt Planner, Sourdough Hydration, UPS Runtime                           |
+| Held (1)               | Compost Ratio (#31311); remains independently owned, not migrated by this tranche                                                                                      |
 
 The scoped wrappers retain domain-specific messages and challenge controls.
 The automated witness tests the shared kit and all original migrated cores,

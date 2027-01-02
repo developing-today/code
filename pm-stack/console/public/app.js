@@ -731,6 +731,63 @@ export function commandOutcomeSaid(command) {
   return "Done";
 }
 
+/** One opened event, in sections: who the caller said it was, what
+ * it asked, what came back, and what was hidden or cut to keep the
+ * record small. Each section is a plain-words line plus the record
+ * itself as pretty JSON. Events recorded before these details were
+ * kept say so instead of showing empty sections. */
+export function commandDetailSections(command) {
+  const c = command && typeof command === "object" ? command : {};
+  const meta = c.meta && typeof c.meta === "object" ? c.meta : null;
+  const pretty = (value) => JSON.stringify(value ?? null, null, 2);
+  const client = meta?.client && typeof meta.client === "object" ? meta.client : {};
+  return [
+    {
+      title: "Client claims",
+      body: meta
+        ? `Who the caller said it was, and what it was allowed to ask for.\n${pretty({
+            requestId: meta.requestId ?? c.requestId ?? null,
+            authMethod: client.authMethod ?? null,
+            clientId: client.clientId ?? null,
+            seat: client.seat ?? null,
+            agentId: client.agentId ?? null,
+            scopes: Array.isArray(client.scopes) ? client.scopes : [],
+            resource: client.resource ?? null,
+          })}`
+        : "This event was recorded before client details were kept, so there are no client claims for it.",
+    },
+    {
+      title: "Parameters",
+      body:
+        c.params == null
+          ? "No parameters were recorded for this event."
+          : `What the command carried. Anything secret-named was hidden before it was kept.\n${pretty(c.params)}`,
+    },
+    {
+      title: "Response",
+      body: meta?.responseRecorded || c.response != null
+        ? `What came back. Anything secret-named was hidden before it was kept.\n${pretty(c.response ?? null)}`
+        : meta
+          ? "No response was recorded for this event."
+          : "This event was recorded before responses were kept, so there is no response for it.",
+    },
+    {
+      title: "Redaction & trim meta",
+      body: meta
+        ? `What was hidden or cut to keep this record small, and how large each part was. Ranges are the parts left out; originalLength is the size before the cut.\n${pretty({
+            redaction: {
+              params: meta.redaction?.params ?? {},
+              response: meta.redaction?.response ?? {},
+            },
+            paramsBytes: meta.paramsBytes ?? c.paramsBytes ?? 0,
+            responseBytes: meta.responseBytes ?? c.responseBytes ?? 0,
+            responseRecorded: meta.responseRecorded === true,
+          })}`
+        : "This event was recorded before redaction and trim details were kept, so there is nothing to show here.",
+    },
+  ];
+}
+
 let liveFeedTimer = null;
 
 /** The default view: every command coming into MCP, newest first,
@@ -748,22 +805,26 @@ async function viewLive() {
     list.replaceChildren(
       ...commands.map((command) => {
         const detail = h("div", { class: "meta", hidden: true });
+        // Reading or copying the opened record should not fold it away.
+        detail.addEventListener("click", (event) => event.stopPropagation());
         let loaded = false;
         const toggle = async () => {
           detail.hidden = !detail.hidden;
           if (detail.hidden || loaded || !command.seq) return;
           loaded = true;
-          detail.textContent = "Loading parameters…";
+          detail.textContent = "Loading details…";
           try {
             const res = await fetch(`/api/mcp/commands/${command.seq}`, { headers: { accept: "application/json" }, cache: "no-store" });
             const data = await res.json();
             const c = data.command || {};
             detail.replaceChildren(
-              h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
-              h("pre", {},
-                c.params == null ? "No parameters were recorded for this event." : JSON.stringify(c.params, null, 2)),
+              h("p", {}, [c.who, c.method, c.tool, `status ${c.status}`, c.outcome, `${c.latencyMs} ms`, c.requestId != null ? `request ${c.requestId}` : "", c.at ? new Date(c.at).toLocaleString() : ""].filter(Boolean).join(" · ")),
+              ...commandDetailSections(c).flatMap((section) => [
+                h("h4", {}, section.title),
+                h("pre", {}, section.body),
+              ]),
             );
-          } catch { detail.textContent = "Parameters could not be read just now."; loaded = false; }
+          } catch { detail.textContent = "Details could not be read just now."; loaded = false; }
         };
         const el = card(
           h(
@@ -791,7 +852,7 @@ async function viewLive() {
           detail,
         );
         el.style.cursor = "pointer";
-        el.title = "Show parameters";
+        el.title = "Show details";
         el.addEventListener("click", toggle);
         return el;
       }),

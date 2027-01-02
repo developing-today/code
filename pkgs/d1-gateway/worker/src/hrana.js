@@ -13,6 +13,12 @@
 //   that keeps TEMP tables across requests does not work here.
 // - Bare COMMIT/ROLLBACK/SAVEPOINT/RELEASE outside a BEGIN group are
 //   no-ops (each D1 statement already commits on its own).
+//
+// Allowlisted scan-shaped polling reads are coalesced/cached for a
+// few seconds (see read-cache.js, #36376); every other statement
+// runs exactly as sent.
+
+import { cachedRead, ddlAlreadyRun, markDdlRun } from "./read-cache.js";
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
@@ -246,7 +252,24 @@ function fromD1Result(sql, r) {
   };
 }
 
-export async function execOne(db, sql, args) {
+export async function execOne(db, sql, args, cacheCtx = null) {
+  if (returnsRows(sql) && !isWrite(sql)) {
+    // Read-only statements may serve from the allowlist cache
+    // (read-cache.js); cachedRead itself bypasses anything not
+    // allowlisted, and writes never reach this branch.
+    return cachedRead(cacheCtx?.dbName, sql, args, async () => {
+      const raw = await prepare(db, sql, args).raw({ columnNames: true });
+      const [names = [], ...rows] = raw ?? [];
+      return {
+        cols: names.map((name) => ({ name, decltype: null })),
+        rows: rows.map((row) => row.map(jsToHrana)),
+        affected_row_count: 0,
+        last_insert_rowid: null,
+        rows_read: 0,
+        rows_written: 0,
+      };
+    });
+  }
   if (returnsRows(sql)) {
     const raw = await prepare(db, sql, args).raw({ columnNames: true });
     const [names = [], ...rows] = raw ?? [];
@@ -259,7 +282,14 @@ export async function execOne(db, sql, args) {
       rows_written: 0,
     };
   }
-  return fromD1Result(sql, await prepare(db, sql, args).run());
+  // Schema-ensure DDL memo (read-cache.js, #37270): a repeated
+  // CREATE ... IF NOT EXISTS in this isolate within the TTL is a
+  // no-op answer instead of a D1 execution. Only recorded after a
+  // successful run, so failures are never memoized.
+  if (ddlAlreadyRun(cacheCtx?.dbName, sql)) return emptyResult();
+  const result = fromD1Result(sql, await prepare(db, sql, args).run());
+  markDdlRun(cacheCtx?.dbName, sql);
+  return result;
 }
 
 async function execAtomic(db, items) {
@@ -288,7 +318,7 @@ function evalCond(cond, results, errors) {
   }
 }
 
-export async function execBatch(db, batch, store) {
+export async function execBatch(db, batch, store, cacheCtx = null) {
   const steps = batch?.steps ?? [];
   const n = steps.length;
   const results = new Array(n).fill(null);
@@ -329,7 +359,7 @@ export async function execBatch(db, batch, store) {
         continue;
       }
       try {
-        results[i] = await execOne(db, sqls[i], stmtArgs(steps[i].stmt));
+        results[i] = await execOne(db, sqls[i], stmtArgs(steps[i].stmt), cacheCtx);
       } catch (e) {
         errors[i] = errorBody(e);
       }
@@ -394,7 +424,7 @@ function err(e) {
 }
 
 // Answer one pipeline request body ({baton, requests}).
-export async function pipeline(db, body, log = () => {}) {
+export async function pipeline(db, body, log = () => {}, cacheCtx = null) {
   const reqs = Array.isArray(body?.requests) ? body.requests : [];
   const results = [];
   const store = new Map();
@@ -465,14 +495,14 @@ export async function pipeline(db, body, log = () => {}) {
           results.push(ok({ type: "execute", result: emptyResult() }));
         } else {
           try {
-            results.push(ok({ type: "execute", result: await execOne(db, sql, stmtArgs(r.stmt)) }));
+            results.push(ok({ type: "execute", result: await execOne(db, sql, stmtArgs(r.stmt), cacheCtx) }));
           } catch (e) {
             log("execute", e, [sql]);
             results.push(err(e));
           }
         }
       } else if (r?.type === "batch") {
-        results.push(ok({ type: "batch", result: await execBatch(db, r.batch, store) }));
+        results.push(ok({ type: "batch", result: await execBatch(db, r.batch, store, cacheCtx) }));
       } else if (r?.type === "close") {
         results.push(ok({ type: "close" }));
       } else if (r?.type === "sequence") {

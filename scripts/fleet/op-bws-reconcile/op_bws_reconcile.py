@@ -557,7 +557,7 @@ def reconcile(args):
 
 
 def main(argv=None, store=None):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument(
         "--apply", action="store_true", help="perform BWS->OP copies + metadata stamps"
     )

@@ -1,0 +1,23 @@
+[app]
+id = "workspace-pages"
+name = "Workspace Pages"
+version = "0.1.0"
+description = "Workspace and structured database pages with typed blocks, filters/rollups, idempotent markdown import, and composable id-layout."
+primary_genre = "productivity"
+genres = ["productivity", "collaboration"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/workspace-pages"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/workspace-pages-web.wasm"
+purity = "impure"
+permissions = ["notes", "graph.get", "graph.query", "layout.self", "hints.suggest", "activity.recent", "search.atlas"]

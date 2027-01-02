@@ -131,3 +131,19 @@ test("oracle: cache lifetime follows one storage and never replaces per-actor ch
   assert.deepEqual((await get(first,alice)).namespaces,[alice.id]);
   assert.equal((await storeResponse(new Request(href), first, null)).status,403);
 });
+
+test("oracle: per-user usage tracking & recordGuestPlay immediately invalidate shared catalog cache", t => {
+  const { catalog, write, compare } = fixture(t);
+  write(alice, { op: "ping", id: "a", shard: 1 }, 1000);
+  write(alice, { op: "ping", id: "a", shard: 1 }, 61000);
+  const usage = catalog.getUserUsage(alice.id);
+  assert.equal(usage.usageMs, 60000);
+  assert.equal(usage.totalOpens, 1);
+  assert.equal(usage.topApps[0].id, "a");
+  assert.equal(compare(guest, 61000).listings[0].playMs, 60000);
+  assert.equal(compare(guest, 61000).listings[0].playMinutes, 1);
+  catalog.recordGuestPlay("a", 60000);
+  assert.equal(compare(guest, 61001).listings[0].playMs, 120000);
+  assert.equal(compare(guest, 61001).listings[0].playMinutes, 2);
+});
+

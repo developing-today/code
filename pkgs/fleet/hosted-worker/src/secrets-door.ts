@@ -170,6 +170,33 @@ export interface KvNamespaceLike {
   }>;
 }
 
+/** In-isolate positive cache for KvSecretsStore (#37270 census C).
+ * The store is constructed per request (worker.ts buildDeps), so the
+ * cache is module-level to survive across requests in one isolate.
+ * KV bills every get() — cacheTtl only changes edge-cache latency,
+ * not the billed read count — so skipping the get is the only way
+ * to cut reads. Measured 2027-01-02: ~1 secrets KV read per
+ * fleet-hosted request (2,143 reads in the 13:00Z hour against
+ * 2,191 Worker requests) even after the sync hash-manifest fix;
+ * lookups, not sync, are the residual. 60s matches KV's own
+ * eventual-consistency window, so a rotation is never staler than
+ * KV already allows; put/delete through this isolate update/evict
+ * immediately. Negatives are never cached: a just-synced name must
+ * resolve on the next lookup. */
+export const SECRETS_CACHE_TTL_MS = 60_000;
+const SECRETS_CACHE_MAX = 1_024;
+const secretsCache = new Map<string, { value: string; expiresAt: number }>();
+
+function cacheSecret(name: string, value: string): void {
+  secretsCache.delete(name);
+  secretsCache.set(name, { value, expiresAt: Date.now() + SECRETS_CACHE_TTL_MS });
+  while (secretsCache.size > SECRETS_CACHE_MAX) {
+    const oldest = secretsCache.keys().next().value;
+    if (oldest === undefined) break;
+    secretsCache.delete(oldest);
+  }
+}
+
 /** The Cloudflare-side store: one KV entry per secret name in the
  * SECRETS_KV namespace. The namespace is dedicated to this door,
  * so the entry key is the name itself. */
@@ -177,16 +204,25 @@ export class KvSecretsStore implements SecretsStore {
   constructor(private readonly kv: KvNamespaceLike) {}
 
   async get(name: string): Promise<string | null> {
-    return this.kv.get(name);
+    const hit = secretsCache.get(name);
+    if (hit && hit.expiresAt > Date.now()) return hit.value;
+    if (hit) secretsCache.delete(name);
+    const value = await this.kv.get(name);
+    if (value !== null) cacheSecret(name, value);
+    return value;
   }
 
   async put(name: string, value: string): Promise<void> {
     await this.kv.put(name, value);
+    cacheSecret(name, value);
   }
 
   async delete(name: string): Promise<boolean> {
-    const existing = await this.kv.get(name);
-    if (existing === null) return false;
+    const cached = secretsCache.delete(name);
+    if (!cached) {
+      const existing = await this.kv.get(name);
+      if (existing === null) return false;
+    }
     await this.kv.delete(name);
     return true;
   }
@@ -389,11 +425,37 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
   },
   { workflow: "bws-freshness.yml", events: ["workflow_dispatch", "schedule"], names: [BWS_ACCESS_TOKEN_NAME] },
   {
-    // #37138: hosted Atlas enrichment batch. Reads the Atlas Turso
-    // write token and the Workers AI inference token over OIDC.
+    // #37138 classify scheduling lane: hosted Atlas classification
+    // batch. Reads the per-shard Turso tokens (the monolith
+    // turso.atlas-rw-token is retired) and the Workers AI-capable
+    // Cloudflare token over OIDC (cloudflare.api-token-ai-inference
+    // is revoked/absent, verified by the summaries lane 2027-01-02).
     workflow: "atlas-enrichment.yml",
     events: ["workflow_dispatch", "schedule"],
-    names: ["turso.atlas-rw-token", "cloudflare.api-token-ai-inference"],
+    names: [
+      "turso.atlas-core-internal-fleet-repos-01-token",
+      "turso.atlas-core-internal-fleet-repos-02-token",
+      "turso.atlas-core-internal-fleet-repos-03-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
+    // #35226/#37138: hosted Atlas ingestion publish (shard-landing
+    // writer + GitHub estate leg). Reads only the Atlas Turso write
+    // token over OIDC; GitHub reads use the Actions token.
+    workflow: "atlas-ingestion.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.platform-api-token-atlas-search"],
+  },
+  {
+    // #37138 lane 5/8 / #37288: hosted Snowflake 768d backfill
+    // (local ONNX in-process, $0, no model token). Reads only the
+    // Atlas Turso platform token over OIDC -- same grant shape as
+    // atlas-ingestion.yml; per-shard write tokens are minted from it.
+    workflow: "atlas-embeddings.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.platform-api-token-atlas-search"],
   },
   {
     // #37138 summaries lane: hosted Atlas record summaries. Reads
@@ -405,7 +467,39 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     names: [
       "turso.atlas-core-internal-content-token",
       "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
     ],
+  },
+  {
+    // #37138 tagging-loop scheduling lane: hosted Atlas topic/tag
+    // stamps. Reads the internal-content Turso token, the Workers
+    // AI-capable Cloudflare token (direct Clef-flash via cf CLI),
+    // and the AI-router token when vaulted (batch submit/retrieve
+    // pooling; absent = direct transport, workflow tolerates null).
+    workflow: "atlas-tagging.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [
+      "turso.atlas-core-internal-content-token",
+      "cloudflare.api-token-web-search",
+      "cloudflare.ai-router-token-enrichment",
+    ],
+  },
+  {
+    // #37138 dedup lane: hosted Atlas dedup loop. Deterministic,
+    // no model; reads only the internal-content Turso token over
+    // OIDC (verified live 2027-01-02 via the summaries lane).
+    workflow: "atlas-dedup.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
+  },
+  {
+    // #37138 entity lane: hosted Atlas entity extraction/linking.
+    // Deterministic ($0, no model token); reads only the
+    // internal-content Turso token over OIDC (verified live
+    // 2027-01-02 via the summaries lane grant).
+    workflow: "atlas-entity-linking.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: ["turso.atlas-core-internal-content-token"],
   },
   {
     // #36355: the recurring Bitwarden -> door sync. Reads the BWS
@@ -458,6 +552,7 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
       "turso.fleet-queue-rw-token",
       "turso.atlas-rw-token",
       "mcpx.id-key-vault-kek",
+      "cloudflare.ai-router-token",
     ],
   },
   {
@@ -903,15 +998,37 @@ export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext
     current.add(entry.name);
   }
   let previous: string[] = [];
+  // Manifest v2 carries a SHA-256 per managed name (#37270): the
+  // recurring full-set sync used to KV-get every entry to spot
+  // changes (~180k KV reads/7d on fleet-hosted-secrets). A hash
+  // match against the manifest is the unchanged proof; only names
+  // the manifest cannot vouch for (new, changed, or a legacy v1
+  // names-only manifest) fall back to a per-entry get. Managed
+  // names are owned by this sync — a value rewritten through
+  // another route under a managed name is restored only when its
+  // vault value next changes.
+  let previousHashes: Record<string, string> = {};
   const rawManifest = await store.get(MANAGED_MANIFEST_KEY);
   if (rawManifest) {
     try {
       const parsed: unknown = JSON.parse(rawManifest);
       if (Array.isArray(parsed)) {
         previous = parsed.filter((n): n is string => typeof n === "string" && SECRET_NAME_RE.test(n));
+      } else if (parsed && typeof parsed === "object") {
+        const names = (parsed as { names?: unknown }).names;
+        if (Array.isArray(names)) {
+          previous = names.filter((n): n is string => typeof n === "string" && SECRET_NAME_RE.test(n));
+        }
+        const hashes = (parsed as { hashes?: unknown }).hashes;
+        if (hashes && typeof hashes === "object") {
+          for (const [name, hash] of Object.entries(hashes as Record<string, unknown>)) {
+            if (SECRET_NAME_RE.test(name) && typeof hash === "string") previousHashes[name] = hash;
+          }
+        }
       }
     } catch {
       previous = [];
+      previousHashes = {};
     }
   }
   const deletes = previous.filter((n) => !current.has(n) && !MANAGED_DELETE_PROTECTED.has(n));
@@ -927,7 +1044,15 @@ export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext
   }
   const written: string[] = [];
   let unchanged = 0;
+  const hashes: Record<string, string> = {};
   for (const entry of request.entries) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(entry.value));
+    const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    hashes[entry.name] = hash;
+    if (previousHashes[entry.name] === hash) {
+      unchanged += 1;
+      continue;
+    }
     const existing = await store.get(entry.name);
     if (existing === entry.value) {
       unchanged += 1;
@@ -940,7 +1065,8 @@ export async function handleSecretsSyncManaged(req: Request, _ctx: CallerContext
   for (const name of deletes) {
     if (await store.delete(name)) deleted.push(name);
   }
-  await store.put(MANAGED_MANIFEST_KEY, JSON.stringify([...current].sort()));
+  const manifest = JSON.stringify({ v: 2, names: [...current].sort(), hashes });
+  if (manifest !== rawManifest) await store.put(MANAGED_MANIFEST_KEY, manifest);
   return json({
     route: SECRETS_ROUTE_NAME,
     written,

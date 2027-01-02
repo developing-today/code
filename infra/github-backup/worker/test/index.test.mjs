@@ -99,6 +99,39 @@ test("GET /queue reads a full page in bulk chunks of at most 100 keys", async ()
   assert.deepEqual(chunkSizes, [100, 100, 50]);
 });
 
+test("GET /queue serves metadata events with zero KV reads (#37270)", async () => {
+  // Oracle: get() must not be called for keys whose list entry
+  // carries metadata; a legacy key without metadata still resolves
+  // through the bulk-read fallback, in list order.
+  const kv = {
+    async list() {
+      return {
+        keys: [
+          { name: "ev:a", metadata: { id: "a", repo: "owner/a" } },
+          { name: "ev:legacy" },
+          { name: "ev:b", metadata: { id: "b", repo: "owner/b" } },
+        ],
+        cursor: null,
+        list_complete: true,
+      };
+    },
+    async get(names) {
+      assert.deepEqual(names, ["ev:legacy"]);
+      return new Map([["ev:legacy", JSON.stringify({ id: "legacy", repo: "owner/legacy" })]]);
+    },
+  };
+  const env = { GHB_EVENTS: kv, DRAIN_BEARER: "test-bearer" };
+  const response = await worker.fetch(
+    new Request("https://worker.test/queue", {
+      headers: { Authorization: "Bearer " + "test-bearer" },
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.events.map((e) => e.id), ["a", "legacy", "b"]);
+});
+
 test("GET /queue still requires the bearer token", async () => {
   let listed = false;
   const response = await worker.fetch(

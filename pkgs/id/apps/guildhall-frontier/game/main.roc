@@ -3,4 +3,5 @@ package [Game] {
     rpg: "../../../packages/id-rpg-core/package.roc",
     econ: "../../../packages/id-economy/package.roc",
     social: "../../../packages/id-social/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }

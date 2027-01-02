@@ -44,6 +44,32 @@ summary {
   text-decoration: none;
   font-weight: 600;
 }
+.replay-filter-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #416888;
+  border-radius: 0.55rem;
+  background: #13283a;
+  color: #dbeefa;
+}
+.replay-filter-banner[hidden] {
+  display: none;
+}
+html[data-replay-overlay="1"] main {
+  max-width: 100%;
+  padding: 0.65rem 0.85rem;
+}
+html[data-replay-overlay="1"] .skip-link,
+html[data-replay-overlay="1"] #routes {
+  display: none;
+}
+html[data-replay-overlay="1"] h1 {
+  font-size: 1.35rem;
+  margin-top: 0.35rem;
+}
 button,
 summary,
 label,

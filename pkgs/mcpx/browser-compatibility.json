@@ -1,0 +1,62 @@
+{
+  "schema": "mcpx-browser-compatibility/v1",
+  "issue": 37281,
+  "evidenceDate": "2027-01-02",
+  "kind": "static-source-inventory",
+  "runtimeAvailability": "not-observed",
+  "authorization": "not-granted-by-catalog",
+  "families": [
+    {
+      "family": "chromium",
+      "browsers": ["Chromium", "Helium"],
+      "protocols": ["cdp"],
+      "evidence": ["declared", "isolated-fixture"],
+      "hostedVerification": "unverified",
+      "sourcePaths": [
+        "nixos/environment/default.nix",
+        "pkgs/mcpx/real-browser-servers.nix",
+        "pkgs/mcpx/internal/e2e/real_playwright_test.go"
+      ]
+    },
+    {
+      "family": "chromium-derived",
+      "browsers": ["Chrome", "Brave", "Edge"],
+      "protocols": ["cdp"],
+      "evidence": ["vendor-compatibility"],
+      "hostedVerification": "unverified",
+      "sourcePaths": ["nixos/environment/default.nix"]
+    },
+    {
+      "family": "gecko",
+      "browsers": ["Firefox", "Zen"],
+      "protocols": ["webdriver-bidi"],
+      "evidence": ["declared"],
+      "hostedVerification": "unverified",
+      "sourcePaths": ["nixos/environment/default.nix", "nixos/users/user/default.nix"]
+    },
+    {
+      "family": "webkit",
+      "browsers": ["Safari"],
+      "protocols": ["webdriver", "safari-mcp"],
+      "evidence": ["vendor-compatibility"],
+      "hostedVerification": "unverified",
+      "sourcePaths": []
+    },
+    {
+      "family": "unknown",
+      "browsers": [],
+      "protocols": [],
+      "evidence": ["unsupported-until-tested"],
+      "hostedVerification": "unverified",
+      "sourcePaths": []
+    }
+  ],
+  "isolatedFixture": {
+    "engine": "Chromium",
+    "runUrl": "https://github.com/developing-today/code/actions/runs/53148183112",
+    "sourceRef": "f421d278c4f6b7fa6d9b1e4277453f44477e9ee3",
+    "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+    "selector": "TestRealPlaywright",
+    "qualification": "historical-isolated-fixture-only"
+  }
+}

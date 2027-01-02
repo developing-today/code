@@ -54,15 +54,30 @@ fn variant_tag_field_input_type_and_alert_role_cover_all_variants() {
     }
     assert_eq!(web_table::variant_tag("heading", Some("7")), None);
 
-    assert_eq!(web_table::variant_tag("list", Some("unordered")), Some("ul"));
+    assert_eq!(
+        web_table::variant_tag("list", Some("unordered")),
+        Some("ul")
+    );
     assert_eq!(web_table::variant_tag("list", Some("ordered")), Some("ol"));
-    assert_eq!(web_table::variant_tag("list", Some("description")), Some("dl"));
+    assert_eq!(
+        web_table::variant_tag("list", Some("description")),
+        Some("dl")
+    );
 
     for field_kind in ["text", "password", "number", "date", "checkbox", "file"] {
-        assert_eq!(web_table::variant_tag("field", Some(field_kind)), Some("input"));
-        assert_eq!(web_table::field_input_type(Some(field_kind)), Some(field_kind));
+        assert_eq!(
+            web_table::variant_tag("field", Some(field_kind)),
+            Some("input")
+        );
+        assert_eq!(
+            web_table::field_input_type(Some(field_kind)),
+            Some(field_kind)
+        );
     }
-    assert_eq!(web_table::variant_tag("field", Some("choice")), Some("select"));
+    assert_eq!(
+        web_table::variant_tag("field", Some("choice")),
+        Some("select")
+    );
     assert_eq!(web_table::field_input_type(Some("choice")), None);
     assert_eq!(web_table::field_input_type(None), None);
 

@@ -53,10 +53,10 @@ fn native_platforms_and_control_rows_are_well_formed() {
 #[test]
 fn variant_control_covers_field_preference_and_split_across_all_platforms() {
     for platform in native_table::PLATFORMS {
-        for field_kind in ["text", "password", "number", "date", "file", "checkbox", "choice"] {
-            assert!(
-                native_table::variant_control("field", Some(field_kind), platform).is_some()
-            );
+        for field_kind in [
+            "text", "password", "number", "date", "file", "checkbox", "choice",
+        ] {
+            assert!(native_table::variant_control("field", Some(field_kind), platform).is_some());
         }
         for pref_kind in ["toggle", "choice", "text", "number"] {
             assert!(
@@ -100,16 +100,25 @@ fn spacing_rendering_and_role_rows_respect_platform_default_contract() {
                 Some(format!("space-{n} in pixels (libadwaita spacing scale)"))
             );
         }
-        assert_eq!(native_table::spacing_rendering(property, "space-9", "mac"), None);
+        assert_eq!(
+            native_table::spacing_rendering(property, "space-9", "mac"),
+            None
+        );
     }
-    assert_eq!(native_table::spacing_rendering("tone", "space-1", "mac"), None);
+    assert_eq!(
+        native_table::spacing_rendering("tone", "space-1", "mac"),
+        None
+    );
 
     for platform in native_table::PLATFORMS {
         let manual_defaults = native_table::ROLE_ROWS
             .iter()
             .filter(|row| row.is_platform_default_on(platform))
             .count();
-        assert_eq!(native_table::platform_default_count(platform), manual_defaults);
+        assert_eq!(
+            native_table::platform_default_count(platform),
+            manual_defaults
+        );
     }
 
     let tone_rows: Vec<_> = native_table::roles_for_property("tone").collect();
@@ -158,8 +167,14 @@ fn lower_document_native_preserves_identical_a11y_tree_across_platforms() {
             // #5852 invariant 5: accessibility tree is identical across platforms.
             assert_eq!(art_mac.a11y, art_win.a11y);
             assert_eq!(art_mac.a11y, art_gnome.a11y);
-            assert_eq!(art_mac.control_sequence.len(), art_win.control_sequence.len());
-            assert_eq!(art_mac.control_sequence.len(), art_gnome.control_sequence.len());
+            assert_eq!(
+                art_mac.control_sequence.len(),
+                art_win.control_sequence.len()
+            );
+            assert_eq!(
+                art_mac.control_sequence.len(),
+                art_gnome.control_sequence.len()
+            );
             assert!(rep_mac.element_defaults.is_empty());
         }
     }

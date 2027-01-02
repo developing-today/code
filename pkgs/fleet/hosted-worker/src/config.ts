@@ -304,8 +304,6 @@ export interface HostedEnv {
    * hostConfig (allowAsHost, expectedCapabilities, disallowExtraCapabilities,
    * autoPools). */
   PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
-  AI_ROUTER?: { fetch: typeof fetch };
-  AI_ROUTER_TOKEN?: string;
   /** MCPX Worker service binding (McpxBootstrapEntrypoint). */
   MCPX?: { fetch(request: Request): Promise<Response> };
   /** The secrets door's Cloudflare-side store (#17180): a KV

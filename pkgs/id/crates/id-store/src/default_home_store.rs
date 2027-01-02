@@ -2321,7 +2321,7 @@ mod tests {
             let (sess2, count2) = store
                 .upsert_session(|num| SessionDescriptor {
                     session_id: format!("sess-live-{num}"),
-                    app_id: "obsidian".to_owned(),
+                    app_id: "vault".to_owned(),
                     slot_id: Some(format!("slot-{num}")),
                     page_id: "workspace".to_owned(),
                     status: SessionStatus::Background,

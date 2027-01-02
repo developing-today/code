@@ -70,9 +70,12 @@ async function isAuthorizedMcpCaller(request: Request, env: Env): Promise<boolea
   if (!authorization?.startsWith("Bearer ")) return false;
   const token = authorization.slice("Bearer ".length).trim();
   if (!token) return false;
-  if (await isValidAccessToken(env, token)) return true;
+  // Machine bearer first (#37270): it needs no KV read, and
+  // checking it after the OAuth lookup billed a KV miss for
+  // every machine-client request.
   const machineBearer = (env.MACHINE_BEARER ?? "").trim();
-  return machineBearer.length > 0 && timingSafeEqual(token, machineBearer);
+  if (machineBearer.length > 0 && timingSafeEqual(token, machineBearer)) return true;
+  return isValidAccessToken(env, token);
 }
 
 export default {

@@ -11,7 +11,7 @@ use proptest::prelude::*;
 fn app_strategy() -> impl Strategy<Value = FlagshipApp> {
     prop_oneof![
         Just(FlagshipApp::Checklist),
-        Just(FlagshipApp::Obsidian),
+        Just(FlagshipApp::Vault),
         Just(FlagshipApp::Notebook),
         Just(FlagshipApp::Bookmarks),
     ]
@@ -60,7 +60,7 @@ proptest! {
         suffix in "[a-z]{3,8}",
     ) {
         let wrong_prefix = match app {
-            FlagshipApp::Checklist => FlagshipApp::Obsidian.prefix(),
+            FlagshipApp::Checklist => FlagshipApp::Vault.prefix(),
             _ => FlagshipApp::Checklist.prefix(),
         };
         let wrong_ns = format!("{wrong_prefix}{suffix}\ttitle\t\"ok\"");

@@ -160,7 +160,7 @@ export const arcade = {
       tiles: rows.length && { rows, marks, look: blob },
       shown: rows.length ? undefined : text,
       notes: [message(text), next.length ? `Next: ${next.join(" over ")}` : "", `Best chain ${r.max_chain}`].filter(Boolean),
-      groups: [!over && pad(["w", "a", "s", "d"], { repeat: 170, mid: key("Drop", "drop", { tone: "primary" }) }),
+      groups: [!over && pad(["w", "a", "s", "d"], { stick: "4way", repeat: 170, mid: key("Drop", "drop", { tone: "primary" }) }),
         keys(key("Turn left", "q", { off: over }), key("Hint", "hint", { off: over }), over && r.mode === "stage" && r.stage < 5 && key("Next stage", `stage ${r.stage + 1}`, { tone: "primary" }), key("Start over", "reset")),
         choices("Stage", ["1", "2", "3", "4", "5"], n => `stage ${n}`, r.mode === "stage" ? String(r.stage) : ""), choices("Mode", ["stage", "endless", "fever"], name => `mode ${name}`, r.mode)].filter(Boolean),
       guide: "Four touching blobs of one colour pop, and what falls can pop again. ▲ turns the pair.",
@@ -168,6 +168,12 @@ export const arcade = {
   },
   "tetromino-well"({ r, text }) {
     const rows = rowsOf(text, /^ ?\d+\|([^|]{10})\|/), over = r.topped_out || r.phase !== "in_progress";
+    // Match the ordinary hold deck's horizontal DAS/ARR. Rotation and
+    // hard drop are one command per press, not repeated cursor travel.
+    const directions = pad(["q", "a", "drop", "d"], { stick: "2way-x", repeat: 160, mid: key("↺", "z", { name: "Turn the other way" }) });
+    directions.items = directions.items.map(item => ["a", "d"].includes(item.do)
+      ? { ...item, repeat: 160, repeatStart: 210 }
+      : { ...item, repeat: 0 });
     return {
       arcade: true,
       status: `${over ? "Game over · " : ""}${plural(r.score, "point")} · ${plural(r.lines, "line")}`,
@@ -175,7 +181,8 @@ export const arcade = {
       shown: rows.length ? undefined : text,
       notes: [`Now ${r.current_piece}, then ${r.next_three.join(", ")}`],
       groups: [over ? keys(again("Try again", "retry"), key("Start over", "reset"))
-        : pad(["q", "a", "drop", "d"], { repeat: 130, mid: key("↺", "z", { name: "Turn the other way" }) }), !over && keys(key("Restart", "retry"))].filter(Boolean),
+        : r.paused ? keys(key("Resume", "resume")) : directions,
+        !over && !r.paused && keys(key("Pause", "pause"), key("Restart", "retry"))].filter(Boolean),
       guide: "▲ turns the piece, ▼ drops it. Fill whole rows to clear them.",
     };
   },
@@ -202,7 +209,7 @@ export const arcade = {
           do: mech ? `select ${mech.n}` : reach ? `move ${x} ${y}` : undefined, name: `${mech ? mech.name : token || "empty"} at ${x}, ${y}` };
       })) },
       notes: [...squad.map(m => `${m.n} ${m.name}: health ${m.hp}, moves ${m.mv}, hits for ${m.dmg}, ${m.state}`), find(text, /^Notice: (.+)$/m)],
-      groups: [!over && pad(ways.map(([way]) => `${aim} ${way}`), { mid: key(title(aim), { aim: aim === "fire" ? "push" : "fire" }, { tone: "primary", sub: aim === "fire" ? "or push" : "or fire", name: `Arrows ${aim}. Tap to change.` }) }),
+      groups: [!over && pad(ways.map(([way]) => `${aim} ${way}`), { stick: "4way", mid: key(title(aim), { aim: aim === "fire" ? "push" : "fire" }, { tone: "primary", sub: aim === "fire" ? "or push" : "or fire", name: `Arrows ${aim}. Tap to change.` }) }),
         keys(!over && key("End turn", "end", { tone: "primary" }), !over && key("Hold", "wait"), !over && key("Seal valve", "seal"), !over && key("Undo turn", "undo"), !over && key("Show a route", "route"),
           over && r.phase === "won" && key("Next sector", "next", { tone: "primary" }), key("New run", "retry", { tone: over && r.phase !== "won" ? "primary" : "" })),
         shards > 0 && choices(`Upgrades · ${plural(shards, "shard")}`, ["armor", "boost", "railgun", "capacitor"], name => `unlock ${name}`)].filter(Boolean),
@@ -437,6 +444,395 @@ export const arcade = {
       notes: [text.split("\n")[2]],
       groups: [keys(key("Switch polarity", "p", { off: done }), key("Go one step", "step", { off: done, tone: "primary" }), key("Undo", "u"), key("Start over", "r", { tone: done ? "primary" : "" }))],
       guide: "The cart runs on magnets. Switch its polarity before the fork at step 2 to be pulled onto the bonus route.",
+    };
+  },
+  "sky-courier"({ r, text }) {
+    const ports = ["Fern", "Ember", "Halo"], goods = ["Food", "Ore", "Prism"];
+    const outcome = r.app_result?.outcome ?? (r.won ? "delivered" : "in_progress");
+    const over = outcome !== "in_progress";
+    const portName = ports[r.port] ?? `Port ${r.port ?? 0}`;
+    const held = Array.isArray(r.cargo) ? r.cargo.reduce((a, b) => a + b, 0) : 0;
+    const delivered = Array.isArray(r.delivered) ? r.delivered.reduce((a, b) => a + b, 0) : 0;
+    const required = Array.isArray(r.required) ? r.required.reduce((a, b) => a + b, 0) : 0;
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "delivered" ? "Voyage complete!" : "Voyage lost"} · Grade ${r.grade ?? "-"} · ${r.credits ?? 0} cr`
+        : `${portName} · Voyage ${r.voyage ?? 1} · ${r.flights ?? 0} flights · ${r.credits ?? 0}/${r.goal ?? 0} cr`,
+      shown: text.split("\nButtons:")[0],
+      notes: [`Cargo ${held}/${r.capacity ?? 4} · Delivered ${delivered}/${required} · Hints ${r.hints ?? 0}`],
+      groups: [
+        !over && group("Buy cargo", goods.map((g, i) => key(g, `buy ${g.toLowerCase()}`, { sub: Array.isArray(r.prices) ? `${r.prices[i]} cr` : undefined })), "row"),
+        !over && group("Sell cargo", goods.map((g, i) => key(g, `sell ${g.toLowerCase()}`, { off: Array.isArray(r.cargo) && !r.cargo[i] })), "row"),
+        !over && group("Fly to", ports.map((p, i) => key(p, `fly ${p.toLowerCase()}`, { off: i === r.port })), "row"),
+        !over && r.flights === 0 && group("Companion", ["First", "Second", "Third"].map((name, i) => key(name, `pet ${i}`, { on: i === r.pet })), "row"),
+        keys(
+          !over && key("Hint", "hint"),
+          over && key("Next voyage", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Buy low at each port's export price, fly to the contract buyer, and sell to hit the credit goal before flights run out.",
+    };
+  },
+  "drift-salvage"({ r, text }) {
+    const outcome = r.app_result?.outcome ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Docked!" : "Lost in drift"} · Grade ${r.grade ?? "-"} · ${r.cargo ?? 0}/4 crates`
+        : `Sector ${r.sector ?? 1} · Crates ${r.cargo ?? 0}/4 · Fuel ${r.fuel ?? 0} · Ticks ${r.ticks ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["w", "a", "s", "d"], { stick: "4way", stickRelease: true, mid: key("Stop", "x", { tone: "primary" }) }),
+        keys(
+          !over && key("Coast", "coast"),
+          !over && key("Tick", "tick"),
+          !over && key("Hint", "hint"),
+          outcome === "won" && key("Next sector", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Thrust with W/A/S/D to collect all 4 crates (*), then return to dock (H) and Stop (X). Watch fuel and rock paths (+).",
+    };
+  },
+  "chomper-maze"({ r, text }) {
+    const phase = r.phase ?? "in_progress";
+    const over = phase === "won" || phase === "lost";
+    const clear = phase === "stage_clear";
+    return {
+      arcade: true,
+      status: over
+        ? `${phase === "won" ? "You won!" : "Game over"} · ${r.score ?? 0} pts · Grade ${r.grade ?? "-"}`
+        : `Stage ${r.stage ?? 1}/${r.stage_count ?? 5} · ${r.pellets_left ?? 0} pellets · ${r.lives ?? 0} lives · ${r.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      notes: [r.stage_name ? `${r.stage_name} · Best ${r.best_score ?? 0}${r.power ? ` · Power ${r.power}` : ""}` : `Best ${r.best_score ?? 0}`],
+      groups: [
+        !over && !clear && pad(["w", "a", "s", "d"], { repeat: 160, stick: "4way", mid: key("Wait", ".") }),
+        keys(
+          clear && key("Next stage", "next", { tone: "primary" }),
+          !over && !clear && key("Hint", "hint"),
+          key("Retry", "retry", { tone: over ? "primary" : "" }),
+          key("Reset", "reset"),
+          key("Trace", "trace"),
+          key("Legend", "legend"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Eat every pellet while dodging ghosts. Power pellets (O) let you catch frightened ghosts (g) for bonus points.",
+    };
+  },
+  "tunnel-digger"({ r, text }) {
+    const phase = r.phase ?? "in_progress";
+    const over = phase === "won" || phase === "lost";
+    return {
+      arcade: true,
+      status: over
+        ? `${phase === "won" ? "Cleared!" : "Game over"} · ${r.score ?? 0} pts`
+        : `Level ${r.level ?? 1} · Lives ${r.lives ?? 0} · Tick ${r.tick ?? 0} · ${r.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["w", "a", "s", "d"], { repeat: 160, stick: "4way", mid: key("Pump", "pump", { tone: "primary" }) }),
+        keys(
+          !over && key("Pump", "pump", { tone: "primary" }),
+          !over && key("Wait", "."),
+          !over && key("Hint", "hint"),
+          !over && key("Undo", "undo"),
+          !over && key("Quit", "quit"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Dig through soil, pump burrowers four times to pop them, or drop apples from above for big bonuses.",
+    };
+  },
+  "bubble-keep"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress" && outcome !== "playing" && outcome !== "active" && outcome !== "paused";
+    const score = r?.score ?? 0;
+    const status = over ? `${outcome === "won" ? "Stage cleared" : "Game over"} · ${plural(score, "point")}` : `Score ${score}${r?.stage ? ` · Stage ${r.stage}` : ""}${r?.lives !== undefined ? ` · ${plural(r.lives, "life", "lives")}` : ""}`;
+    return {
+      arcade: true,
+      status,
+      shown: text,
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { repeat: 140, stick: "4way", mid: key("Bubble", "fire", { tone: "primary" }) }),
+        keys(
+          !over && key("Tick", "tick"),
+          !over && key("Pause", "pause"),
+          !over && key("Hint", "hint"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset", { tone: over ? "primary" : "" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Move left/right, jump with up, trap foes in bubbles with fire, and pop them to clear the stage.",
+    };
+  },
+  burrow({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress" && outcome !== "playing";
+    const score = r?.score ?? 0;
+    const status = over ? `${outcome === "won" ? "Tunnel cleared!" : "Out of air"} · ${plural(score, "point")}` : `Burrow · ${plural(score, "point")}${r?.depth !== undefined ? ` · Depth ${r.depth}` : ""}`;
+    return {
+      arcade: true,
+      status,
+      shown: text,
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { repeat: 150, stick: "4way", mid: key("Pump", "pump", { tone: "primary" }) }),
+        keys(
+          !over && key("Dig", "dig"),
+          !over && key("Wait", "wait"),
+          !over && key("Hint", "hint"),
+          key("Deep", "deep"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Tunnel underground, dig past rock, and pump foes to clear the cavern before your air runs out.",
+    };
+  },
+  "cloud-cobbler"({ r, text }) {
+    const lines = text.split("\n");
+    const buttonsLine = lines.find(line => /^Buttons:\s*/i.test(line)) ?? "";
+    const live = new Set(buttonsLine.replace(/^Buttons:\s*/i, "").trim().split(/\s+/).filter(Boolean).map(tok => tok.toLowerCase()));
+    const can = tok => live.size === 0 || live.has(tok);
+    const score = r?.score ?? 0;
+    const status = r?.stage !== undefined ? `Sky ${r.stage} · ${plural(score, "point")}` : `Cloud Cobbler · ${plural(score, "point")}`;
+    return {
+      arcade: true,
+      status,
+      shown: lines.filter(line => !/^Buttons:\s*/i.test(line)).join("\n"),
+      groups: [
+        group("Move", [
+          can("stitch") && key("Stitch", "stitch", { tone: "primary" }),
+          can("east") && key("East ▶", "east", { tone: "primary" }),
+          can("shift") && key("Shift", "shift"),
+          can("wait") && key("Wait", "wait"),
+        ], "row"),
+        keys(
+          can("hint") && key("Hint", "hint"),
+          can("undo") && key("Undo", "undo"),
+          can("next") && key("Next sky", "next", { tone: "primary" }),
+          can("forfeit") && key("Forfeit", "forfeit"),
+          can("reset") && key("Reset", "reset"),
+        ),
+      ].filter(Boolean),
+      guide: "Stitch bridges across gaps and cross east to the perch before nightfall.",
+    };
+  },
+  orbit({ r, text }) {
+    const lines = text.split("\n");
+    const buttonsLine = lines.find(line => /^Buttons:\s*/i.test(line)) ?? "";
+    const lower = buttonsLine.toLowerCase();
+    const hasRow = buttonsLine.length > 0;
+    const can = tok => !hasRow || lower.includes(`[${tok}]`);
+    const score = r?.score ?? 0;
+    const status = r?.wave !== undefined ? `Wave ${r.wave} · ${plural(score, "point")}` : `Orbit · ${plural(score, "point")}`;
+    return {
+      arcade: true,
+      status,
+      shown: lines.filter(line => !/^Buttons:\s*/i.test(line)).join("\n"),
+      groups: [
+        (can("left") || can("right") || can("fire")) && group("Ship", [
+          can("left") && key("◀ Left", "left", { tone: "arrow", repeat: 140 }),
+          can("fire") && key("Fire", "fire", { tone: "primary", repeat: 180 }),
+          can("right") && key("Right ▶", "right", { tone: "arrow", repeat: 140 }),
+        ], "row"),
+        (can("left fire") || can("right fire")) && group("Strafe fire", [
+          can("left fire") && key("◀ + Fire", "left fire"),
+          can("right fire") && key("Fire + ▶", "right fire"),
+        ], "row"),
+        keys(
+          can("step") && key("Step", "step"),
+          can("hint") && key("Hint", "hint"),
+          can("next") && key("Next wave", "next", { tone: "primary" }),
+          can("reset") && key("Reset", "reset"),
+          can("help") && key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Steer left or right around the orbit and fire to clear incoming waves.",
+    };
+  },
+  chip8({ r, text }) {
+    const running = Boolean(r?.running);
+    const hexPad = ["1", "2", "3", "C", "4", "5", "6", "D", "7", "8", "9", "E", "A", "0", "B", "F"];
+    return {
+      arcade: true,
+      status: `CHIP-8 VM · ${running ? "Running" : "Paused"}${r?.tickrate ? ` · ${r.tickrate} Hz` : ""}`,
+      shown: text,
+      groups: [
+        group("Keypad", hexPad.map(hex => key(hex, `key ${hex.toLowerCase()}`, { name: `Key ${hex}` })), "digits"),
+        keys(
+          running ? key("Pause", "pause", { tone: "primary" }) : key("Run", "run", { tone: "primary" }),
+          key("Step", "step"),
+          key("Frame", "runframe"),
+          key("Tick", "tick"),
+          key("Reset", "reset"),
+        ),
+      ],
+      guide: "Use the 16-key hex keypad or run/step/tick the CHIP-8 VM.",
+    };
+  },
+  "echo-bats"({ r, text }) {
+    const lines = text.split("\n");
+    const playing = r?.app_result?.outcome === "in_progress" || r?.phase === "in_progress";
+    const rows = lines.filter(line => /^\|.*\|$/.test(line)).map(line => line.slice(1, -1));
+    const depth = r?.depth ?? 0;
+    const pulses = r?.pulses ?? 0;
+    const moths = r?.moths ?? 0;
+    const score = r?.score ?? 0;
+    return {
+      arcade: true,
+      status: `Depth ${depth} / 24 · ${pulses} pulse${pulses === 1 ? "" : "s"} · ${moths} moth${moths === 1 ? "" : "s"} · ${score} pts`,
+      tiles: rows.length ? { rows, look: {
+        "#": wall,
+        ":": { fill: "#284060", color: "#9eb8d6" },
+        "*": { icon: "✦", color: "#ffe066" },
+      } } : undefined,
+      shown: rows.length ? undefined : text.split("\nButtons:")[0],
+      groups: [
+        playing && group("Steer", [key("Left", "a"), key("Hold", "s"), key("Right", "d")], "row"),
+        keys(
+          playing && key("Pulse", "x", { tone: "primary" }),
+          playing && key("Tick", "tick"),
+          !playing && key("Next cave", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Fire a short sonar pulse (X) to reveal cave walls and moths, then steer (A/S/D) by fading echoes.",
+    };
+  },
+  "gravity-flip"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Course cleared!" : "Crashed"} · Room ${r?.room ?? 1} · ${r?.score ?? 0} pts`
+        : `Room ${r?.room ?? 1} · Gravity ${r?.gravity ?? "down"} · ${r?.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["flip", "left", "wait", "right"], { stick: "2way-x", repeat: 140, mid: key("Flip", "flip", { tone: "primary" }) }),
+        keys(
+          !over && key("Flip", "flip", { tone: "primary" }),
+          !over && key("Wait", "wait"),
+          key("Rooms", "rooms"),
+          key("Trace", "trace"),
+          key("Reset", "reset", { tone: over ? "primary" : "" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Run left/right and flip gravity to cross spikes and reach the room exit.",
+    };
+  },
+  "hex-pulse"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Cleared!" : "Overloaded"} · ${r?.score ?? 0} pts`
+        : `Wave ${r?.wave ?? 1} · Beat ${r?.beat ?? 0} · ${r?.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["flip", "left", "hold", "right"], { stick: "4way", repeat: 140, mid: key("Pulse", "pulse", { tone: "primary" }) }),
+        keys(
+          !over && key("Pulse", "pulse", { tone: "primary" }),
+          !over && key("Flip", "flip"),
+          !over && key("Hold", "hold"),
+          key("Ghost", "ghost"),
+          key("Reset", "reset", { tone: over ? "primary" : "" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Rotate around the hex ring, hold or flip lanes, and fire a Pulse on beat.",
+    };
+  },
+  "mirror-vault"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Vault unlocked!" : "Beam blocked"} · ${r?.score ?? 0} pts`
+        : `Vault ${r?.stage ?? r?.level ?? 1} · Mirrors ${r?.mirrors ?? 0} · ${r?.score ?? 0} pts`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { stick: "4way", repeat: 150, mid: key("Fire", "fire", { tone: "primary" }) }),
+        keys(
+          !over && key("Mirror /", "slash"),
+          !over && key("Mirror \\", "backslash"),
+          !over && key("Rotate", "rotate"),
+          !over && key("Fire beam", "fire", { tone: "primary" }),
+          over && outcome === "won" && key("Next", "next", { tone: "primary" }),
+          key("Legend", "legend"),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Move the cursor, place / or \\ mirrors (or Rotate), then Fire the beam to hit every target.",
+    };
+  },
+  "signal-circuit"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Circuit verified!" : "Mismatch"} · ${r?.score ?? 0} pts`
+        : `Puzzle ${r?.puzzle ?? r?.stage ?? 1} · Gates ${r?.gates ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && pad(["up", "left", "down", "right"], { stick: "4way", repeat: 150, mid: key("Run", "run", { tone: "primary" }) }),
+        !over && group("Gates", [
+          key("Wire", "wire"), key("NOT", "not"), key("AND", "and"), key("OR", "or"), key("XOR", "xor"),
+          key("Split", "split"), key("Cross", "cross"), key("NAND", "nand"), key("Delay", "delay"),
+        ], "row"),
+        keys(
+          !over && key("Rotate", "rot"),
+          !over && key("Delete", "del"),
+          !over && key("Run", "run", { tone: "primary" }),
+          key("Truth", "truth"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Move the cursor to place wires and logic gates, rotate or delete parts, then Run to test the truth table.",
+    };
+  },
+  "well-plunge"({ r, text }) {
+    const outcome = r?.app_result?.outcome ?? r?.phase ?? "in_progress";
+    const over = outcome !== "in_progress";
+    const inShop = r?.phase === "shop";
+    return {
+      arcade: true,
+      status: over
+        ? `${outcome === "won" ? "Bottom reached!" : "Fell in the well"} · Depth ${r?.depth ?? 0} · ${r?.score ?? 0} pts`
+        : `Depth ${r?.depth ?? 0} · HP ${r?.hp ?? 0} · Ammo ${r?.ammo ?? 0} · Gems ${r?.gems ?? 0}`,
+      shown: text.split("\nButtons:")[0],
+      groups: [
+        !over && !inShop && pad(["jump", "left", "fall", "right"], { stick: "2way-x", repeat: 130, mid: key("Shoot", "shoot", { tone: "primary" }) }),
+        inShop && group("Shop", [
+          key("HP", "buy hp"), key("Ammo", "buy ammo"), key("Shotgun", "buy shotgun"),
+          key("Laser", "buy laser"), key("Magnet", "buy magnet"), key("Leave", "leave", { tone: "primary" }),
+        ], "row"),
+        keys(
+          !over && !inShop && key("Shoot", "shoot", { tone: "primary" }),
+          !over && !inShop && key("Jump", "jump"),
+          !over && !inShop && key("Fall", "fall"),
+          over && key("Next", "next", { tone: "primary" }),
+          key("Reset", "reset"),
+          key("Help", "help"),
+        ),
+      ].filter(Boolean),
+      guide: "Descend the well with Left/Right, Jump or Fall, and Shoot downward to clear foes and slow your drop.",
     };
   },
 };

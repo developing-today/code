@@ -601,8 +601,33 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
 // ---------------------------------------------------------------------------
 // /mcp bearer validation.
 
+// In-isolate positive cache (#37270): desktop-commander-oauth KV
+// reads were ~162k/7d, one per /mcp request. A validated token is
+// remembered by its hash for at most 60s (and never past its own
+// expiry), so revocation/deletion in KV takes effect within a
+// minute in a warm isolate — the same order as KV's own edge-cache
+// propagation. Negative results are never cached.
+const accessTokenCache = new WeakMap<object, Map<string, number>>();
+const ACCESS_TOKEN_CACHE_MS = 60_000;
+
 export async function isValidAccessToken(env: OAuthEnv, token: string): Promise<boolean> {
   if (!token || /[\s\x00-\x1f\x7f]/.test(token)) return false;
-  const record = await env.OAUTH_KV.get<TokenRecord>(`at:${await sha256Hex(token)}`, "json");
-  return record !== null && record.exp > Math.floor(Date.now() / 1000);
+  const key = `at:${await sha256Hex(token)}`;
+  const now = Date.now();
+  let cache = accessTokenCache.get(env.OAUTH_KV);
+  if (!cache) {
+    cache = new Map();
+    accessTokenCache.set(env.OAUTH_KV, cache);
+  }
+  const cachedUntil = cache.get(key);
+  if (cachedUntil !== undefined && cachedUntil > now) return true;
+  const record = await env.OAUTH_KV.get<TokenRecord>(key, "json");
+  const valid = record !== null && record.exp > Math.floor(now / 1000);
+  if (valid) {
+    if (cache.size > 1024) cache.clear();
+    cache.set(key, Math.min(now + ACCESS_TOKEN_CACHE_MS, record.exp * 1000));
+  } else {
+    cache.delete(key);
+  }
+  return valid;
 }

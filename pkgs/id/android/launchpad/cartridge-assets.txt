@@ -1,3 +1,4 @@
+community/presence.mjs
 platforms/adapter-contract.mjs
 platforms/adapters/chip8.mjs
 platforms/adapters/dos.mjs
@@ -215,6 +216,7 @@ platforms/vm-telemetry.mjs
 platforms/vm-watch.mjs
 platforms/wasm-interpreter.mjs
 src/board-specs.mjs
+src/ui-layout-prefs.mjs
 store/icon.svg
 system/controller-pad.mjs
 system/debugger-panel.mjs

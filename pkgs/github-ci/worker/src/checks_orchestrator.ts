@@ -152,7 +152,7 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
 }
 
 export function selectRunner(_repo: string, _requested?: string | null): RunnerProvider {
-  // Drew disabled Blacksmith on 2026-12-28. Normalize all new
+  // Drew reaffirmed Blacksmith is disabled on 2027-01-02 at 07:24 CT. Normalize all new
   // ingress, including explicit legacy Blacksmith requests, to GitHub.
   // Existing Blacksmith ledger records still reconcile and may only
   // fall back to GitHub; no new Blacksmith workflow can be dispatched.

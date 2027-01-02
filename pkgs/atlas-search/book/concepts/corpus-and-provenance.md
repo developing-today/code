@@ -105,6 +105,20 @@ table, so a cursor-driven loop can re-run batches over new data
 constantly without double-recording. Secret-tier text is scored only
 locally and never sent to a hosted model.
 
+That loop is scheduled hosted as `atlas-dedup.yml` (every 6 hours,
+#37138 dedup lane): `scripts/atlas/enrichment/dedup_loop.py` leases
+the oldest unstamped `shareable`/`personal` chunks in
+`atlas-core-internal-content` (30,000 per run plus a 5,000-chunk
+context window so boundary-straddling duplicates are caught), scores
+them deterministically in-process ($0; no GCP/Gemini, no Workers AI,
+no model at all), and writes decisions plus per-chunk scanned stamps
+(`atlas_dedup_state`, run ledger `atlas_dedup_runs`) back into the
+same store. `secret`/`sensitive`/`local-only`/unknown chunks are
+never fetched by the hosted job. Reruns record zero new decisions
+and newly ingested chunks are picked up automatically; full
+cross-corpus candidate generation via a persistent sketch index
+remains the follow-on.
+
 ## The extracts programme: content-addressed sources (#3125)
 
 Issue #3125 — the provenance registry, content-addressed extracts, and

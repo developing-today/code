@@ -378,13 +378,37 @@ export function snapshotRowValues(r: SnapshotRecord): string {
 export function createTursoSnapshotsRemote(getClient: GetClient = getTursoStoreClient): SnapshotsRemote {
   // Scope dashboard caching to the actual connection (never share across
   // stores/tenants), with no stale-on-error or cache on explicit history reads.
-  const dashboards = new WeakMap<SqlClient, { expires: number; read: Promise<SnapshotRecord[]> }>();
+  // The table is append-only, so a dashboard refresh after the first load
+  // re-reads only a trailing overlap window behind the newest ts already
+  // held and merges by snapshot key (#37270: the full scan was ~21k D1
+  // rows read per refresh, 221M rows/day). The 48h overlap absorbs
+  // late-arriving observations stamped before the watermark; anything
+  // older still lands via readAll / a process restart's first load.
+  const OVERLAP_MS = 48 * 60 * 60 * 1000;
+  interface DashboardEntry {
+    expires: number;
+    read: Promise<SnapshotRecord[]>;
+    held: SnapshotRecord[] | null;
+  }
+  const dashboards = new WeakMap<SqlClient, DashboardEntry>();
   const fetchAll = async (db: SqlClient): Promise<SnapshotRecord[]> => {
     const rows = await db.query<Record<string, unknown>>(
       `select snapshot_key, ts, service_id, metric_id, unit, source, value, limit_value, resets_at, observed_by ` +
         `from public.agg_usage_snapshots order by ts asc`,
     );
     return rows.map(snapshotFromRow);
+  };
+  const fetchDashboard = async (db: SqlClient, held: SnapshotRecord[] | null): Promise<SnapshotRecord[]> => {
+    if (!held || held.length === 0) return fetchAll(db);
+    const newest = held.reduce((max, r) => (r.ts > max ? r.ts : max), held[0].ts);
+    const cutoff = new Date(Date.parse(newest) - OVERLAP_MS).toISOString();
+    const rows = await db.query<Record<string, unknown>>(
+      `select snapshot_key, ts, service_id, metric_id, unit, source, value, limit_value, resets_at, observed_by ` +
+        `from public.agg_usage_snapshots where ts >= ${sqlStr(cutoff)}::timestamptz order by ts asc`,
+    );
+    const merged = new Map(held.map((r) => [snapshotKey(r), r]));
+    for (const r of rows.map(snapshotFromRow)) merged.set(snapshotKey(r), r);
+    return [...merged.values()].sort((a, b) => a.ts.localeCompare(b.ts));
   };
   return {
     async readAll(): Promise<SnapshotRecord[]> {
@@ -395,10 +419,16 @@ export function createTursoSnapshotsRemote(getClient: GetClient = getTursoStoreC
       const db = await requireClient(getClient);
       const hit = dashboards.get(db);
       if (hit && hit.expires > performance.now()) return structuredClone(await hit.read);
-      const entry = { expires: Number.POSITIVE_INFINITY, read: fetchAll(db) };
+      const entry: DashboardEntry = {
+        expires: Number.POSITIVE_INFINITY,
+        held: hit?.held ?? null,
+        read: Promise.resolve([]),
+      };
+      entry.read = fetchDashboard(db, entry.held);
       dashboards.set(db, entry);
       try {
         const rows = await entry.read;
+        entry.held = rows;
         entry.expires = performance.now() + 20_000;
         return structuredClone(rows);
       } catch (error) {
@@ -422,8 +452,11 @@ export function createTursoSnapshotsRemote(getClient: GetClient = getTursoStoreC
           inserted += rows.length;
         }
       } finally {
-        // A later chunk can fail after an earlier one committed.
-        dashboards.delete(db);
+        // A later chunk can fail after an earlier one committed. Expire
+        // the dashboard cache but keep the held records: the next
+        // refresh merges the trailing window instead of rescanning.
+        const entry = dashboards.get(db);
+        if (entry) entry.expires = 0;
       }
       return inserted;
     },

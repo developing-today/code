@@ -233,6 +233,15 @@ pub fn render_screen_surface(frame: &mut Frame<'_>, inner: Rect, screen: &Screen
             if bold {
                 style = style.add_modifier(Modifier::BOLD);
             }
+            if cell.italic {
+                style = style.add_modifier(Modifier::ITALIC);
+            }
+            if cell.strike {
+                style = style.add_modifier(Modifier::CROSSED_OUT);
+            }
+            if cell.dim || cell.opacity.is_some_and(|op| op < 70) {
+                style = style.add_modifier(Modifier::DIM);
+            }
             let safe = escape_free(&cell.symbol);
             dst.set_symbol(if safe.is_empty() { " " } else { safe.as_str() })
                 .set_style(style);
@@ -332,5 +341,60 @@ mod tests {
         assert_eq!(palette_index_to_color(1), Color::Indexed(1));
         assert_eq!(palette_index_to_color(196), Color::Indexed(196));
         assert_eq!(palette_index_to_color(255), Color::Indexed(255));
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn render_screen_surface_applies_italic_strike_dim_and_low_opacity() {
+        use id_core::world_presentation::ScreenCell;
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let screen = ScreenSurface {
+            version: 1,
+            width: 2,
+            height: 1,
+            cells: vec![
+                ScreenCell {
+                    symbol: "A".to_owned(),
+                    fg: 15,
+                    bg: 0,
+                    bold: true,
+                    italic: true,
+                    strike: true,
+                    dim: false,
+                    opacity: Some(50),
+                    columns: 1,
+                    token: None,
+                },
+                ScreenCell {
+                    symbol: "B".to_owned(),
+                    fg: 15,
+                    bg: 0,
+                    bold: false,
+                    italic: false,
+                    strike: false,
+                    dim: true,
+                    opacity: None,
+                    columns: 1,
+                    token: None,
+                },
+            ],
+        };
+        let backend = TestBackend::new(2, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| render_screen_surface(frame, Rect::new(0, 0, 2, 1), &screen))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let c0 = buf.cell((0, 0)).unwrap();
+        assert!(c0.modifier.contains(Modifier::BOLD));
+        assert!(c0.modifier.contains(Modifier::ITALIC));
+        assert!(c0.modifier.contains(Modifier::CROSSED_OUT));
+        assert!(c0.modifier.contains(Modifier::DIM));
+
+        let c1 = buf.cell((1, 0)).unwrap();
+        assert!(!c1.modifier.contains(Modifier::ITALIC));
+        assert!(c1.modifier.contains(Modifier::DIM));
     }
 }

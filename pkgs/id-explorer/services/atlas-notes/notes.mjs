@@ -2,6 +2,10 @@
 // pkgs/id/apps/atlas-notes. Demo readers are a UI model, never ID credentials.
 import { createBm25Index, searchBm25 } from "./bm25.mjs";
 import { tokenizeWikilinks } from "./wikilinks.mjs";
+import { ATLAS_NOTES_BRIDGE } from "../../player/non-roc-bridge.mjs";
+import { attachAutoHints } from "../../player/auto-hints.mjs";
+import { attachLinkPreviews } from "../../player/link-preview.mjs";
+import { recordAppGraphSnapshot } from "../../player/graph-sync.mjs";
 
 const $ = id => document.getElementById(id);
 const notes = new Map();
@@ -19,12 +23,31 @@ function createWikilinkAnchor(tok) {
   a.className = "wikilink wikilink-" + tok.kind;
   a.href = tok.href;
   a.dataset.wikilink = tok.target;
+  a.dataset.linkRef = tok.target;
   if (tok.fallbackHref) {
     a.dataset.fallbackHref = tok.fallbackHref;
     a.title = tok.fallbackHref;
   }
   a.textContent = tok.label;
   return a;
+}
+
+function syncNotesToGraphCache() {
+  try {
+    const lines = [];
+    for (const note of notes.values()) {
+      const subj = `id.atlas-notes/v1:note:${note.source.source_id}`;
+      lines.push(`${subj}\ttitle\t${JSON.stringify(label(note))}`);
+      lines.push(`${subj}\tref\t${JSON.stringify(ATLAS_NOTES_BRIDGE.refPrefix + note.source.source_id)}`);
+      const links = tokenizeWikilinks(note.text, { offline: isOffline() }).filter(t => t.type === "wikilink");
+      for (const link of links) {
+        lines.push(`${subj}\tlinks_to\t${JSON.stringify(link.target)}`);
+      }
+    }
+    if (lines.length) {
+      recordAppGraphSnapshot("atlas-notes", "local", lines.join("\n"));
+    }
+  } catch {}
 }
 
 function renderTextWithWikilinks(container, text) {
@@ -77,6 +100,7 @@ $("publish").onclick = () => {
   // The two current and permitted revisions from the bundled orchard fixture.
   notes.set("note-a", record("note-a", 2, "The orchard ledger records spring grafts.", "pub-a2"));
   notes.set("note-b", record("note-b", 1, "The orchard ledger records winter pruning.", "pub-b1"));
+  syncNotesToGraphCache();
   $("query").value = "orchard";
   refresh("Created note-a@r2 and note-b@r1. Search for orchard.");
 };
@@ -93,6 +117,7 @@ $("editor").onsubmit = event => {
   const next = previous ? Number(previous.source.revision_id.slice(1)) + 1 : 1;
   const note = record(id, next, text);
   notes.set(id, note);
+  syncNotesToGraphCache();
   if (id === "note-a") grant = undefined;
   $("draft").value = "";
   refresh("Published " + label(note) + ". Search for a word from your note.");
@@ -193,3 +218,57 @@ $("search").onsubmit = event => {
   status(hits.length ? hits.length + (hits.length === 1 ? " result." : " results.") : "No matching notes.");
 };
 refresh("Create the sample notes or write your own.");
+
+// Wire shared platform auto-hints, link previews, and ?note= deep-link handoff.
+const localAtlasHints = () =>
+  Array.from(notes.values()).map((n) =>
+    ATLAS_NOTES_BRIDGE.toHint({
+      id: n.source.source_id,
+      title: label(n),
+      snippet: n.text.slice(0, 80),
+    }),
+  );
+if ($("draft")) {
+  attachAutoHints($("draft"), { fetchHints: localAtlasHints, useGraphClient: true });
+}
+if ($("query")) {
+  attachAutoHints($("query"), { fetchHints: localAtlasHints, useGraphClient: true });
+}
+const previewOpts = {
+  onOpen(data) {
+    const rawRef = String(data?.ref || "");
+    const cleanId = rawRef.startsWith(ATLAS_NOTES_BRIDGE.refPrefix)
+      ? rawRef.slice(ATLAS_NOTES_BRIDGE.refPrefix.length)
+      : rawRef;
+    const hit = notes.get(cleanId);
+    if (hit && readable(hit)) {
+      $("identity").textContent = label(hit);
+      $("provenance").textContent = hit.provenance_id;
+      renderTextWithWikilinks($("text"), hit.text);
+      $("opened").hidden = false;
+      $("identity").focus();
+    }
+  },
+};
+if ($("text")) attachLinkPreviews($("text"), previewOpts);
+if ($("hits")) attachLinkPreviews($("hits"), previewOpts);
+
+const initialNote = new URLSearchParams(location.search).get("note");
+if (initialNote) {
+  const cleanId = initialNote.startsWith(ATLAS_NOTES_BRIDGE.refPrefix)
+    ? initialNote.slice(ATLAS_NOTES_BRIDGE.refPrefix.length)
+    : initialNote;
+  if (!notes.size && author()) {
+    notes.set("note-a", record("note-a", 2, "The orchard ledger records spring grafts.", "pub-a2"));
+    notes.set("note-b", record("note-b", 1, "The orchard ledger records winter pruning.", "pub-b1"));
+    syncNotesToGraphCache();
+  }
+  const found = notes.get(cleanId);
+  if (found && readable(found)) {
+    $("identity").textContent = label(found);
+    $("provenance").textContent = found.provenance_id;
+    renderTextWithWikilinks($("text"), found.text);
+    $("opened").hidden = false;
+    status("Opened " + label(found) + " via deep link.");
+  }
+}

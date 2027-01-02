@@ -6,6 +6,8 @@ import live.TickLoop
 import sim.SimSnapshot
 import graph.RunGraph
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 ## Defender Scroll (#26047): horizontally wrapping 64x10 planetary rescue
 ## shooter with live 32-col radar minimap, scrolling 32x10 viewport, Lander
@@ -71,11 +73,11 @@ Model : {
     milestone : Bool,
     notice : Str,
     acted : Bool,
+    refused_caps : List(Str),
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -187,7 +189,15 @@ wave_spec = |w|
     else if w == 2 { { landers: 6, bombers: 1, mutants: 0 } }
     else if w == 3 { { landers: 7, bombers: 2, mutants: 0 } }
     else if w == 4 { { landers: 8, bombers: 2, mutants: 1 } }
-    else { { landers: 10, bombers: 3, mutants: 2 } }
+    else if w == 5 { { landers: 10, bombers: 3, mutants: 2 } }
+    else {
+        extra = w - 5
+        {
+            landers: if 10 + extra > 14 { 14 } else { 10 + extra },
+            bombers: if 3 + extra / 2 > 6 { 6 } else { 3 + extra / 2 },
+            mutants: if 2 + extra > 6 { 6 } else { 2 + extra },
+        }
+    }
 
 spawn_wave_enemies : U64, U64, U64, Bool, Seed.State -> { seed : Seed.State, enemies : List(Enemy), next_eid : U64 }
 spawn_wave_enemies = |wave, px, next_eid0, shattered, rng0| {
@@ -271,6 +281,7 @@ start = |seed, difficulty| {
         milestone: Bool.False,
         notice: "Wave 1/5: Defend humanoids (H) from Landers (L)! W/S alt A/D thrust X laser Z bomb F hyper.",
         acted: Bool.False,
+        refused_caps: [],
     }
 }
 
@@ -552,33 +563,32 @@ step_collisions_and_waves = |m| {
         after_hit
     } else if List.is_empty(after_hit.enemies) {
         alive_h = living_humanoids(after_hit.humanoids)
-        if after_hit.wave >= max_waves {
-            bonus = alive_h * 500
-            ended_loop = match TickLoop.end(after_hit.loop) {
-                Ok(l) => l
-                Err(_) => after_hit.loop
+        is_milestone = after_hit.wave % max_waves == 0
+        next_w = after_hit.wave + 1
+        bonus = alive_h * (if is_milestone { 500 } else { 200 })
+        next_bombs = if after_hit.bombs < 5 { after_hit.bombs + 1 } else { 5 }
+        spawned = spawn_wave_enemies(next_w, after_hit.px, after_hit.next_eid, after_hit.shattered, after_hit.rng)
+        wave_label =
+            if next_w > max_waves {
+                cycle = (next_w - 1) / max_waves + 1
+                "Wave ${next_w.to_str()} (OVERCLOCK C${cycle.to_str()})"
+            } else {
+                "Wave ${next_w.to_str()}/${max_waves.to_str()}"
             }
-            won_m = add_score({ ..after_hit, loop: ended_loop, phase: "won", milestone: Bool.True, notice: "ALL 5 WAVES CLEARED! Humanoid survival bonus +${bonus.to_str()}!" }, bonus)
-            won_m
-        } else {
-            next_w = after_hit.wave + 1
-            bonus = alive_h * 200
-            next_bombs = if after_hit.bombs < 5 { after_hit.bombs + 1 } else { 5 }
-            spawned = spawn_wave_enemies(next_w, after_hit.px, after_hit.next_eid, after_hit.shattered, after_hit.rng)
-            advanced = {
-                ..after_hit,
-                wave: next_w,
-                bombs: next_bombs,
-                rng: spawned.seed,
-                enemies: spawned.enemies,
-                next_eid: spawned.next_eid,
-                bolts: [],
-                mines: [],
-                milestone: Bool.True,
-                notice: "Wave ${after_hit.wave.to_str()} cleared (+${bonus.to_str()})! Entering Wave ${next_w.to_str()}/${max_waves.to_str()}.",
-            }
-            add_score(advanced, bonus)
+        milestone_text = if is_milestone { " Humanoid survival bonus!" } else { "" }
+        advanced = {
+            ..after_hit,
+            wave: next_w,
+            bombs: next_bombs,
+            rng: spawned.seed,
+            enemies: spawned.enemies,
+            next_eid: spawned.next_eid,
+            bolts: [],
+            mines: [],
+            milestone: Bool.True,
+            notice: "Wave ${after_hit.wave.to_str()} cleared (+${bonus.to_str()})!${milestone_text} Entering ${wave_label}.",
         }
+        add_score(advanced, bonus)
     } else {
         after_hit
     }
@@ -800,8 +810,38 @@ json_extract_str = |bs, key_quoted| {
     }
 }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, pid, raw| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, raw)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, raw), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     cmd_bytes = trim_end(trim_start(Str.to_utf8(raw)))
     cmd = RocText.text_of(cmd_bytes)
     if cmd == "reset" {
@@ -862,7 +902,10 @@ update = |m, _pid, raw| {
 
 ## Subscribes to time.tick:80 while playing; unsubscribes ([]) when paused or finished!
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase != "in_progress" or TickLoop.is_paused(m.loop) {
         "{}"
     } else {
@@ -926,7 +969,7 @@ view = |m| {
     rows = List.map(RocList.indices(world_h), |y|
         "|${Str.join_with(List.map(RocList.indices(view_w), |c| viewport_cell(m, wrap_x(left.to_i64_wrap() + c.to_i64_wrap()), y)), "")}|",
     )
-    hint = "[^ up] [v down] [< left] [> right] [FIRE fire] [BOMB bomb] [HYPER hyper] [Pause pause] [Reset reset]"
+    hint = "Controls: [^ up] [v down] [< left] [> right] [FIRE fire] [BOMB bomb] [HYPER hyper] [Pause pause] [Reset reset]"
     danger =
         if m.phase != "in_progress" { "" }
         else if List.any(m.humanoids, |h| h.state == 1) { "DANGER: humanoid being abducted - shoot the Lander, catch the fall!" }
@@ -976,7 +1019,10 @@ graph_proposal = |m, cohort| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     cohort = "diff-${m.difficulty.to_str()}"
     hash = state_hash(m)
     paused_b = TickLoop.is_paused(m.loop)
@@ -1332,7 +1378,7 @@ restore_df2_model = |meta, hs, es, bs, ms, notice| match meta {
         if diff < 1 or diff > 3
             or rng_cur == 0
             or rm_c > 2 or sm_c > 2 or flags > 127
-            or wave < 1 or wave > max_waves
+            or wave < 1 or wave > 9999
             or px >= world_w or py >= world_h
             or vx_e > 4 or dy_e > 2 or face_e > 1
             or lives > 20 or bombs > 10 or fire_cd > 10 or hyper_cd > 60 or invuln > 100 or carrying > 8
@@ -1389,6 +1435,7 @@ restore_df2_model = |meta, hs, es, bs, ms, notice| match meta {
                 milestone: U64.bitwise_and(flags, 32) != 0,
                 notice,
                 acted: U64.bitwise_and(flags, 64) != 0,
+                refused_caps: [],
             })
         }
     }
@@ -1562,14 +1609,18 @@ expect {
     m1.wave == 2 and m1.milestone == Bool.True and List.len(m1.enemies) == 7 and m1.score > 0
 }
 
-# 17: Clearing Wave 5 wins with +500 * living_humanoids bonus and unsubscribes time.tick!
+# 17: Clearing Wave 5 awards +500 * living_humanoids bonus and advances into endless Wave 6 (OVERCLOCK C2)!
 expect {
     m0 = { ..init(0), wave: 5, enemies: [] }
     m1 = tick_play(m0)
-    m1.phase == "won"
+    m1.phase == "in_progress"
+    and m1.wave == 6
     and m1.milestone == Bool.True
     and m1.score == 4000
-    and !Str.contains(wants(m1), "time.tick")
+    and List.len(m1.enemies) == 17
+    and Str.contains(m1.notice, "OVERCLOCK C2")
+    and Str.contains(wants(m1), "time.tick")
+    and restore(snapshot(m1)) == m1
 }
 
 # 18: Collision at invuln == 0 costs life; 0 lives -> phase "lost" and unsubscribes time.tick!
@@ -1698,3 +1749,29 @@ expect update(update(init(0), 1, "v"), 1, "reset").difficulty == update(init(0),
 
 ## Lane RS union: danger line for last ship, absent at start.
 expect !Str.contains(view(init(0)), "DANGER") and Str.contains(view({ ..init(0), lives: 1 }), "last ship")
+
+# OptionalCap runtime refusal degrades cleanly: refused cap is dropped from wants and app keeps working.
+expect {
+    base = init(1)
+    refused = update(base, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":false,\"error\":\"cap_denied\"}")
+    after_help = update(refused, 1, "help")
+    granted = update(refused, 1, "{\"cap\":\"subscription\",\"spec\":\"time.tick:100\",\"ok\":true}")
+    OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and !Str.contains(wants(refused), "time.tick")
+        and view(refused) != ""
+        and view(after_help) != ""
+        and !OptionalCap.is_refused(granted.refused_caps, "time.tick")
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}

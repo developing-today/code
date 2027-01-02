@@ -596,6 +596,21 @@ export const MCPX_ADMIN_CATALOG: Catalog = new Map([
   ["pm.program.get", { scopes: ["pm:read"], params: ["tenant"], required: [] }],
   ["pm.overview.get", { scopes: ["pm:read"], params: ["tenant"], required: [] }],
   ["pm.queue.get", { scopes: ["pm:read"], params: ["tenant"], required: [] }],
+  // AI router (pkgs/mcpx/worker/src/ai-mcp.ts, #37170)
+  ["ai.rerank", { scopes: ["ai:rerank"], params: ["query", "documents", "top_k"], required: ["query", "documents"] }],
+  ["ai.embed", { scopes: ["ai:embed"], params: ["text", "texts", "space"], required: [] }],
+  [
+    "ai.decision",
+    { scopes: ["ai:decision"], params: ["state", "questions", "quality"], required: ["state", "questions"] },
+  ],
+  ["ai.batch_submit", { scopes: ["ai:batch"], params: ["items"], required: ["items"] }],
+  ["ai.batch_retrieve", { scopes: ["ai:batch"], params: ["job_id"], required: ["job_id"] }],
+  ["ai.usage", { scopes: ["ai:usage"], params: [], required: [] }],
+  ["ai.pool", { scopes: ["ai:usage"], params: [], required: [] }],
+  ["ai.pool_set", { scopes: ["ai:admin"], params: ["changes"], required: ["changes"] }],
+  ["ai.providers", { scopes: ["ai:usage"], params: [], required: [] }],
+  ["ai.queries", { scopes: ["ai:usage"], params: ["limit"], required: [] }],
+  ["ai.events", { scopes: ["ai:usage"], params: ["limit"], required: [] }],
   // Multi-host, pool, agent, and fleet parity tools (pkgs/fleet/hosted-worker/src/extended-mcp-tools.ts)
   ["host.list", { scopes: ["hosts:read"], params: [], required: [] }],
   ["host.get", { scopes: ["hosts:read"], params: ["host"], required: ["host"] }],

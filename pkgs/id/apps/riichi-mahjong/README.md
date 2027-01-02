@@ -7,7 +7,7 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 1. **Riichi Mode** (`mode riichi`, default)
    - 4 seats: `East` (human), `South`, `West`, `North` (deterministic AI).
    - 136-tile wall: Man (`1m`-`9m`), Pin (`1p`-`9p`), Sou (`1s`-`9s`), Winds (`Ew`, `Sw`, `Ww`, `Nw`), Dragons (`Wh`, `Gr`, `Rd`), 4 copies each.
-   - **SHA-256 wall commitment**: emitted before the first draw (`Sha256.hash_str("${wall_salt}|${wall_tiles}")`) and revealed at round end for provable fairness (`verify`).
+   - **BLAKE3 wall commitment**: emitted before the first draw (`Blake3.hash_str("${wall_salt}|${wall_tiles}")`) and revealed at round end for provable fairness (`verify`).
    - 4-meld + pair & Chiitoitsu tenpai/win checker with yaku scoring: Riichi, Menzen Tsumo, Tanyao, Yakuhai, Pinfu, Toitoi, Chiitoitsu, Honitsu, Chinitsu, Iipeiko, and Dora.
    - Exact han/fu -> points transfer conserving 100,000 total table points across all 4 seats and the riichi pot (including exhaustive draw Ryukyoku).
 2. **Shanghai Solitaire Mode** (`mode shanghai`)
@@ -89,7 +89,7 @@ Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game
 
 ### Manifest (app.toml) Audit
 
-- **Audit run:** `2027-01-02T08:05:39Z` / `2027-01-02T02:05:39-06:00` (`base_sha` `b2491a940d634150a6675892c40390302cf91367`; model: `Gemini` [executing runtime exposes only the generic name `Gemini`]; seed: `Gemini|2027-01-02T08:05:39Z`; `compiled_by_producer: false`)
+- **Audit run:** `2027-01-02T12:22:34Z` / `2027-01-02T06:22:34-06:00` (`base_sha` `fd6ab9461d611f5a2c10d110cf07fc677a67f569`; model: `Gemini (executing runtime exposes only the generic model name Gemini)`; seed: `Gemini|2027-01-02T12:22:34Z|2027-01-02T06:22:34-0600`; `compiled_by_producer: false`)
 - **Manifest (`app.toml`, parsed via `tomllib.loads`):** `id = "riichi-mahjong"`, `name = "Riichi Mahjong"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop", "multiplayer"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/riichi-mahjong"`, 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`.
 - **Source & entrypoint parity (`game/Game.roc`, 3,170 lines):** `program` (`L125`), `layout` (`L2345-2346`), `wants` (`L2348-2349`, `wants = |_m| "{}"`), `records` (`L2391-2432`, `"app_id":"riichi-mahjong"` at `L2401` and `L2409`), `snapshot` (`L2438-2439`, `RM1`), `restore` (`L2441-2442`), `48` inline `expect` checks. Platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc` binding `Game.stdio_program`) and zero-arg Midway build wrappers (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) all match.
 - **Drift status:** Zero manifest/source drift.

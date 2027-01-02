@@ -197,17 +197,6 @@ export const FLEET_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "host.commander.list_dir": "List directory entries via Desktop Commander list_directory on a host or pool.",
   "host.commander.process_list": "List running processes via Desktop Commander list_processes on a host or pool.",
   "host.commander.process_kill": "Terminate a process by PID via Desktop Commander kill_process on a host or pool.",
-  "ai.rerank": "Rerank documents against a query through the AI router pool (free tier first, cost recorded).",
-  "ai.embed": "Embed text through the AI router. Default space matches stored Atlas vectors; other spaces are shadow/migration only.",
-  "ai.decision": "Ask typed decision questions about a state through the AI router pool (Clef/OpenCode/Groq/Jev/OpenAI/Anthropic; Gemini disabled).",
-  "ai.batch_submit": "Submit a batch of rerank/embed/decision items to the AI router; retrieve results later by job id.",
-  "ai.batch_retrieve": "Retrieve an AI router batch job and its results by job id.",
-  "ai.usage": "Show AI router usage today: per-provider spend, calls, cooldowns, free tiers.",
-  "ai.pool": "Show the AI router provider pool: enabled, favor ratio, mode, free tiers, caps.",
-  "ai.pool_set": "Change AI router pool entries (enabled/favor/mode per provider); changes notify the Live feed. Gemini stays disabled.",
-  "ai.providers": "Check every AI provider: keyed, health, free-tier allowance and rollover period.",
-  "ai.queries": "List recent recorded AI router queries with provider, cost, and redacted parameters.",
-  "ai.events": "List recent AI pool events: free-tier rollovers, pool changes, cooldowns.",
   "host.local_mcp.servers":
     "List the local MCP servers configured on a host (for example the laptop's stdio servers). Needs that host awake; hosted tools work while it sleeps.",
   "host.local_mcp.search":

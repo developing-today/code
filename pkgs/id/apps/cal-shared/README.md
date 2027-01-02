@@ -79,7 +79,7 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 
 ## Manifest (`app.toml`)
 
-Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (2,974 lines, 47 col-0 `expect` checks at `L2171–2960`, `wants = |_model| "{}"` at `L210–211`, `program` at `L158–168`, `stdio_program` at `L170–179`, `records` at `L1649–1680`, `app_id` at `L1653`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-02T09:03:00Z` / `2027-01-02T03:03:00-06:00` at `b8db97568ee4` by `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T09:03:00Z|2027-01-02T03:03:00-0600`; 0 manifest/source drift; `compiled_by_producer: false`):
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) (2,974 lines, 47 col-0 `expect` checks at `L2171–2960`, `wants = |_model| "{}"` at `L210–211`, `program` at `L158–168`, `stdio_program` at `L170–179`, `records` at `L1649–1680`, `app_id` at `L1653`), platform entrypoints (`program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`), and standalone build scripts (re-audited `2027-01-02T12:22:34Z` / `2027-01-02T06:22:34-06:00` at `fd6ab9461d61` by `Gemini (executing runtime exposes only the generic model name Gemini)`, seed `Gemini|2027-01-02T12:22:34Z|2027-01-02T06:22:34-0600`; 0 manifest/source drift; `compiled_by_producer: false`):
 
 | Field                                       | Declared value                                                                                                                                                             | Verified source                                                                                                                     |
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -117,12 +117,3 @@ currently executing pinned IANA rule subset (`pinned-current-rule-subset`).
 This does not certify complete historical IANA data or identify the rule
 version used to create a previously saved event. Save/ICS/op-log formats are
 unchanged.
-
-### Manifest (`app.toml`) Audit
-
-- **Run:** `20270102-090300z` (`2027-01-02T09:03:00Z` / `2027-01-02T03:03:00-06:00`)
-- **Model:** `Gemini (executing runtime exposes only the generic model name Gemini)`
-- **Selection seed:** `Gemini|2027-01-02T09:03:00Z|2027-01-02T03:03:00-0600`
-- **Base SHA:** `b8db97568ee4f946925d06ed0b147e990909e9cf`
-- **Parity & doc drift fixed:** `id = "cal-shared"`, `name = "Shared Calendar"`, `version = "0.1.0"`, `purity = "pure"`, `permissions = []`; fixed stale `core/App.roc` references in `README.md` (`2,974` lines, `47` col-0 `expect` checks at `L2171-2960`, `program` `L158-168`, `stdio_program` `L170-179`, `wants` `L210-211`, `layout` `L1556-1557`, `records` `L1649-1680` with `13` always-present fields and `app_id: "cal-shared"` at `L1653`), `program/main.roc:10`, `web/main.roc:10`, `stdio/main.roc:10`, `program/build.sh:11`, `web/build.sh:11,18`, and `stdio/build.sh:9`; zero code drift.
-- **Status:** Producer-complete and statically audited (`compiled_by_producer: false`).

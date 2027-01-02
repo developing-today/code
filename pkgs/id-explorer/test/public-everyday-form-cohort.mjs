@@ -45,11 +45,33 @@ const homeCases = [
       ["Fit the full photo at 6.67 by 10.00 in","Fit resolution is 360 ppi","Fill the paper at 8.00 by 10.00 in","Fill resolution is 300 ppi","Filling trims 16.67% of the image height"]]
   ]}
 ];
+const planningCases = [
+  {id:"focus-blocks",cases:[
+    [{"Start":"23:50","Work, minutes":"10","Break, minutes":"5","Blocks":"2"},
+      ["Finish at 00:15 (+1 day)","Focus for 20 min and rest for 5 min","Block 1 from 23:50 to 00:00 (+1 day)","Block 2 from 00:05 (+1 day) to 00:15 (+1 day)"]],
+    [{"Start":"00:00","Work, minutes":"1","Break, minutes":"120","Blocks":"1"},
+      ["Finish at 00:01","Focus for 1 min and rest for 0 min","Block 1 from 00:00 to 00:01"]]
+  ]},
+  {id:"reading-pace",cases:[
+    [{"Pages in the book":"320","Pages read":"72","Days left":"14","Pages an hour":"30"},
+      ["248 pages left","Today, read pages 73 to 90","Estimated time remaining is 8 h 16 min","Days 1 to 10 at 18 pages per day (36 min). Finish page 252.","Days 11 to 14 at 17 pages per day (34 min). Finish page 320."]],
+    [{"Pages in the book":"50","Pages read":"49","Days left":"4","Pages an hour":"20"},
+      ["1 page left","Today, read page 50","Estimated time remaining is 3 min","Day 1 at 1 page per day (3 min). Finish page 50.","Finish early on day 1"]]
+  ]},
+  {id:"sale-price",cases:[
+    [{"Price":"60","Discount, %":"10","Sales tax, %":"5"},
+      ["Total: $56.70","You save $6.00","Sale price: $54.00","Sales tax: $2.70"]],
+    [{"Price":"0.03","Discount, %":"50","Sales tax, %":"50"},
+      ["Total: $0.02","You save $0.02","Sale price: $0.01","Sales tax: $0.01"]]
+  ]}
+];
 const args = process.argv.slice(2);
 const candidate = args[0] === "--candidate-home-tools";
 const home = candidate || args[0] === "--home-tools";
-const cases = home ? homeCases : everydayCases;
-const version = parseArgs(home ? args.slice(1) : args);
+const candidatePlanning = args[0] === "--candidate-planning-tools";
+const planning = candidatePlanning || args[0] === "--planning-tools";
+const cases = home ? homeCases : planning ? planningCases : everydayCases;
+const version = parseArgs(home || planning ? args.slice(1) : args);
 const get = async path => {
   const r = await fetch(origin + path, {method:"GET",credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
   assert.equal(r.status,200,path); return r;
@@ -63,6 +85,8 @@ if (candidate) for (const path of ["player.mjs","activity.mjs"]) {
   overlays.set("/try/player/"+path,await readFile(new URL("../player/"+path,import.meta.url)));
 }
 const overlayLoads = new Set();
+const focusWasm = candidatePlanning ? await readFile(new URL("../../id/apps/focus-blocks/web/focus-blocks-web.wasm",import.meta.url)) : null;
+let focusLoads=0,focusCatalogLoads=0;
 const {chromium} = await import(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
@@ -74,6 +98,7 @@ try {
     assert.equal(entry.sourceCommit,version);
     assert.match(entry.wasmSha256,/^[a-f0-9]{64}$/);
     const wasmUrl = origin + "/try/player/apps/" + id + "-web.wasm";
+    const expectedWasm = candidatePlanning && id==="focus-blocks" ? digest(focusWasm) : entry.wasmSha256;
   for (const width of [390,1280]) {
     const context = await browser.newContext({viewport:{width,height:844},hasTouch:width===390,serviceWorkers:"block"});
     const errors=[], denied=[];
@@ -85,6 +110,14 @@ try {
           return route.abort();
         }
         const path=new URL(req.url()).pathname;
+        if(candidatePlanning && id==="focus-blocks" && path==="/try/player/catalog.json") {
+          focusCatalogLoads++;
+          return route.fulfill({contentType:"application/json",body:JSON.stringify(catalog.map(row=>row.id===id?{...row,wasmSha256:expectedWasm}:row))});
+        }
+        if(candidatePlanning && id==="focus-blocks" && req.url()===wasmUrl) {
+          focusLoads++;
+          return route.fulfill({contentType:"application/wasm",body:focusWasm});
+        }
         if (candidate && overlays.has(path)) {
           overlayLoads.add(path);
           return route.fulfill({contentType:"text/javascript",body:overlays.get(path)});
@@ -101,7 +134,7 @@ try {
         await page.waitForSelector('body[data-state="ready"] #surface');
         const response=await loaded;
         assert.equal(response.status(),200);
-        assert.equal(digest(await response.body()),entry.wasmSha256);
+        assert.equal(digest(await response.body()),expectedWasm);
       };
       const records=async()=>JSON.parse(await page.textContent("#records"));
       const activate=async control=>width===390?control.tap():control.click();
@@ -116,8 +149,13 @@ try {
           await input.fill(value);
         }
         await activate(form.locator('button[type="submit"]'));
-        for(const line of expected) await surface.getByText(line,{exact:true}).waitFor();
-        assert.equal((await records()).ok,true);
+        try {
+          for(const line of expected) await surface.getByText(line,{exact:true}).waitFor();
+          assert.equal((await records()).ok,true);
+        } catch(error) {
+          console.error("PUBLIC_FORM_DIAGNOSTIC",JSON.stringify({id,width,values,expected,actual:await records().catch(()=>null),surface:(await surface.textContent()||"").slice(0,1500)}));
+          throw error;
+        }
       };
       await ready();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"viewport overflow");
@@ -130,10 +168,11 @@ try {
       }
       assert.deepEqual(errors,[]);
       await exact();
-      console.log(JSON.stringify({id,version,width,wasmSha256:entry.wasmSha256,allCases:item.cases.length,localReload:true,blockedRequests:denied}));
+      console.log(JSON.stringify({id,version,width,wasmSha256:expectedWasm,allCases:item.cases.length,localReload:true,blockedRequests:denied}));
     } finally {await context.close();}
   }
   }
 } finally {await browser.close();}
 if (candidate) assert.equal(overlayLoads.size,overlays.size,"both candidate modules loaded");
-console.log(candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);
+if(candidatePlanning) assert.ok(focusLoads>=2 && focusCatalogLoads>=2,"candidate guest and coherent catalog loaded");
+console.log(candidatePlanning?"CANDIDATE_PLANNING_FORM_COHORT_OK":candidate?"CANDIDATE_HOME_FORM_COHORT_OK":home?"PUBLIC_HOME_FORM_COHORT_OK":planning?"PUBLIC_PLANNING_FORM_COHORT_OK":"PUBLIC_EVERYDAY_FORM_COHORT_OK",cases.length*2);

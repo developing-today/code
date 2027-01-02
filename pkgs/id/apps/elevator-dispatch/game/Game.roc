@@ -31,6 +31,7 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.Cohort
 
 Policy : { wd : U64, wl : U64, wr : U64, park : U64 }
 Rider : { arrive : U64, origin : U64, dest : U64, car : U64, board : U64, left_at : U64 }
@@ -459,8 +460,28 @@ undo_step = |m|
         }
     }
 
+id_cohort_spec : Model -> Cohort.Spec
+id_cohort_spec = |m|
+    Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else if m.difficulty == 3 { "hard" } else { "insane" })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| step(m, normalize(key))
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => {
+                next_d = if d == "easy" { 1 } else if d == "normal" { 2 } else if d == "hard" { 3 } else { 4 }
+                { ..m, difficulty: next_d }
+            }
+            Err(_) => id_cohort_base_update(m, pid, raw)
+        }
+    } else {
+        id_cohort_base_update(m, pid, raw)
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, key| step(m, normalize(key))
 
 step : Model, Str -> Model
 step = |m, key|
@@ -659,7 +680,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), id_cohort_spec(m))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "elevator-dispatch", title: "Elevator Dispatch", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "wait", value: my_wait(m) }, { name: "baseline", value: m.baseline }, { name: "delivered", value: delivered(m) }, { name: "ticks", value: m.clock }],
 })
@@ -908,4 +932,17 @@ expect {
     and update(play(start(3, 3), "g"), 1, "next").difficulty == 2
     and update(play(start(7, 1), "g"), 1, "next").difficulty == 1
     and restore(snapshot(blocked)) == blocked
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted board_variant and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
 }

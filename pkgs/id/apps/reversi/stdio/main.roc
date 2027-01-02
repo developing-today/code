@@ -1,3 +1,7 @@
+# ABI.md drift audit (Run 269, 2027-01-02T10:29:24Z, base c00e21e2750b):
+# Binds `examples/roc-stdio/platform.roc` (3-callback native x64musl/arm64musl
+# stdio ABI: `roc_init`, `roc_update`, `roc_view` via `Inspect.stdio_turns`).
+# Verified all relative paths and zero ABI drift (Refs #20792, Refs #20785).
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",

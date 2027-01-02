@@ -6,10 +6,25 @@ import { captureDemo } from "../player/isolation/release-demo.mjs";
 import { jobCommands, readJob, tools } from "../player/touch/tools.mjs";
 
 function inputs(id, text) {
-  if (id === "jira") return [JSON.stringify({ kind: "Create", id: 1, title: text.replace(/^create /, "") })];
+  if (id === "issue-board" && text.startsWith("create ")) {
+    return [JSON.stringify({ kind: "Create", id: 1, title: text.slice("create ".length) })];
+  }
   if (id === "sketch" || id === "mind-map") return commands(id, text);
   return [text];
 }
+
+const LOCAL_PRESET_FORM_APPS = new Set([
+  "issue-board",
+  "sticky-didit",
+  "irc",
+  "lounge",
+  "vault",
+  "workspace-pages",
+  "forums",
+  "microblog",
+  "photo-feed",
+  "guildhall-frontier",
+]);
 
 export function formDemo(id) {
   if (typeof id !== "string" || !Object.hasOwn(tools, id)) throw Error("builtin-form");
@@ -28,9 +43,9 @@ export function formDemo(id) {
     }
   }
   if (!actions.length) throw Error("builtin-form");
-  // These two guests select their local preset before the first wants
-  // check. Never grant the demo a live channel.
-  const seed = id === "jira" || id === "sticky-didit" ? "18446744073709551615" : "13";
+  // These guests select their local preset before the first wants check.
+  // Never grant the demo a live channel.
+  const seed = LOCAL_PRESET_FORM_APPS.has(id) ? "18446744073709551615" : "13";
   return { seed, actions };
 }
 

@@ -539,11 +539,13 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "opencode",
-        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate and media are typed OpenCode API commands (slice S4).",
+        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate, media and server are typed OpenCode API commands (slice S4); server info returns limited version and capability metadata.",
         capabilities: &[Capability::Tools],
         primary: Capability::Tools,
         aliases: &[],
-        subcommands: &["endpoint", "raw", "session", "model", "generate", "media"],
+        subcommands: &[
+            "endpoint", "raw", "session", "model", "generate", "media", "server",
+        ],
     },
     Domain {
         name: "openchamber",

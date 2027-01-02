@@ -13,6 +13,17 @@
       "test_gap": false
     },
     {
+      "package": "id-app-primitives",
+      "manifest": "packages/id-app-primitives/package.roc",
+      "modules": ["Primitives", "OptionalCap", "Cohort"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-app-primitives/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
       "package": "id-archivists-conspiracy",
       "manifest": "packages/id-archivists-conspiracy/package.roc",
       "modules": ["Case", "Notebook", "Seal", "SealNotebook", "Bell", "BellNotebook"],
@@ -135,7 +146,8 @@
         "CivilDay",
         "PinnedZone",
         "OccurrenceOverride",
-        "FixedSeries"
+        "FixedSeries",
+        "WallSeries"
       ],
       "bundled": false,
       "import_policy": "zero-dependency",
@@ -454,6 +466,17 @@
       "test_gap": false
     },
     {
+      "package": "id-issue-board-api",
+      "manifest": "packages/id-issue-board-api/package.roc",
+      "modules": ["IssueBoardApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-issue-board-api/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
       "package": "id-journal",
       "manifest": "packages/id-journal/package.roc",
       "modules": ["Journal"],
@@ -619,6 +642,17 @@
       "test_gap": false
     },
     {
+      "package": "id-productivity-api",
+      "manifest": "packages/id-productivity-api/package.roc",
+      "modules": ["ProductivityApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-productivity-api/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
       "package": "id-programmer-calculator",
       "manifest": "packages/id-programmer-calculator/package.roc",
       "modules": ["Word32", "Radix", "WordExpr"],
@@ -629,6 +663,17 @@
         "packages/id-programmer-calculator/tests/package.roc",
         "packages/id-starter-witness/package.roc"
       ],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-qotd-api",
+      "manifest": "packages/id-qotd-api/package.roc",
+      "modules": ["QotdApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-qotd-api/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -834,6 +879,17 @@
       "test_gap": false
     },
     {
+      "package": "id-social-api",
+      "manifest": "packages/id-social-api/package.roc",
+      "modules": ["SocialApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-social-api/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
       "package": "id-solitaire",
       "manifest": "packages/id-solitaire/package.roc",
       "modules": ["Deal", "Stock", "Game", "View", "Checkpoint", "Command", "Session", "Archive", "Text", "Hints"],
@@ -961,6 +1017,17 @@
       "test_gap": false
     },
     {
+      "package": "id-transclude",
+      "manifest": "packages/id-transclude/package.roc",
+      "modules": ["Transclude"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-transclude/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
       "package": "id-ui",
       "manifest": "packages/id-ui/package.roc",
       "modules": ["EmbedSlot", "FocusRing", "Viewport", "SplitPane", "FocusTrap"],
@@ -983,12 +1050,22 @@
         "TradeReview",
         "Equipment",
         "CharacterCard",
-        "AuctionTicker"
+        "AuctionTicker",
+        "AutoHints",
+        "GraphExplorer"
       ],
       "bundled": false,
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
-      "consumer_manifests": ["packages/id-ui-widgets/tests/package.roc"],
+      "consumer_manifests": [
+        "packages/id-issue-board-api/tests/package.roc",
+        "packages/id-productivity-api/tests/package.roc",
+        "packages/id-qotd-api/tests/package.roc",
+        "packages/id-social-api/tests/package.roc",
+        "packages/id-ui-widgets/tests/package.roc",
+        "packages/id-vault-api/tests/package.roc",
+        "packages/id-workspace-pages-api/tests/package.roc"
+      ],
       "has_consumer_example": true,
       "test_gap": false
     },
@@ -1011,6 +1088,28 @@
       "import_policy": "zero-dependency",
       "import_tier": "zero-dependency",
       "consumer_manifests": ["packages/id-utility-kit/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-vault-api",
+      "manifest": "packages/id-vault-api/package.roc",
+      "modules": ["VaultApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-vault-api/tests/package.roc"],
+      "has_consumer_example": true,
+      "test_gap": false
+    },
+    {
+      "package": "id-workspace-pages-api",
+      "manifest": "packages/id-workspace-pages-api/package.roc",
+      "modules": ["WorkspacePagesApi"],
+      "bundled": false,
+      "import_policy": "unclassified",
+      "import_tier": "external",
+      "consumer_manifests": ["packages/id-workspace-pages-api/tests/package.roc"],
       "has_consumer_example": true,
       "test_gap": false
     }

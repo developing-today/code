@@ -1,0 +1,32 @@
+# Transparent read-through caching Maven & Gradle mirror backed by R2.
+# Account matches infra/github-backup/worker and pkgs/id-explorer.
+name = "id-maven-mirror"
+main = "src/index.mjs"
+compatibility_date = "2026-12-31"
+account_id = "234b866b99ce2b142d7963d8d139cbfa"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
+
+# Create the bucket before first deploy:
+#   wrangler r2 bucket create id-maven-mirror
+[[r2_buckets]]
+binding = "MAVEN_CACHE"
+bucket_name = "id-maven-mirror"
+
+# Required runtime secret (fail-closed 503 on artifact routes when unset):
+#   wrangler secret put MIRROR_AUTH_TOKEN
+
+# Optional custom domain route (uncomment once DNS zone is configured):
+# routes = [
+#   { pattern = "maven.developing.today/*", zone_name = "developing.today" }
+# ]

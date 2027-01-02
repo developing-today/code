@@ -76,7 +76,7 @@ concurrency:
 env:
   # Update together with the ID flake, Roc version or Playwright lock.
   # Use the verified digest in container-images.yml's publish-id-ci summary.
-  ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:19a8a970274551040a663cf3acac9f17258f7666bfe83649208aa8305b5f3ccf
+  ID_CI_IMAGE: ghcr.io/developing-today/id-ci@sha256:afc10542ee31f906aaf1093c4b4cd0161f35a55b0ed3a9c23a365be6c1272fe4
 
 jobs:
   # Runs the flake-drift guard on every event and prints the basic check
@@ -875,14 +875,9 @@ jobs:
               python3 -B pkgs/id/scripts/test_generate_roc_validators_manifest.py -v
               python3 -B pkgs/id/scripts/test_reconcile_roc_arcade_catalog.py -v
               python3 -B pkgs/id/scripts/test_shared_cargo_artifacts.py -v
+              python3 -I -B pkgs/id/scripts/test_roc_graph_attach.py -v
               python3 -I -B pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
             '
-      # pkgs/id/scripts/test_roc_graph_attach.py is stdlib-only and invokes the
-      # openssl CLI for Ed25519 signing/verification. Run it on the host until
-      # the next published ID_CI_IMAGE digest picks up openssl from
-      # pkgs/id/nix/ci-image.nix.
-      - name: Test Roc graph attach signing contracts (host openssl)
-        run: python3 -m unittest pkgs/id/scripts/test_roc_graph_attach.py -v
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/nav-worker-npm-cache

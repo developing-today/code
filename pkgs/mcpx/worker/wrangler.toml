@@ -48,6 +48,10 @@
 #   TURSO_SQL_TOKEN       Optional fallback Hrana SQL token for turso.sql.*
 #   ID_KEY_VAULT_KEK      Optional base64 32-byte AES-256-GCM master key for
 #                         per-client Ed25519 keys stored in OAUTH_KV (id_key:*)
+#   AI_ROUTER_TOKEN       Optional bearer for the ai-router Worker (ai.* tools;
+#                         fleet secrets: cloudflare.ai-router-token)
+#   AI_ROUTER_BASE        Optional origin fallback when the AI_ROUTER
+#                         service binding is absent
 #   LAUNCHPAD_ORIGIN      Optional origin URL override for ID Launchpad
 #                         (defaults to https://id-launchpad.developing-today.workers.dev)
 name = "mcpx"
@@ -81,3 +85,7 @@ entrypoint = "McpxPrivateAuthority"
 [[services]]
 binding = "ID_NAV"
 service = "id-nav"
+
+[[services]]
+binding = "AI_ROUTER"
+service = "ai-router"
