@@ -310,6 +310,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
+    ...(env.FEED_KV ? { atlasSchedulerKv: env.FEED_KV } : {}),
     ...(env.FLEET_CONFIG_D1 ? { ainventorySources: new D1AinventorySourcesStore(env.FLEET_CONFIG_D1) } : {}),
     actionsExecStore: resolvedActionsExecStore,
     ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
