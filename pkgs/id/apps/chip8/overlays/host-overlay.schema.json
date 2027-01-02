@@ -14,6 +14,11 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
     "romBinding": {
       "type": "object",
       "required": ["sha256", "gitBlobSha1"],
@@ -30,7 +35,7 @@
           "required": ["kind", "value"],
           "properties": {
             "kind": { "const": "frame-count-at-least" },
-            "value": { "type": "integer", "minimum": 0 }
+            "value": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
           },
           "additionalProperties": false
         },
@@ -79,9 +84,9 @@
       "required": ["source", "action"],
       "properties": {
         "source": { "enum": ["keypad", "touch", "joystick"] },
-        "action": { "type": "string", "minLength": 1 },
+        "action": { "$ref": "#/$defs/nonEmptyString" },
         "key": { "type": "string", "pattern": "^[0-9A-F]$" },
-        "label": { "type": "string", "minLength": 1 },
+        "label": { "$ref": "#/$defs/nonEmptyString" },
         "holdRepeatMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
         "pullDistancePx": { "type": "number", "minimum": 0, "maximum": 512 }
       },
@@ -113,7 +118,7 @@
         "keyLabels": {
           "type": "object",
           "propertyNames": { "pattern": "^[0-9A-F]$" },
-          "additionalProperties": { "type": "string", "minLength": 1 }
+          "additionalProperties": { "$ref": "#/$defs/nonEmptyString" }
         }
       },
       "additionalProperties": false
@@ -122,9 +127,9 @@
       "type": "object",
       "required": ["id", "text", "when"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "text": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "text": { "$ref": "#/$defs/nonEmptyString" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
         "when": { "$ref": "#/$defs/predicate" }
       },
       "additionalProperties": false
@@ -134,8 +139,8 @@
       "required": ["target", "id"],
       "properties": {
         "target": { "enum": ["cartridge", "documentation", "issue", "save"] },
-        "id": { "type": "string", "minLength": 1 },
-        "label": { "type": "string", "minLength": 1 }
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "label": { "$ref": "#/$defs/nonEmptyString" }
       },
       "additionalProperties": false
     },
@@ -143,9 +148,9 @@
       "type": "object",
       "required": ["id", "title", "when"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 },
-        "description": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
+        "description": { "$ref": "#/$defs/nonEmptyString" },
         "when": { "$ref": "#/$defs/predicate" }
       },
       "additionalProperties": false
@@ -154,10 +159,10 @@
       "type": "object",
       "required": ["id", "label", "profileId"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "label": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "label": { "$ref": "#/$defs/nonEmptyString" },
         "profileId": { "enum": ["chip8", "superchip", "xochip"] },
-        "tags": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "tags": { "type": "array", "items": { "$ref": "#/$defs/nonEmptyString" } }
       },
       "additionalProperties": false
     },
@@ -165,7 +170,7 @@
       "type": "object",
       "required": ["cartridgeId", "profileId", "romBinding"],
       "properties": {
-        "cartridgeId": { "type": "string", "minLength": 1 },
+        "cartridgeId": { "$ref": "#/$defs/nonEmptyString" },
         "profileId": { "enum": ["chip8", "superchip", "xochip"] },
         "romBinding": { "$ref": "#/$defs/romBinding" },
         "controls": { "$ref": "#/$defs/controls" },

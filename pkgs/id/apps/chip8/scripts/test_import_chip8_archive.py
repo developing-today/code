@@ -704,6 +704,15 @@ class TestChip8HostOverlay(unittest.TestCase):
         )
         self.assertTrue(any("key is required" in error for error in errors), errors)
 
+    def test_whitespace_only_action_is_rejected_by_the_schema_validator(self) -> None:
+        """Oracle: host control actions must contain a non-whitespace label."""
+        entry = self.full_entry()
+        entry["controls"]["mappings"][0]["action"] = "   "
+        errors = overlay.validate_overlay(
+            self.envelope(entry), self.manifest, imp.DEFAULT_ROMS_DIR
+        )
+        self.assertTrue(any("action must be a non-empty string" in error for error in errors), errors)
+
     def test_pull_distance_only_applies_to_touch_mappings(self) -> None:
         """Oracle: pull-distance geometry is defined only for touch input."""
         entry = {

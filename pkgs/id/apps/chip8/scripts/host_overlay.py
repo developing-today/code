@@ -314,7 +314,7 @@ def validate_overlay(
         if entry is None:
             continue
         cartridge_id = entry.get("cartridgeId")
-        if not isinstance(cartridge_id, str) or not cartridge_id:
+        if not isinstance(cartridge_id, str) or not cartridge_id.strip():
             errors.append(f"{path}.cartridgeId must be a non-empty string")
             continue
         if cartridge_id in seen:
