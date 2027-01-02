@@ -10,12 +10,14 @@ import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
 const args = process.argv.slice(2);
+const aquariumOnly = args[0] === "--aquarium-only";
+if (aquariumOnly) args.shift();
 const published = args[1];
 if (args.length && (args.length !== 2 || args[0] !== "--published" || !/^[a-f0-9]{40}$/.test(published)))
   throw Error("Usage: node test/tool-restore-browser.mjs [--published FULL_RELEASE_SHA]");
 const origin = published ? "https://id-launchpad.developing-today.workers.dev" : "https://id.test";
 const base = origin + "/try/player/";
-const ids = ["subnet-cidr", "resistor-code", "ohms-led-divider", "decks", "graph-explorer",
+const ids = aquariumOnly ? ["aquarium-stocking"] : ["subnet-cidr", "resistor-code", "ohms-led-divider", "decks", "graph-explorer",
   "gemini-viewer", "gopher-viewer", "html-viewer"];
 async function stagePlayer() {
   await mkdir("built", { recursive: true });
@@ -200,6 +202,46 @@ async function exercise() {
       await page.waitForSelector('body[data-state="ready"]');
     };
     const toolbar = name => page.getByRole("button", { name, exact: true }).first().click();
+    if (aquariumOnly) {
+      await open("aquarium-stocking");
+      const field = label => page.getByLabel(label, { exact: true });
+      const cases = [
+        ["Water change", ["Tank, litres", "Nitrate now, ppm", "Nitrate wanted, ppm"], ["100", "40", "20"], "Water change: 50.00 L"],
+        ["With tap nitrate", ["Tank, litres", "Nitrate now, ppm", "Nitrate wanted, ppm", "In tap water, ppm"], ["80", "40", "20", "5"], "Water change: 45.71 L"],
+        ["Repeated changes", ["Tank, litres", "Nitrate now, ppm", "Water changed, %", "How many changes"], ["120", "50", "25", "3"], "Each change (25%): 30.00 L"],
+        ["How many fish", ["Tank, litres", "Total fish length, cm"], ["90", "30"], "Tank: 90.00 L | Fish length: 30 cm"],
+      ];
+      for (const [job, labels, values, result] of cases) {
+        await page.locator(".tool-jobs").getByRole("button", { name: job, exact: true }).click();
+        for (let i = 0; i < labels.length; i++) await field(labels[i]).fill(values[i]);
+        await submit();
+        await page.waitForFunction(line => JSON.parse(document.querySelector("#records").textContent).lines.includes(line), result);
+        await page.waitForFunction(() => Object.entries(localStorage).some(([key, text]) => {
+          if (!key.startsWith("id-activity/v1/aquarium-stocking")) return false;
+          try { return JSON.parse(text).state?.includes(document.querySelector(".tool-form input").value); } catch { return false; }
+        }));
+        const check = async () => {
+          assert.equal(await activeJob(), job);
+          for (let i = 0; i < labels.length; i++) assert.equal(Number(await field(labels[i]).inputValue()), Number(values[i]), labels[i]);
+          assert.ok((await records()).lines.includes(result), result);
+          assert.equal(await page.locator(".tool-result-status").isVisible(), false);
+        };
+        await reload();
+        await check();
+        await field(labels[0]).fill("999");
+        assert.ok(await page.locator(".tool-result-status").isVisible());
+        await page.locator(".tool-reset").click();
+        await check();
+      }
+      if (published) {
+        assert.deepEqual(seen, new Set(pins.keys()));
+        await checkedRevision();
+      }
+      assert.deepEqual(errors, []);
+      console.log("AQUARIUM_FORM_RESTORE_OK 4");
+      return;
+    }
+
     for (const [id, key, home, next, action] of [
       ["gemini-viewer", "url", "gemini://capsule.local:1965/", "gemini://capsule.local:1965/about", "follow 1"],
       ["gopher-viewer", "selector", "/", "/doc/1", "Open /doc/1"],

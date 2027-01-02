@@ -10,7 +10,7 @@ import {
   schemaToJobs,
   semanticFallbackTools,
 } from "../player/touch/semantic-fallback.mjs";
-import { createToolForm, fieldType } from "../player/touch/tool-form.mjs";
+import { createToolForm, fieldType, aquariumFormCommand } from "../player/touch/tool-form.mjs";
 import { jobCommands, tools } from "../player/touch/tools.mjs";
 
 const appsDir = path.resolve(import.meta.dirname, "../../id/apps");
@@ -729,5 +729,19 @@ test("oracle: safeErrorMessage filters { message: {} } and validation increments
     assert.equal(errorBox.textContent, "Command failed.");
   } finally {
     restore();
+  }
+});
+
+
+test("aquarium restore uses current canonical mode, not workspace history or game state", () => {
+  for (const command of ["change 100.00 40 20", "mix 80.00 40 20 5",
+      "series 120.00 50 25 3", "stock 90.00 30"]) {
+    assert.equal(aquariumFormCommand(command), command);
+    assert.equal(aquariumFormCommand("ws1\nstate\t" + command + "\nhistory\tchange 75 40 20"), command);
+    assert.equal(aquariumFormCommand(command + "\ngame2 0 1 0"), command);
+  }
+  for (const snapshot of ["", "change 100 40", "stock 1 2 extra", "change 75 40 20\ngame2 1 1 1",
+      "ws1\nstate\t\nhistory\tchange 75 40 20", "x".repeat(65537)]) {
+    assert.equal(aquariumFormCommand(snapshot), "");
   }
 });
