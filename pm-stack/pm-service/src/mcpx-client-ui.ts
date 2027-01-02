@@ -104,6 +104,12 @@ const SCOPE_DESCRIPTIONS: Record<(typeof MCPX_CANONICAL_SCOPES)[number], string>
   "pools:write": "Create/delete host pools and manage pool membership",
   "agents:read": "List coding agent models, sessions, and messages on hosts or pools",
   "agents:run": "Run, prompt, and interrupt coding agent sessions on hosts or pools",
+  "ai:rerank": "Rerank documents by relevance through the AI router pools",
+  "ai:embed": "Embed text through the AI router pools",
+  "ai:decision": "Run decision/classification calls through the AI router pools",
+  "ai:batch": "Submit and retrieve batched AI router work",
+  "ai:usage": "Read AI router usage, pool state, providers, queries, and events",
+  "ai:admin": "Change AI router pool modes and favor ratios",
 };
 
 const PRIVATE_SCOPES_JSON = JSON.stringify(

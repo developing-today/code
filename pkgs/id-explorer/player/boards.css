@@ -1966,10 +1966,13 @@ body[data-cabinet="play"] .tool-form {
 .masyu .down.on::before {
   inset: -50% 40%;
 }
-#surface .touch-screen .masyu button:is(:hover, :focus-visible) {
-  background: #305477;
+@media (hover: hover) and (pointer: fine) {
+  #surface .touch-screen .masyu button:hover {
+    background: #305477;
+  }
 }
 #surface .touch-screen .masyu button:focus-visible {
+  background: #305477;
   outline: 2px solid #ffd86b;
   outline-offset: -2px;
 }

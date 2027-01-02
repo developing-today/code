@@ -17,16 +17,19 @@ primary key. Session summaries remain a follow-on once that index
 exists.
 
 Sensitivity routing matches enrich.py: only `shareable` / `personal`
-chunks are ever sent to a hosted model. `local-only`,
-`secret-bearing`, unknown/NULL chunks are never leased; the SQL
+(legacy) or `public` / `internal` (canonical) chunks are ever sent
+to a hosted model. `local-only`/`private`, `secret-bearing`/
+`sensitive`, unknown/NULL chunks are never leased; the SQL
 filter enforces it per chunk.
 
 Provider: Workers AI via the `cf` CLI only (wrangler is banned),
 model @cf/ibm-granite/granite-4.0-h-micro — the cheapest credible
 text-generation model in the catalog at check time (2027-01-02:
 $0.017/M input, $0.112/M output tokens). No GCP spend. Spend is
-capped in neurons (--max-neurons-per-run, default 8000, inside the
-10,000/day free allocation); estimated neurons are reserved before
+capped in neurons (--max-neurons-per-run; the scheduled loop passes
+1000, this lane's allocation of 4,000/day of the 10,000/day free
+allocation -- classify 4,000/day, 2,000/day reserve; see
+doc/fleet-schedule-registry.md); estimated neurons are reserved before
 each call and actual usage.neurons from the provider response is
 recorded per row. Cap exhaustion stops leasing cleanly.
 
@@ -167,12 +170,12 @@ def lease(db: Turso, limit: int, dry_run: bool) -> list[dict]:
     if dry_run:
         return db.execute(
             """SELECT content_hash, text, sensitivity FROM chunks
-               WHERE sensitivity IN ('shareable','personal')
+               WHERE sensitivity IN ('shareable','personal','public','internal')
                  AND LENGTH(text) >= 200
                ORDER BY id ASC LIMIT ?""", [limit])
     return db.execute(
         """SELECT c.content_hash, c.text, c.sensitivity FROM chunks c
-           WHERE c.sensitivity IN ('shareable','personal')
+           WHERE c.sensitivity IN ('shareable','personal','public','internal')
              AND LENGTH(c.text) >= 200
              AND NOT EXISTS (
                SELECT 1 FROM enrichment_records e

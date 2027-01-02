@@ -1,3 +1,91 @@
+## Drive fix-forward r48 child fix lane — set fix12b48-id-sync-1 (PR #37201)
+
+Verify-1 run 53281972408 (tag r48sync1v1): all 6 stems `TEST_RC=101`,
+personally read in `joblogs-h/165008559043.log`; `CLIPPY_RC_id-sync=101`
+stopped in dependency `id-grants` (lib) on the pre-existing
+`clippy::redundant_feature_names` baseline (`test-support`) before clippy
+reached any own test file, so own-path clippy was audited by hand and the
+sibling `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic,
+missing_docs)]` header normalized on all six files. Test-side fixes only;
+no production code, no API change, no assertion weakened, no local cargo
+run (CI-first; compile/runtime/clippy proof is the parent's verify).
+
+- **audit_063049_admission_proptest** (compile, E0425 at test :69):
+  `id_core::id_shape::IdError` does not exist. `PayloadId::of` returns
+  `Result<Self, IdShapeError>`
+  (`pkgs/id/crates/id-core/src/signed_envelope.rs:79`), and `IdShapeError`
+  is declared at `pkgs/id/crates/id-core/src/id_shape.rs:306`. The helper
+  signature now names `IdShapeError`; the `?` propagation and every oracle
+  are unchanged. Oracles re-checked against production: carrier domain /
+  payload refusal is `decode_carrier`
+  (`pkgs/id/crates/id-sync/src/admission.rs:388`), revoked-author policy
+  refusal is `check_carrier_revocations` (admission.rs:409), and the exact
+  topic whitelist `["ws", "http/pull", "http/log"]` is admission.rs:546
+  with `allows_topic` at admission.rs:571.
+- **audit_073110_world_facts_pkarr_proptest** (runtime, 3/6 failed):
+  (a) `make_announcement` hardcoded the endpoint node seed `[8; 32]`, so
+  generated `world_seed = 8` made the world key equal the endpoint key,
+  which `Publisher::prepare` refuses ("one pkarr packet per key",
+  `pkgs/id/crates/id-sync/src/announcement_pkarr.rs:623-640`, check at
+  :635). Node seed is now 251, outside every generated world (<=240),
+  operator (<=250) and other (<=200) seed range. (b) The duplicate-record
+  packet carried the announcement plus two full ~282-byte facts records,
+  exceeding the 1000-byte DNS budget (`MAX_DNS_PACKET_BYTES`,
+  announcement_pkarr.rs:27; enforced per record in `txt_packet_multi`,
+  announcement_pkarr.rs:198), so packet construction refused before the
+  resolver ran. `resolve_facts` refuses duplicates by count before
+  decoding any body (`records.len() <= 1`,
+  `pkgs/id/crates/id-sync/src/world_facts_pkarr.rs:57-65`), so the second
+  `_idf` record is now one byte; the count==2 and "facts records" refusal
+  oracles are identical.
+- **audit_20270102_0721_b29_receipt_contradiction_proptest** (compile,
+  invalid format string at test :265): `prop_assert!` stringifies its
+  condition into a format string, so the struct-pattern braces in
+  `matches!(…, Err(CommitmentError::StatementTooLarge { .. }))` do not
+  compile. Bound to `oversized_refused` first, then asserted — identical
+  oracle. Production premise: `finding_statement` returns
+  `StatementTooLarge` exactly when the rendered statement exceeds
+  `MAX_STATEMENT_BYTES`
+  (`pkgs/id/crates/id-sync/src/federation/slices/b29_receipt_contradiction.rs:805-821`).
+- **audit_20270102_0721_discovery_join_proptest** (compile, E0382 moved
+  `route` at test :54/:73): `prop_assert_eq!(route, JoinRoute::…)` moved
+  the non-`Copy` route before `opens_direct()`/`disclosure()` borrowed it.
+  The borrow assertions now run before the equality assertion; no clone,
+  same oracles. Production premise: `route_for` returns `RelayOnly` only
+  with a relay in relay-required mode and `DirectAllowed` otherwise
+  (`pkgs/id/crates/id-sync/src/discovery_join.rs:206-220`);
+  `opens_direct`/`disclosure` are discovery_join.rs:68-81.
+- **xmod_082533_meta_client_proptest** (compile, invalid format string at
+  test :51/:71/:135): same `prop_assert!` brace-stringification failure on
+  three struct-variant `matches!` patterns (`MetaResponse::Get { … }`,
+  `Whoami { … }`, `Put { … }`). Each bound to `preserved` first, then
+  asserted — identical oracles. Also `format!("{}", …)` on the capped
+  error became `.to_string()` (clippy audit). Production premise:
+  `expect_ok` passes every non-`Error` response through verbatim and
+  turns `Error { message }` into that message
+  (`pkgs/id/crates/id-sync/src/meta_client.rs:46-51`);
+  `capped_response_error(TooLong)` names `MAX_RESPONSE_BYTES`
+  (meta_client.rs:58-65).
+- **xmod_212058_b03_replay_guard_proptest** (compile, invalid format
+  string at test :201; plus one latent oracle fix): the struct-literal
+  `PresentedEvent { … }` inside `prop_assert!(g2.admit(…).is_ok())` hit
+  the same brace-stringification failure; bound to `age_ok_admitted`
+  first. Latent: the random-trace test asserted an event ID is admitted
+  at most once ever, but `admit` prunes ledger entries once they can no
+  longer be presented fresh (`self.prune(now)`,
+  `pkgs/id/crates/id-sync/src/federation/slices/b03_replay_guard.rs:339`,
+  `prune` at :390), so a pruned ID re-presented with a fresh binding is
+  legitimately re-admitted. The trace now records each admission's
+  `fresh_until` and asserts re-admission only after the prior entry's
+  `fresh_until` — the at-most-once-while-live oracle production actually
+  guarantees (check order: malformed, clock, prune, freshness,
+  replay/binding, capacity, b03_replay_guard.rs:317-376).
+
+Residual risk: five suites have never executed (compile-blocked verify-1)
+and own-path clippy remains unobserved until a verify run gets past the
+id-grants baseline; oracles were audited line-by-line against production
+above, but compile/runtime/clippy proof is the parent's verify dispatch.
+
 ## Drive fix-forward child fix lane — set fix12b47-id-store-1 (PR #37059)
 
 Verify-1 run 53260231702 (tag r47store1v1): both stems `TEST_RC=101`

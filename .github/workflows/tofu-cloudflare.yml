@@ -513,6 +513,7 @@ jobs:
           zone_settings = []
           zone_dnssec = []
           cert_packs = []
+          workers_routes = []
           for z in zones:
               zid = z["id"]
               for rec in probe_list(f"/zones/{zid}/dns_records"):
@@ -534,6 +535,9 @@ jobs:
               for cp in probe_list(f"/zones/{zid}/ssl/certificate_packs", allow_404=True):
                   cp.setdefault("zone_id", zid)
                   cert_packs.append(cp)
+              for wr in probe_list(f"/zones/{zid}/workers/routes", allow_404=True):
+                  wr.setdefault("zone_id", zid)
+                  workers_routes.append(wr)
 
           r2_buckets = []
           r2_custom_domains = []
@@ -579,6 +583,7 @@ jobs:
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
               "workers_custom_domains": workers_custom_domains,
+              "workers_routes": workers_routes,
               "certificate_packs": cert_packs,
               "permission_denied": permission_denied,
           }
