@@ -25,7 +25,7 @@ async function main(version) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
   const receipts = [];
   try {
-    for (const id of ["url-codec", "crest-tricks"]) {
+    for (const id of ["url-codec", "crest-tricks", "calc-basic"]) {
       const entries = catalog.filter(row => row.id === id);
       assert.equal(entries.length, 1);
       const entry = entries[0];
@@ -61,6 +61,38 @@ async function main(version) {
             await form.getByLabel("Text", { exact: true }).fill("Synthetic QA & test?");
             await form.getByRole("button", { name: "Encode or decode", exact: true }).click();
             await surface.getByText(/Synthetic%20QA%20%26%20test%3F/).first().waitFor();
+          } else if (id === "calc-basic") {
+            const panel = page.locator('.tool-form[data-tool-id="calc-basic"]');
+            const form = panel.locator("form");
+            const round = panel.getByRole("group", { name: "Actions", exact: true }).getByRole("button", { name: "Round", exact: true });
+            if (width === 390) await round.tap(); else await round.click();
+            assert.equal(await round.getAttribute("aria-pressed"), "true", "Round action selected");
+            // A wrapped select's label text can include its option text.
+            // Bind each control through its exact visible label span and
+            // check the explicit HTML label association instead.
+            const field = async (name, tag) => {
+              const label = form.locator("label").filter({ has: page.getByText(name, { exact: true }) });
+              assert.equal(await label.count(), 1, name);
+              const input = label.locator(tag);
+              assert.equal(await label.getAttribute("for"), await input.getAttribute("id"), name + " label association");
+              return input;
+            };
+            const precision = await field("Decimal places", "select");
+            const rounding = await field("Rounding mode", "select");
+            const expression = await field("Expression", "input");
+            await precision.selectOption("2");
+            await rounding.selectOption("half-up");
+            await expression.fill("9.995");
+            const submit = form.locator('button[type="submit"]');
+            if (width === 390) await submit.tap(); else await submit.click();
+            assert.equal((await records()).ans, "10");
+            assert.equal((await records()).tape.at(-1).result, "10.00");
+            await rounding.selectOption("half-even");
+            await expression.fill("1.005");
+            if (width === 390) await submit.tap(); else await submit.click();
+            assert.equal((await records()).ans, "1");
+            assert.equal((await records()).tape.at(-1).result, "1.00");
+            assert.match(await surface.textContent(), /Display: 1\.00/);
           } else {
             const button = name => page.locator("#keys").getByRole("button", { name, exact: true });
             assert.ok(await button("Next").isDisabled());
@@ -74,6 +106,8 @@ async function main(version) {
           await page.waitForSelector('body[data-state="ready"] #surface');
           assert.equal(sha(await (await reloaded).body()), entry.wasmSha256, id + " reload module");
           assert.deepEqual(await records(), after, id + " local state readback");
+          if (id === "calc-basic")
+            assert.match(await surface.textContent(), /Display: 1\.00/, "rounded display survives browser reload");
           assert.deepEqual(errors, [], id + " page errors");
           await exact();
           receipts.push({ id, version, width, surface: "published-browser-local", wasmSha256: entry.wasmSha256, localReload: true, blockedRequests: denied });

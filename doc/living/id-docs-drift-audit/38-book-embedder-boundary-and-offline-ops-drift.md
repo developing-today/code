@@ -1,7 +1,7 @@
 # ID Docs Drift Audit -- Slice 38: Book Chapters `embedder-boundary.md`, `date-handoff.md`, and `offline-transit.md`
 
-- **Snapshot commit**: `c100a58ecdd6b59f3b6eacece4d5a3f94e9a7427` (prior snapshot `b83e5531c52b57d605c78492153867ec1f39ef96`)
-- **Generated (UTC)**: `2027-01-01T20:33:00Z` (prior `2027-01-01T10:17:00Z`)
+- **Snapshot commit**: `45afe2d8373932c768ea2c273abe32e49376eb7e` (prior snapshot `c100a58ecdd6b59f3b6eacece4d5a3f94e9a7427`)
+- **Generated (UTC)**: `2027-01-02T04:32:00Z` (prior `2027-01-01T20:33:00Z`)
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
@@ -37,7 +37,7 @@
 
 ## Current-main verification and living-spec pointers
 
-Verified at `c100a58ecdd6b59f3b6eacece4d5a3f94e9a7427` (2027-01-01T20:33:00Z, `compiled_by_producer: false` / `statically_audited_only`; all `EO-01`–`EO-09` anchors confirmed unchanged):
+Verified at `45afe2d8373932c768ea2c273abe32e49376eb7e` (2027-01-02T04:32:00Z, `compiled_by_producer: false` / `statically_audited_only`; all `EO-01`–`EO-09` anchors confirmed unchanged):
 
 - **`EO-01` reconciled (`95` `pub use id_*` statements)**: [`pkgs/id/book/library/embedder-boundary.md`](../../../pkgs/id/book/library/embedder-boundary.md) line `5` and [`pkgs/id/src/lib.rs`](../../../pkgs/id/src/lib.rs) both carry `42` top-level `pub mod` declarations and **95** `^pub use id_*` re-export statements (`91` single-line including `pub use id_web as web;` plus `4` multi-line `id_cli` re-export blocks), superseding the earlier `94` `pub use id_*::` count from `b27a9e01dd`.
 - **Holding boundary & offline-ops artifacts**: [`pkgs/id/tests/embedder_boundary.rs`](../../../pkgs/id/tests/embedder_boundary.rs), [`pkgs/id/tests/first_app_poc.rs`](../../../pkgs/id/tests/first_app_poc.rs), [`pkgs/id/apps/meeting-planner/planner.py`](../../../pkgs/id/apps/meeting-planner/planner.py), [`pkgs/id/contract/examples/calendar-date-selection.v1.json`](../../../pkgs/id/contract/examples/calendar-date-selection.v1.json), and [`pkgs/id/crates/id-core/examples/gtfs_stop_board.rs`](../../../pkgs/id/crates/id-core/examples/gtfs_stop_board.rs) all hold (`9` holds | `0` drifted | `0` unverifiable).

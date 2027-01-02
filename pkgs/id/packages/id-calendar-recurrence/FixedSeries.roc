@@ -46,6 +46,40 @@ FixedSeries := {}.{
         }
     }
 
+    ## Apply the already authorized, unique detached changes to the full
+    ## base before checking the window. Filtering first loses instances
+    ## moved in from outside and treats moved-out originals incorrectly.
+    ## No CRDT permission, series-head rebasing or civil date interpretation
+    ## happens here; the caller supplies changes for the same series head.
+    ProjectionFailure := [Series(Failure), Change([TooMany, InvalidOccurrence, DuplicateIdentity, UnknownIdentity]), InvalidReplacementDuration].{
+        is_eq : ProjectionFailure, ProjectionFailure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (Series(x), Series(y)) => x == y
+            (Change(x), Change(y)) => x == y
+            (InvalidReplacementDuration, InvalidReplacementDuration) => Bool.True
+            _ => Bool.False
+        }
+    }
+    window_with_changes : Rule, List(OccurrenceOverride.Change), U64, U64 -> Try(List(OccurrenceOverride.Occurrence), ProjectionFailure)
+    window_with_changes = |rule, changes, from, to| {
+        if to <= from {
+            Err(ProjectionFailure.Series(Failure.InvalidWindow))
+        } else if List.len(changes) > 366 {
+            Err(ProjectionFailure.Change(TooMany))
+        } else if List.any(changes, |c| match c.action {
+            Cancel => Bool.False
+            Replace(replacement) => replacement.duration < 1 or replacement.duration > 14 * 1440
+        }) {
+            Err(ProjectionFailure.InvalidReplacementDuration)
+        } else match occurrences(rule) {
+            Err(problem) => Err(ProjectionFailure.Series(problem))
+            Ok(base) => match OccurrenceOverride.apply(base, changes) {
+                Err(problem) => Err(ProjectionFailure.Change(problem))
+                Ok(adjusted) => Ok(List.keep_if(adjusted, |o| o.start < to and o.start + o.duration > from))
+            }
+        }
+    }
+
     ## Return full original occurrences overlapping a half-open window;
     ## not merely those that start in it. The caller clips busy spans
     ## later, retaining the same original IDs in every window.
