@@ -16,9 +16,9 @@ use id_caps::world_caps::{
 };
 
 #[test]
-fn section_4_production_catalog_97_entries_exact_kind_and_ceiling_partition() {
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 97);
-    assert_eq!(CATALOG.len(), 97);
+fn section_4_production_catalog_90_entries_exact_kind_and_ceiling_partition() {
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 110);
+    assert_eq!(CATALOG.len(), 110);
 
     let prod_names: Vec<&str> = PRODUCTION_CATALOG_ENTRIES
         .iter()
@@ -45,7 +45,7 @@ fn section_4_production_catalog_97_entries_exact_kind_and_ceiling_partition() {
         }
     }
 
-    assert_eq!(request_count, 78);
+    assert_eq!(request_count, 85);
     assert_eq!(
         subscriptions,
         vec![
@@ -54,10 +54,16 @@ fn section_4_production_catalog_97_entries_exact_kind_and_ceiling_partition() {
             "loc.watch",
             "speech.capture",
             "ipc.subscribe",
+            "boards",
+            "chat",
+            "feed",
+            "issues",
+            "media",
+            "notes",
         ]
     );
     assert_eq!(events, vec!["form.result"]);
-    assert_eq!(request_count + subscriptions.len() + events.len(), 84);
+    assert_eq!(request_count + subscriptions.len() + events.len(), 97);
     assert_eq!(platform_indices, (28..=40).collect::<Vec<_>>());
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");

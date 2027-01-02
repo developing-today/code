@@ -6,6 +6,8 @@
 
 import lib.RocJson
 import lib.RocText
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Rain Diver — 3-stage storm clock-tower arcade dive.
 #
@@ -48,6 +50,7 @@ Model : {
     show_help : Bool,
     boosted : Bool,
     cues : List(Str),
+    refused_caps : List(Str),
 }
 
 Game := {}.{
@@ -168,6 +171,7 @@ init_stage = |seed, difficulty, stage, carry_bonus| {
         show_help: Bool.False,
         boosted: Bool.False,
         cues: [],
+        refused_caps: [],
     }
 }
 
@@ -579,7 +583,17 @@ clock = |key|
     }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, pid, ev| {
+    cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+    if cap_res.handled {
+        { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+    } else {
+        { ..id_raw_update({ ..m, refused_caps: cap_res.refused_caps }, pid, ev), refused_caps: cap_res.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
     # Host clock deliveries tick (JSON payload or bare tick token); they are
     # not Buttons and cannot be queued as steering.
@@ -705,7 +719,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |m|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m|
     if m.phase != "in_progress" or m.paused or m.show_help or (m.ticks == 0 and m.pending == "") {
         "{}"
     } else {
@@ -903,7 +920,10 @@ scene_json = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty == 1 { "easy" } else if m.difficulty == 3 { "hard" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = score(m).to_str()
     d = m.depth.to_str()
     mml = music_mml(m)
@@ -1281,6 +1301,7 @@ restore_json = |text| {
                     show_help: json_bool(doc, "help", Bool.False),
                     boosted: json_bool(doc, "boosted", Bool.False),
                     cues: decode_cues(doc),
+                    refused_caps: [],
                 }
             }
     }
@@ -1755,3 +1776,39 @@ expect {
 }
 
 expect snapshot(restore("R213assw.dsws")) == "R213assw.dsws"
+
+# Oracle 21: Endless loop progression preserves carried score, accelerates host tick_ms, and round-trips via snapshot/restore.
+expect {
+    l1 = init(0)
+    l2 = { ..l1, loop: 2, carry_pts: 900 }
+    restored = restore(snapshot(l2))
+    l2.phase == "in_progress"
+        and l2.loop == 2
+        and l2.carry_pts == 900
+        and tick_ms(l2) < tick_ms(l1)
+        and restored.loop == 2
+        and restored.carry_pts == 900
+}
+
+# Oracle: OptionalCap refusal suppresses time.tick in wants and degrades cleanly without crashing.
+expect {
+    active = update(init(0), 1, "s")
+    refused = update(active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:510\",\"ok\":false,\"error\":\"cap_denied\"}")
+    granted = update(refused, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:510\",\"ok\":true}")
+    Str.contains(wants(active), "time.tick")
+        and wants(refused) == "{}"
+        and OptionalCap.is_refused(refused.refused_caps, "time.tick")
+        and Str.contains(wants(granted), "time.tick")
+}
+
+# Oracle: Dynamic Cohort reflects live difficulty changes in records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "v")
+    m_easy = update(m_hard, 1, "v")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}

@@ -1,7 +1,9 @@
+import primitives.Primitives
 import lib.RocJson
 import lib.RocCap
 import lib.Line
 import util.Workspace
+import primitives.OptionalCap
 
 ## Platform-agnostic Lounge app: presence, chat.say greetings with full UTF-8
 ## preservation, time.tick -> time.now polling, workspace history/presets/
@@ -11,6 +13,7 @@ ViewMode : [Status, Lines(List(Str))]
 
 Model : {
     local_only : Bool,
+    refused_caps : List(Str),
     joins : U64,
     denied : U64,
     cap : RocCap,
@@ -83,6 +86,7 @@ offline_seed = 18446744073709551615
 init : U64 -> Model
 init = |seed| {
     local_only: seed == offline_seed,
+    refused_caps: [],
     joins: 0,
     denied: 0,
     cap: RocCap.empty,
@@ -270,10 +274,24 @@ handle_json_event = |model, ev| {
                     }
                     if ok { record_state(next, "tick") } else { next }
                 } else {
-                    model
+                    cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+                    if cap_res.handled {
+                        { ..model, refused_caps: cap_res.refused_caps, message: cap_res.notice }
+                    } else if cap_res.refused_caps != model.refused_caps {
+                        { ..model, refused_caps: cap_res.refused_caps }
+                    } else {
+                        model
+                    }
                 }
             } else {
-                model
+                cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+                if cap_res.handled {
+                    { ..model, refused_caps: cap_res.refused_caps, message: cap_res.notice }
+                } else if cap_res.refused_caps != model.refused_caps {
+                    { ..model, refused_caps: cap_res.refused_caps }
+                } else {
+                    model
+                }
             }
         }
     }
@@ -1254,7 +1272,10 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
@@ -1514,6 +1535,7 @@ restore = |text| match RocJson.decode(text) {
             }
             raw = {
                 local_only: bool_field(doc, "local_only"),
+                refused_caps: [],
                 joins,
                 denied,
                 cap: RocCap.from_pending(counter, reqs),
@@ -2214,4 +2236,27 @@ expect {
     and !update(active, 1, "export md extra").ok
     and !update(active, 1, "preset defaults extra").ok
     and !update(active, 1, "history clear extra").ok
+}
+
+# --- Shared Primitives integration ------------------------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("lounge", "room", id)
+
+expect {
+    u = canonical_item_uri("main")
+    u == "id.lounge/v1:room:main"
+        and Primitives.normalize_slug_or("lounge item", "fallback") == "lounge-item"
+}
+
+# Oracle (R4.10): OptionalCap runtime refusal suppresses refused subscriptions in wants without crashing.
+expect {
+    m0 = init(1)
+    m1 = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:5000\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m2 = update(m1, 0, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":false,\"error\":\"cap_denied\"}")
+    Str.contains(wants(m0), "time.tick")
+        and !Str.contains(wants(m1), "time.tick")
+        and Str.contains(wants(m1), "\"players\"")
+        and wants(m2) == "{}"
+        and view(m2) != ""
 }

@@ -76,6 +76,21 @@ fn convert_node(node: &SemanticNode) -> SemanticDocNode {
     }
 }
 
+/// Module script tag auto-attached when rendered HTML contains `data-table-caps`.
+pub const TABLE_ENHANCE_SCRIPT_TAG: &str =
+    "<script type=\"module\" src=\"/try/tables/table-enhance.mjs\"></script>";
+
+fn maybe_attach_table_enhance_script(mut html: String) -> String {
+    if html.contains("data-table-caps") && !html.contains("/try/tables/table-enhance.mjs") {
+        if let Some(pos) = html.rfind("</body>") {
+            html.insert_str(pos, TABLE_ENHANCE_SCRIPT_TAG);
+        } else {
+            html.push_str(TABLE_ENHANCE_SCRIPT_TAG);
+        }
+    }
+    html
+}
+
 /// Render any guest view string (`semantic/1` JSON, `screen/1`, `text/1`, or
 /// legacy plain text) into a native HTML5 document.
 #[must_use]
@@ -83,14 +98,14 @@ pub fn render_view_to_html(app_id: &str, raw_view: &str, action_route: &str) -> 
     match parse_surface(raw_view) {
         Ok(Some(WorldSurface::Semantic(surface))) => {
             let doc = to_render_doc(&surface);
-            lower_semantic_html(
+            maybe_attach_table_enhance_script(lower_semantic_html(
                 &doc,
                 &HtmlLowerOptions {
                     action_route: action_route.to_owned(),
                     full_document: true,
                     wasm_embed_script: Some("/static/roc-web-wasm/embed.mjs".to_owned()),
                 },
-            )
+            ))
         }
         Ok(Some(other)) => render_text_view_to_html(app_id, other.text_projection(), action_route),
         _ => render_text_view_to_html(app_id, raw_view.to_owned(), action_route),
@@ -236,9 +251,11 @@ impl HtmlPlatformState {
     }
 }
 
-/// Build an Axum [`Router`] serving registered apps natively at `/native/{app}`,
-/// allowlisted `roc-web-wasm` embed assets at `/static/roc-web-wasm/{file}`,
-/// and an index page at `/`.
+/// Build an Axum [`Router`] serving registered apps natively.
+///
+/// Exposes `/native/{app}`, allowlisted `roc-web-wasm` embed assets at
+/// `/static/roc-web-wasm/{file}`, the semantic table enhancer at
+/// `/try/tables/table-enhance.mjs`, and an index page at `/`.
 pub fn html_platform_router(state: HtmlPlatformState) -> Router {
     Router::new()
         .route("/", get(index_handler))
@@ -246,6 +263,10 @@ pub fn html_platform_router(state: HtmlPlatformState) -> Router {
         .route(
             "/static/roc-web-wasm/{file}",
             get(static_roc_web_wasm_handler),
+        )
+        .route(
+            "/try/tables/table-enhance.mjs",
+            get(static_table_enhance_handler),
         )
         .with_state(state)
 }
@@ -274,7 +295,7 @@ async fn index_handler(State(state): State<HtmlPlatformState>) -> Html<String> {
         })
         .collect();
     let doc = SemanticDoc {
-        title: "roc-html Apps".to_owned(),
+        title: "Native HTML Apps".to_owned(),
         root: SemanticDocNode::Element {
             kind: "page".to_owned(),
             attrs: BTreeMap::from([("title".to_owned(), "Native HTML Apps".to_owned())]),
@@ -388,6 +409,26 @@ async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
             (header::CACHE_CONTROL, "no-cache"),
         ],
         body,
+    )
+        .into_response()
+}
+
+/// Serve the repo-published semantic table enhancement module embedded at
+/// compile time for pages containing `data-table-caps`.
+async fn static_table_enhance_handler() -> Response {
+    const TABLE_ENHANCE_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../id-explorer/tables/table-enhance.mjs"
+    ));
+
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        TABLE_ENHANCE_MJS,
     )
         .into_response()
 }
@@ -744,5 +785,128 @@ mod tests {
         assert_eq!(state.len(), 1);
         assert!(!state.contains("alpha"));
         assert_eq!(state.app_ids(), vec!["zebra".to_owned()]);
+    }
+
+    #[test]
+    fn auto_attaches_table_enhance_script_only_when_data_table_caps_present() {
+        let plain_view = r#"{"kind":"semantic","version":2,"title":"Plain","root":{"kind":"page","children":[{"kind":"table","children":[{"kind":"row","children":[{"kind":"cell","text":"A"}]}]}]},"actions":[]}"#;
+        let plain_html = render_view_to_html("plain", plain_view, "/plain/action");
+        assert!(!plain_html.contains("data-table-caps"), "{plain_html}");
+        assert!(
+            !plain_html.contains("/try/tables/table-enhance.mjs"),
+            "{plain_html}"
+        );
+
+        let caps_view = r#"{"kind":"semantic","version":2,"title":"Caps","root":{"kind":"page","children":[{"kind":"table","attrs":{"sortable":true,"resizable":true},"children":[{"kind":"row","children":[{"kind":"cell","text":"A"}]}]}]},"actions":[]}"#;
+        let caps_html = render_view_to_html("caps", caps_view, "/caps/action");
+        assert!(caps_html.contains("data-table-caps"), "{caps_html}");
+        assert!(
+            caps_html.contains(TABLE_ENHANCE_SCRIPT_TAG),
+            "{caps_html}"
+        );
+        assert_eq!(
+            caps_html.matches("/try/tables/table-enhance.mjs").count(),
+            1,
+            "{caps_html}"
+        );
+    }
+
+    #[tokio::test]
+    async fn serves_table_enhance_script_clean_title_and_semantic_table_structure() {
+        struct TableDriver;
+
+        impl HtmlAppDriver for TableDriver {
+            fn view(&self) -> String {
+                r#"{"kind":"semantic","version":2,"title":"Leaderboard","root":{"kind":"page","children":[{"kind":"table","attrs":{"title":"Scores","sortable":true,"resizable":true,"default-sort":"Score:desc"},"children":[{"kind":"row","children":[{"kind":"cell","attrs":{"kind":"header"},"text":"Player"},{"kind":"cell","attrs":{"kind":"header"},"text":"Score"}]},{"kind":"row","children":[{"kind":"cell","text":"Ada"},{"kind":"cell","text":"10"}]},{"kind":"row","children":[{"kind":"cell","text":"Grace"},{"kind":"cell","text":"42"}]}]}]},"actions":[]}"#
+                    .to_owned()
+            }
+
+            fn handle_input(&self, _input: &str) -> String {
+                self.view()
+            }
+        }
+
+        let state = HtmlPlatformState::new();
+        state.register("scores", Arc::new(TableDriver));
+        let app = html_platform_router(state);
+
+        // 1. Index uses clean "Native HTML Apps" title (no "roc-html" user-facing title).
+        let index_resp = app
+            .clone()
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(index_resp.status(), StatusCode::OK);
+        let index_body = String::from_utf8(
+            to_bytes(index_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            index_body.contains("<title>Native HTML Apps</title>"),
+            "{index_body}"
+        );
+        assert!(!index_body.contains("roc-html Apps"), "{index_body}");
+
+        // 2. GET /try/tables/table-enhance.mjs returns 200 OK with JS headers & module source.
+        let js_resp = app
+            .clone()
+            .oneshot(
+                Request::get("/try/tables/table-enhance.mjs")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(js_resp.status(), StatusCode::OK);
+        assert_eq!(
+            js_resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/javascript; charset=utf-8")
+        );
+        assert_eq!(
+            js_resp
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        let js_body = String::from_utf8(
+            to_bytes(js_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(js_body.contains("export function enhanceTable"), "{js_body}");
+
+        // 3. Semantic table renders <thead>, <tbody>, data-table-caps, default sort, and script tag.
+        let page_resp = app
+            .oneshot(Request::get("/native/scores").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(page_resp.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(page_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("data-table-caps=\"sortable resizable\""), "{html}");
+        assert!(html.contains("data-default-sort=\"Score:desc\""), "{html}");
+        assert!(
+            html.contains("<thead><tr><th scope=\"col\">Player</th><th scope=\"col\">Score</th></tr></thead>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<tbody><tr><td>Grace</td><td>42</td></tr><tr><td>Ada</td><td>10</td></tr></tbody>"),
+            "{html}"
+        );
+        assert!(html.contains(TABLE_ENHANCE_SCRIPT_TAG), "{html}");
     }
 }

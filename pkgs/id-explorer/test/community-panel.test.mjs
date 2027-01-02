@@ -84,7 +84,7 @@ test("topic titles round-trip as text and cannot leak into replies or other room
 
 test("oracle: post links contain only a known app, room and canonical post ID", () => {
   const id="content/raw-blake3-256."+"a".repeat(64);
-  for (const [room,app] of [["forum","phpbb"],["chat","irc"],["reading","irc"]]) {
+  for (const [room,app] of [["forum","forums"],["chat","irc"],["reading","irc"]]) {
     const url=new URL(conversationURL(room,id),page("?tenant=elsewhere"));
     assert.equal(url.pathname,"/try/player/");
     assert.deepEqual([...url.searchParams],[["app",app],["room",room],["thread",id]]);

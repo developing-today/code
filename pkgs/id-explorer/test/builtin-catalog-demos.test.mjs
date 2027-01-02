@@ -37,8 +37,23 @@ test("inventory separates authored inputs from missing previews and service rows
   for (const id of [...groups.missing, ...groups.services, "toString", "__proto__"])
     assert.throws(() => catalogDemo(id), /builtin-preview/);
   const steps = id => catalogDemo(id).actions.map(a => a.text ?? a.interval);
-  assert.deepEqual(steps("cal-shared").slice(2), ["as bob", "sync alice bob", "move ev1 2026-12-01 10:00 60"]);
-  assert.deepEqual(steps("aurora-reach"), ["rescue 0", "a", "A"]);
+  assert.deepEqual(steps("cal-shared"), [
+    "add ev1 2026-12-15 09:00 30 Sync",
+    "move ev1 2026-12-15 09:00 30",
+    "repeat ev1 daily 3 1",
+    "repeat-wall ev1 America/New_York daily 3 1",
+    "repeat ev1 off",
+    "cancel-instance ev1 2026-12-15 09:00",
+    "clear-instance ev1 2026-12-15 09:00",
+    "move-instance ev1 2026-12-15 09:00 2026-12-16 10:00 30",
+    "range 2026-12-15 7",
+    "as alice",
+    "viewer alice",
+    "grant bob freebusy",
+    "sync alice bob",
+    "syncall",
+  ]);
+  assert.deepEqual(steps("aurora-reach"), ["w", "sail 100 100", "rescue"]);
   assert.deepEqual(steps("echo-bats"), ["d", 440, "x", 440]);
   assert.equal(catalogDemo("irc").seed, "18446744073709551615");
   assert.equal(catalogDemo("irc").clock, undefined);

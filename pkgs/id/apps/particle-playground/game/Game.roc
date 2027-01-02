@@ -11,6 +11,8 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Particle Playground: steer a seeded particle stream into the cup.
 #
@@ -45,6 +47,7 @@ import lib.RocList
 # retry/undo/concede/next markers are on the tape itself.
 Mote : { x : I64, y : I64, vx : I64, vy : I64, age : U64, tx : I64, ty : I64 }
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, field : List(U64), emitter : U64, cup : U64, aim : U64, drag : I64, cursor : U64,
     motes : List(Mote), rng : U64, clock : U64, supply : U64, caught : U64, running : Bool, phase : Str, path : Str,
     banked : U64, home_seed : U64, home_difficulty : U64, status : Str, debt : U64, attempt : U64, undos : U64,
@@ -159,6 +162,7 @@ start = |seed, difficulty| {
     cx = Rng.park_miller_sample(ey.rng, 8)
     strewn = strew(difficulty, emitter, { rng: cx.rng, field: List.repeat(0, columns * rows), placed: 0 })
     {
+        refused_caps: [],
         seed: s, difficulty, field: strewn.field, emitter, cup: columns - 2 - cup_width(difficulty) - cx.index, aim: 0, drag: 1,
         cursor: (rows / 2) * columns + columns / 2, motes: [], rng: strewn.rng, clock: 0, supply: full_supply, caught: 0,
         running: Bool.False, phase: "in_progress", path: "", banked: 0, home_seed: s, home_difficulty: difficulty,
@@ -311,6 +315,7 @@ canonical = |key|
     else if key == "down" or key == "ArrowDown" or key == "[down]" or key == "S" { "s" }
     else if key == "left" or key == "ArrowLeft" or key == "[left]" or key == "A" { "a" }
     else if key == "right" or key == "ArrowRight" or key == "[right]" or key == "D" { "d" }
+    else if key == "help" or key == "Help" or key == "[help]" or key == "[Help]" or key == "usage" or key == "?" { "help" }
     else { key }
 
 ## A loud error: only the status line changes, never the game state,
@@ -471,7 +476,26 @@ can_place = |m, kind| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key| act(m, canonical(key))
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, status: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| act(m, canonical(key))
 
 ## Every live command either acts and joins the tape, or is a loud
 ## ERROR that changes nothing but the status line. Beats are the host
@@ -480,10 +504,14 @@ update = |m, _pid, key| act(m, canonical(key))
 ## Reset, next, undo and concede stay live at the tape cap (undo
 ## truncates, concede finishes, next/reset compact), so a finished or
 ## over-long run is never a dead end.
+help_text : Str
+help_text = "Help: run/pause (p), step (n), up/down/left/right (wasd), well (q), bumper (b), aim (e), drag (r), level (v, before first course), undo, concede, next (after end), reset, help (?)."
+
 act : Model, Str -> Model
 act = |m, key| {
     base = { ..m, status: "" }
     if RocCap.is_beat(key) { if m.running and m.phase == "in_progress" { tick({ ..base, path: "${m.path}." }) } else { m } }
+    else if key == "help" { { ..base, status: help_text } }
     else if key == "reset" { retry(m) }
     else if key == "next" { next_course(m) }
     else if key == "undo" { undo(m) }
@@ -503,11 +531,14 @@ act = |m, key| {
         moved = steer(base, key)
         if moved.path == m.path { error(m, "the cursor is at the edge of the field") } else { moved }
     }
-    else { error(m, "unknown command '${key}'; type run, pause, step, well, bumper, aim, drag, undo, concede, next or reset") }
+    else { error(m, "unknown command '${key}'; type run, pause, step, well, bumper, aim, drag, undo, concede, next, reset or help") }
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)
 
 ## Each catch scores 40; a full cup adds 1000 and 10 for every particle
 ## left, on top of the score banked from earlier courses, minus debt
@@ -656,7 +687,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| Record.completion({
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| Record.completion({
     app_id: "particle-playground", title: "Particle Playground", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
     fields: [{ name: "caught", value: m.caught }, { name: "supply", value: m.supply }, { name: "ticks", value: m.clock }, { name: "debt", value: m.debt }, { name: "retries", value: m.attempt }],
 })
@@ -950,4 +984,37 @@ expect {
     legacy.seed == 1 and legacy.difficulty == 2 and legacy.banked == 0
     and legacy_cycled.difficulty == 3 and snapshot(legacy_cycled) == "PP1102p${dots(231)}xv"
     and restore("PP1102z") == init(0)
+}
+
+## Help (and aliases usage, ?, Help, [help]) lists commands without
+## changing game state or tape, and remains available after a course ends.
+expect {
+    helped = update(init(0), 1, "help")
+    used = update(init(0), 1, "usage")
+    qmark = update(init(0), 1, "?")
+    cap = update(init(0), 1, "[Help]")
+    ended = play(init(0), route_zero)
+    ended_help = update(ended, 1, "help")
+    Str.contains(helped.status, "Help:") and Str.contains(helped.status, "well (q)")
+    and Str.contains(helped.status, "reset") and helped.path == "" and helped.clock == 0
+    and used.status == helped.status and qmark.status == helped.status and cap.status == helped.status
+    and snapshot(helped) == snapshot(init(0))
+    and ended_help.phase == "filled" and Str.contains(ended_help.status, "Help:")
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:150 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "p")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:150\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }

@@ -5,6 +5,7 @@ import rng.Rng
 import hidden.HiddenView
 import lib.RocText
 import lib.RocList
+import primitives.Cohort
 
 ## hanabi: cooperative Hanabi for 2 to 5 seats with the inverse projection.
 ##
@@ -45,6 +46,7 @@ import lib.RocList
 HandCard : { card : U64, color_known : Bool, number_known : Bool }
 
 Model : {
+    difficulty : Str,
     hands : List(List(HandCard)),
     deck : List(U64),
     stacks : List(U64),
@@ -161,6 +163,7 @@ new_game = |seed, n| {
     size = hand_size(n)
     hands = List.map(RocList.indices(n), |i| List.map(List.sublist(deck, { start: i * size, len: size }), |c| { card: c, color_known: Bool.False, number_known: Bool.False }))
     {
+        difficulty: "normal",
         hands: hands,
         deck: List.drop_first(deck, n * size),
         stacks: [0, 0, 0, 0, 0],
@@ -191,8 +194,40 @@ help_text = "COMMANDS: [Solo] cpu partners | [Suggest] name a move | [Auto] make
 
 # --- Command dispatch ------------------------------------------------------
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw_ev| {
+update = |m, pid, ev| {
+    match id_parse_diff_cmd(ev) {
+        Ok(d) => { ..m, difficulty: d }
+        Err(_) => {
+            next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+            if m.difficulty != "normal" and next.difficulty == "normal" {
+                { ..next, difficulty: m.difficulty }
+            } else {
+                next
+            }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |model, _pid, raw_ev| {
     cmd = Line.parse_line(raw_ev)
     next = match cmd.command {
         "" => model
@@ -884,7 +919,56 @@ stdio_view = |model| {
 ## Records carry the shared table and the journal. Hands never reach them:
 ## a seat that reads the records must not learn its own cards.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("hanabi") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -916,7 +1000,89 @@ nums_json = |list| RocJson.Array(List.map(list, |n| RocJson.Number(U64.to_str(n)
 ## The `cpu` field is additive: snapshots from before solo play have no
 ## `cpu` field and restore with CPU partners off (see `restore`).
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("HANABI1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -955,7 +1121,14 @@ json_nums = |obj, key| List.map(json_array_or(obj, key), |v| match RocJson.as_nu
 ## range. The `cpu` flag is optional, so a HANABI1 snapshot from before
 ## solo play restores with CPU partners off.
 restore : Str -> Model
-restore = |raw| match RocJson.decode(raw) {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
         if RocJson.get_string_or(obj, "v", "") != "HANABI1" {
@@ -988,6 +1161,7 @@ restore = |raw| match RocJson.decode(raw) {
                 init(seed)
             } else {
                 {
+                    difficulty: "normal",
                     hands: hands,
                     deck: deck,
                     stacks: stacks,
@@ -1366,4 +1540,36 @@ expect {
     m.seed == 1 and List.len(m.hands) == 3 and m.cpu and m.turn == 0 and m.clues == 8
     and run(start, ["play1"]) == run(start, ["play 1"])
     and run(start, ["discard1"]).last_msg == run(start, ["discard 1"]).last_msg
+}
+
+# Oracle (R4.16): selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

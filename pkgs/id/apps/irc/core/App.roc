@@ -1,8 +1,12 @@
+import primitives.Primitives
+import social_api.SocialApi
+import transclude.Transclude
 import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
 import lib.RocText
+import primitives.OptionalCap
 
 ## Multi-channel Chat.
 ##
@@ -40,6 +44,7 @@ ChatMsg : {
 
 Model : {
     local_only : Bool,
+    refused_caps : List(Str),
     channels : List(Channel),
     active_channel : Str,
     nick : Str,
@@ -78,6 +83,7 @@ App := {}.{
 init : U64 -> Model
 init = |seed| {
     local_only: seed == 18446744073709551615,
+    refused_caps: [],
     channels: [
         { name: "#lobby", topic: "Welcome to Chat", unread: 0, members: ["guest"] },
         { name: "#general", topic: "General discussion", unread: 0, members: [] },
@@ -109,7 +115,17 @@ update = |model, pid, ev| {
     if model.local_only and pid == 0 {
         model
     } else if pid == 0 {
-        handle_host_event(base, ev)
+        cap_res = OptionalCap.handle_cap_event(model.refused_caps, ev)
+        if cap_res.handled {
+            { ..model, refused_caps: cap_res.refused_caps, outcome: cap_res.notice }
+        } else {
+            b0 = if cap_res.refused_caps != model.refused_caps {
+                { ..base, refused_caps: cap_res.refused_caps }
+            } else {
+                base
+            }
+            handle_host_event(b0, ev)
+        }
     } else {
         match RocJson.decode(ev) {
             Ok(doc) => apply_json_cmd(base, doc)
@@ -190,6 +206,8 @@ apply_line_cmd = |model, raw_line| {
     match cmd.command {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
+        "reset" => { ..init(0), outcome: "reset", stdio_reply: "OK reset" }
+        "clear" => { ..init(0), outcome: "reset", stdio_reply: "OK reset" }
         "join" => {
             target = first_word_of(RocText.split_first_word(cmd.raw).rest)
             if target == "" {
@@ -751,7 +769,10 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |model|
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |model|
     if model.local_only {
         "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
     } else {
@@ -762,13 +783,14 @@ records : Model -> Str
 records = |model| {
     ch_j = Str.join_with(List.map(model.channels, encode_channel), ",")
     msg_j = Str.join_with(List.map(model.messages, encode_msg), ",")
-    "{\"app_id\":\"irc\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"nick\":${Line.json_quote(model.nick)},\"active_channel\":${Line.json_quote(model.active_channel)},\"outcome\":${Line.json_quote(model.outcome)},\"game\":${Line.json_quote(model.game)},\"channels\":[${ch_j}],\"messages\":[${msg_j}]}"
+    trefs_j = Str.join_with(List.map(irc_transclude_refs(model), Line.json_quote), ",")
+    "{\"app_id\":\"irc\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"nick\":${Line.json_quote(model.nick)},\"active_channel\":${Line.json_quote(model.active_channel)},\"outcome\":${Line.json_quote(model.outcome)},\"game\":${Line.json_quote(model.game)},\"channels\":[${ch_j}],\"messages\":[${msg_j}],\"transclude_refs\":[${trefs_j}]}"
 }
 
 encode_channel : Channel -> Str
 encode_channel = |c| {
     mems = Str.join_with(List.map(c.members, Line.json_quote), ",")
-    "{\"name\":${Line.json_quote(c.name)},\"topic\":${Line.json_quote(c.topic)},\"unread\":${U64.to_str(c.unread)},\"members\":[${mems}]}"
+    "{\"name\":${Line.json_quote(c.name)},\"uri\":${Line.json_quote(channel_uri(c.name))},\"topic\":${Line.json_quote(c.topic)},\"unread\":${U64.to_str(c.unread)},\"members\":[${mems}]}"
 }
 
 encode_msg : ChatMsg -> Str
@@ -815,6 +837,7 @@ restore = |text| match RocJson.decode(text) {
                 nick: RocJson.get_string_or(doc, "nick", ""),
                 messages: msgs,
                 local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
+                refused_caps: [],
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1043,4 +1066,45 @@ expect {
     and snapshot(loaded) == saved
     and records(loaded) == records(played)
     and List.len(loaded.messages) == 1
+}
+
+# --- Shared SocialApi, Primitives & Transclude integration ------------------
+
+channel_uri : Str -> Str
+channel_uri = |name| SocialApi.ref_uri(SocialApi.Surface.Irc, "channel", name)
+
+extract_chat_refs : Str -> List(Str)
+extract_chat_refs = |text| Primitives.extract_refs(text)
+
+irc_transclude_refs : Model -> List(Str)
+irc_transclude_refs = |model|
+    List.fold(model.messages, [], |acc, msg| {
+        match Transclude.parse_directives(msg.text) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect {
+    u = channel_uri("general")
+    m1 = stdio_update(stdio_update(stdio_init(0), "join #general"), "say see @ref(target=\"${u}\")")
+    rec = records(m1)
+    u == "id.irc/v1:channel:general"
+        and extract_chat_refs("See [[note:rules]]") == ["note:rules"]
+        and Str.contains(rec, "\"uri\":\"id.irc/v1:channel:")
+        and Str.contains(rec, "\"transclude_refs\":[\"${u}\"]")
+        and stdio_update(stdio_init(0), "reset").outcome == "reset"
+        and stdio_update(stdio_init(0), "clear").outcome == "reset"
+}
+
+# Oracle (R4.10): OptionalCap runtime refusal suppresses refused subscription in wants without crashing.
+expect {
+    m0 = init(1)
+    m1 = update(m0, 0, "{\"cap\":\"subscription\",\"spec\":\"players\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m2 = update(m1, 0, "{\"cap\":\"subscription\",\"spec\":\"chat.history\",\"ok\":false,\"error\":\"cap_denied\"}")
+    Str.contains(wants(m0), "\"players\"")
+        and !Str.contains(wants(m1), "\"players\"")
+        and Str.contains(wants(m1), "\"chat.history\"")
+        and wants(m2) == "{}"
+        and view(m2) != ""
 }

@@ -1,3 +1,4 @@
+import primitives.Cohort
 # Three drowned chambers share one receding tide. The keeper must
 # carry each chamber's pearl out through its eastern arch.
 # Arcade loop: WIN a level to unlock `n` (next, tighter tide);
@@ -15,6 +16,7 @@ Model : {
     bank : U64,
     score : U64,
     notice : Str,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -72,7 +74,7 @@ limit : Model -> U64
 limit = |m| if m.level >= 5 { 64 } else { 104 - 8 * m.level }
 
 enter : U64, Str, U64, Str -> Model
-enter = |room, tape, score, notice| {
+enter = |room, tape, score, notice| { difficulty: "normal",
     room: room, x: 1, y: 3,
     raised: Bool.False, pearl: Bool.False, switched: Bool.False,
     tape: tape, history: "", level: 1, bank: 0, score: score, notice: notice,
@@ -233,7 +235,26 @@ changed = |m, next|
         or next.switched != m.switched or next.score != m.score
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, pid, ev| {
+    trimmed = Str.trim(ev)
+    if Str.starts_with(trimmed, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d, notice: "Difficulty: ${d}" }
+            Err(_) => m
+        }
+    } else {
+        next = { ..id_raw_update(m, pid, ev), difficulty: m.difficulty }
+        if next.score > m.score and m.difficulty != "normal" {
+            delta = next.score - m.score
+            { ..next, score: m.score + Cohort.difficulty_score_bonus(delta, m.difficulty) }
+        } else {
+            next
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key| {
     c = canon(key)
     if c == "" {
         { ..m, notice: "Unknown command '${key}' - use Buttons below, no turn spent" }
@@ -293,7 +314,10 @@ wants : Model -> Str
 wants = |_m| "{}"
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if won(m) { "won" } else if over(m) { "lost" } else { "in_progress" }
     water = 3 - bells(m)
     count = pearls(m).to_str()
@@ -305,13 +329,102 @@ records = |m| {
 # level, no h/n/r) still restore; canonical comparison rejects
 # blocked inputs, unknown versions, and tails after win/tide.
 snapshot : Model -> Str
-snapshot = |m| "TA2${m.history}"
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| "TA2${m.history}"
 
 play : Model, Str -> Model
 play = |m, keys| List.fold(Str.to_utf8(keys), m, |prior, byte| update(prior, 1, letter(byte)))
 
 restore : Str -> Model
-restore = |text| {
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
     head = match List.get(bytes, 2) {
@@ -402,3 +515,99 @@ expect won(level2_won) and points(level2_won) == 1090
 expect update(level2_won, 1, "reset").level == 2 and update(level2_won, 1, "reset").bank == 524
 expect restore(snapshot(level2_won)) == level2_won
 expect turns(update(init(0), 1, "z")) == 0 and Str.contains(update(init(0), 1, "z").notice, "Already")
+
+# Additional edge-case, alias, hint, recall, limit, grade, and snapshot/restore tests.
+expect update(init(0), 1, "up") == update(init(0), 1, "w")
+    and update(init(0), 1, "north") == update(init(0), 1, "W")
+    and update(init(0), 1, "down") == update(init(0), 1, "s")
+    and update(init(0), 1, "south") == update(init(0), 1, "S")
+    and update(init(0), 1, "left") == update(init(0), 1, "a")
+    and update(init(0), 1, "west") == update(init(0), 1, "A")
+    and update(init(0), 1, "east") == update(init(0), 1, "D")
+expect update(at_bell, 1, "ring") == update(at_bell, 1, "x")
+    and update(at_bell, 1, "bell") == update(at_bell, 1, "X")
+    and update(play(at_bell, "xss"), 1, "recall") == update(play(at_bell, "xss"), 1, "z")
+    and update(play(at_bell, "xss"), 1, "checkpoint") == update(play(at_bell, "xss"), 1, "Z")
+    and update(init(0), 1, "H") == update(init(0), 1, "h")
+    and update(finished, 1, "N") == update(finished, 1, "n")
+    and update(finished, 1, "r") == update(finished, 1, "R")
+expect {
+    blocked = play(init(0), "ddd")
+    turns(blocked) == 2 and blocked.x == 3 and blocked.y == 3 and Str.contains(blocked.notice, "deep water")
+}
+expect {
+    gate = play(second, "ssddddxwww")
+    turns(gate) == turns(second) + 9 and Str.contains(gate.notice, "shut gate")
+}
+expect {
+    no_pearl = play(play(at_bell, "xssddwwddddss"), "s")
+    # Also check arch refusal in room 1 via direct step model:
+    refused = step({ ..at_bell, x: 8, y: 3, raised: Bool.True, pearl: Bool.False }, 9, 3)
+    Str.contains(refused.notice, "carry this chamber's * first") and no_pearl.room == 2
+}
+expect Str.contains(hint(at_bell), "press x")
+    and Str.contains(hint(play(at_bell, "x")), "cross the raised path")
+    and Str.contains(hint(second), "visit o in the northwest")
+    and Str.contains(hint(last_pearl), "step on o to open the last gate")
+    and Str.contains(hint(play(at_bell, "xssddwwdd")), "carry the pearl to >")
+expect update(init(0), 1, "h").score == 0
+    and update(play(at_bell, "x"), 1, "h").score == 45
+expect {
+    cl_rec = play(second, "wwssssddddxz")
+    cl_rec.x == 5 and cl_rec.y == 5 and !cl_rec.switched
+    and Str.contains(update(cl_rec, 1, "z").notice, "Already at the bell checkpoint")
+}
+expect Str.contains(update(recalled, 1, "z").notice, "Already at the bell checkpoint")
+expect {
+    w_rec = play(init(0), "dz")
+    w_rec.x == 1 and w_rec.y == 3 and turns(w_rec) == 2 and Str.contains(w_rec.notice, "western arch")
+}
+expect limit({ ..init(0), level: 1 }) == 96
+    and limit({ ..init(0), level: 2 }) == 88
+    and limit({ ..init(0), level: 3 }) == 80
+    and limit({ ..init(0), level: 4 }) == 72
+    and limit({ ..init(0), level: 5 }) == 64
+    and limit({ ..init(0), level: 6 }) == 64
+expect grade(init(0)) == "F"
+    and grade(second) == "D"
+    and grade(third) == "C"
+    and grade({ ..finished, score: 400 }) == "A"
+    and grade({ ..finished, score: 300 }) == "B"
+expect turns(play(flooded, "z")) == turns(flooded)
+    and Str.contains(play(flooded, "z").notice, "LOSE - high tide")
+    and turns(play(flooded, "h")) == turns(flooded)
+expect layout(init(0), 80, 24) == view(init(0))
+    and wants(init(0)) == "{}"
+    and Str.contains(records(flooded), "\"outcome\":\"lost\"")
+    and Str.contains(records(flooded), "\"grade\":\"F\"")
+expect restore("TA") == init(0)
+    and restore("") == init(0)
+    and restore("TA0dd") == init(0)
+    and restore("TA2dqq") == init(0)
+    and restore("TA2${Str.repeat("d", 605)}") == init(0)
+    and restore(snapshot(second)) == second
+    and restore(snapshot(level2)) == level2
+
+# Oracle: Dynamic Cohort difficulty changes records() cohort fields.
+expect {
+    m_norm = init(0)
+    m_hard = update(m_norm, 1, "difficulty hard")
+    m_easy = update(m_norm, 1, "difficulty easy")
+    Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_easy), "\"score_multiplier_pct\":75")
+}
+
+# Oracle (Cohort additive snapshot): snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
+}

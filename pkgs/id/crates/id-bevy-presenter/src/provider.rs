@@ -98,6 +98,18 @@ pub fn device_manifest(width: u32, height: u32) -> DeviceManifest {
     }
 }
 
+/// Honest v1 [`PlatformDeclaration`] for the Bevy presenter surface, backed by
+/// verified `id_caps::world_caps` catalog entries and all
+/// [`id_caps::platform_declaration::RESERVED_EXTENSIONS`].
+#[must_use]
+pub fn platform_declaration(
+    identity: id_caps::declaration::ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> id_caps::platform_declaration::PlatformDeclaration {
+    id_caps::session_synth::platforms::bevy_platform_declaration(identity, epoch, issued_at)
+}
+
 /// Which surfaces the world has granted this presenter.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub struct SurfaceGrants {
@@ -325,5 +337,45 @@ mod tests {
             render_only.missing(),
             vec![Surface::Input, Surface::AudioOut]
         );
+    }
+
+    #[test]
+    fn platform_declaration_is_valid_and_conformant() {
+        let id = id_caps::session_synth::platforms::default_surface_identity(
+            id_caps::session_synth::platforms::BuiltinSurface::Bevy,
+        );
+        let decl = platform_declaration(id, 1, 100);
+        assert_eq!(decl.platform, "bevy");
+        assert!(
+            id_caps::platform_declaration::validate_platform_declaration(&decl, None).is_ok()
+        );
+        let report = id_caps::conformance_kit::run_core_conformance_kit(&decl, &PROVIDER_REGISTRY);
+        assert_eq!(report.failed, 0, "{report:?}");
+    }
+
+    /// Oracle: `platform_declaration` and `device_manifest` stay locked to the
+    /// exact three surfaces implemented by `id-bevy-presenter` (`Screen`, `Key`,
+    /// `AudioOut`) — no unimplemented text entry, pointer, or semantic UI claims.
+    #[test]
+    fn platform_declaration_matches_exact_implemented_surfaces_and_device_manifest() {
+        let id = id_caps::session_synth::platforms::default_surface_identity(
+            id_caps::session_synth::platforms::BuiltinSurface::Bevy,
+        );
+        let decl = platform_declaration(id, 1, 100);
+        let synth = id_caps::session_synth::platforms::bevy_platform_declaration(id, 1, 100);
+        assert_eq!(decl, synth);
+
+        let expected_providers: Vec<String> = Surface::ALL
+            .iter()
+            .map(|surface| surface.provider().to_owned())
+            .collect();
+        assert_eq!(expected_providers, vec!["Screen", "Key", "AudioOut"]);
+        assert_eq!(decl.offered_capabilities, expected_providers);
+
+        let manifest = device_manifest(800, 600);
+        assert_eq!(manifest.display["kind"], "pixel");
+        assert_eq!(manifest.input["pointer"], false);
+        assert_eq!(manifest.input["text_entry"], "none");
+        assert_eq!(manifest.audio["out"], "pcm");
     }
 }

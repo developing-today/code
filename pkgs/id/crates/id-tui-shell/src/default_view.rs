@@ -281,7 +281,7 @@ impl TuiDisplayMode {
 pub struct DefaultStreamEntry {
     /// Stable entry identifier (e.g., `"st-1"`).
     pub id: String,
-    /// Entry kind (`"chat"`, `"phpbb"`, `"tweet"`, `"app_result"`).
+    /// Entry kind (`"chat"`, `"forums"`, `"microblog"`, `"app_result"`).
     pub kind: String,
     /// Author display name.
     pub author: String,
@@ -365,13 +365,13 @@ impl DefaultViewState {
                 },
                 DefaultStreamEntry {
                     id: "st-2".to_owned(),
-                    kind: "phpbb".to_owned(),
+                    kind: "forums".to_owned(),
                     author: "bob".to_owned(),
                     body: "Thread: Architecture notes for default view.".to_owned(),
                 },
                 DefaultStreamEntry {
                     id: "st-3".to_owned(),
-                    kind: "tweet".to_owned(),
+                    kind: "microblog".to_owned(),
                     author: "carol".to_owned(),
                     body: "Deterministic polar radial graphs shipped!".to_owned(),
                 },

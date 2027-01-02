@@ -171,7 +171,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         """Oracle (M1 cartridge-manifest/v1 + live chip8Archive tree): all 76 ROMs (40 chip8 + 17 superchip + 19 xochip) verify byte-for-byte."""
         self.assertEqual(self.manifest["totalCartridges"], 76)
         inv_by_id = {e["id"]: e for e in self.inventory["entries"]}
-        expected_keys = imp.M1_MANIFEST_REQUIRED_KEYS | {"vendorUrl", "vendorRevision", "licenseState"}
+        expected_keys = imp.M1_MANIFEST_REQUIRED_KEYS | {"vendorUrl", "vendorRevision", "licenseState", "boardId"}
         by_profile = {"chip8": 0, "superchip": 0, "xochip": 0}
         total = 0
         for entry in self.manifest["cartridges"]:
@@ -179,6 +179,8 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertEqual(entry["vendorRevision"], imp.VENDOR_REVISION)
             self.assertEqual(entry["licenseState"], "declared")
             self.assertIn(f"/blob/{imp.VENDOR_REVISION}/roms/", entry["vendorUrl"])
+            slug = entry["cartridgeId"].split("/", 1)[1]
+            self.assertEqual(entry["boardId"], f"system:{entry['profileId']}:cart:{slug}")
             by_profile[entry["profileId"]] += 1
             eid = imp.extract_upstream_id(entry["upstreamUrl"])
             assert eid is not None
@@ -563,6 +565,35 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         nl_up_url = copy.deepcopy(self.sample_entry)
         nl_up_url["upstreamUrl"] = f"{self.sample_entry['upstreamUrl']}\nInjected"
         self.assertTrue(imp.validate_manifest_entry(nl_up_url, self.sample_rom))
+
+    def test_board_id_validation_accepts_canonical_and_rejects_invalid(self) -> None:
+        """Oracle (cartridge-manifest/v1 boardId): canonical boardId passes; mismatched/malformed values fail closed."""
+        valid = copy.deepcopy(self.sample_entry)
+        self.assertEqual(imp.validate_manifest_entry(valid, self.sample_rom), [])
+
+        without_board = copy.deepcopy(self.sample_entry)
+        without_board.pop("boardId", None)
+        self.assertEqual(imp.validate_manifest_entry(without_board, self.sample_rom), [])
+
+        bad_cases = (
+            ("non-string", 123),
+            ("empty", ""),
+            ("bad-prefix", "cart:chip8:1dcell"),
+            ("wrong-system", f"system:xochip:cart:{self.sample_entry['cartridgeId'].split('/', 1)[1]}"),
+            ("wrong-slug", f"system:{self.sample_entry['profileId']}:cart:other-game"),
+            ("uppercase", f"system:{self.sample_entry['profileId']}:cart:UPPER"),
+            ("overlong", "system:chip8:cart:" + ("a" * 60)),
+            ("newline", f"{self.sample_entry['boardId']}\n"),
+        )
+        for label, bad_val in bad_cases:
+            with self.subTest(board_id_case=label):
+                bad_entry = copy.deepcopy(self.sample_entry)
+                bad_entry["boardId"] = bad_val
+                errs = imp.validate_manifest_entry(bad_entry, self.sample_rom)
+                self.assertTrue(
+                    any("boardId" in e for e in errs),
+                    msg=f"expected boardId error for {label}={bad_val!r}, got {errs}",
+                )
 
 
 class TestChip8HostOverlay(unittest.TestCase):

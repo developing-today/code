@@ -452,10 +452,15 @@ test("system.mjs formatRuntimeClassification renders honest cartridge-machine ba
     assert.ok(info.meta.includes(sys.compatibility.tier), sys.systemId);
     assert.ok(info.meta.includes(sys.compatibility.guestFormat), sys.systemId);
     assert.ok(
-      info.scope.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
+      info.scope.includes("Not an ID app platform (promotion requires #21467 conformance)."),
       sys.systemId,
     );
-    const nonPlatHits = info.scope.match(/not an id\/roc app/gi) || [];
+    assert.doesNotMatch(
+      info.scope,
+      /ID\/Roc/i,
+      `${sys.systemId}: scope must not contain stale ID/Roc display wording: ${info.scope}`,
+    );
+    const nonPlatHits = info.scope.match(/not an id(?:\/roc)? app/gi) || [];
     assert.equal(
       nonPlatHits.length,
       1,
@@ -463,23 +468,94 @@ test("system.mjs formatRuntimeClassification renders honest cartridge-machine ba
     );
   }
 
-  // Standalone non-platform scope string deduplicates cleanly (parity with platform.mjs and store.mjs).
-  const standalone = formatRuntimeClassification({
-    systemId: "example",
-    displayName: "Example",
-    runtimeKind: "cartridge-machine",
-    rocAppPlatform: false,
+  // Regression: chip8 and other non-ID-platform adapters deduplicate trailing "not an ID app platform."
+  // cleanly with zero duplicate notices and zero "ID/Roc" strings.
+  const chip8Info = formatRuntimeClassification(defaultRegistry.get("chip8"));
+  assert.doesNotMatch(chip8Info.scope, /ID\/Roc/i);
+  assert.equal((chip8Info.scope.match(/not an id(?:\/roc)? app/gi) || []).length, 1);
+  assert.ok(
+    chip8Info.scope.endsWith("Not an ID app platform (promotion requires #21467 conformance)."),
+    `chip8 scope unexpected: ${chip8Info.scope}`,
+  );
+
+  // Standalone non-platform scope strings (both current "ID" and legacy "ID/Roc") deduplicate cleanly.
+  for (const rawScope of ["Not an ID app platform.", "Not an ID/Roc app platform."]) {
+    const standalone = formatRuntimeClassification({
+      systemId: "example",
+      displayName: "Example",
+      runtimeKind: "cartridge-machine",
+      rocAppPlatform: false,
+      compatibility: {
+        upstreamName: "Example",
+        tier: "clean-room-subset",
+        guestFormat: ".ex",
+        scope: rawScope,
+      },
+    });
+    assert.equal(
+      standalone.scope,
+      "Not an ID app platform (promotion requires #21467 conformance).",
+    );
+  }
+
+  // Verified ID app platform fallback omits "Roc" across badge, meta, and scope.
+  const verifiedFallback = formatRuntimeClassification({
+    systemId: "verified-example",
+    displayName: "Verified Example",
+    runtimeKind: "id-roc-platform",
+    rocAppPlatform: true,
     compatibility: {
-      upstreamName: "Example",
-      tier: "clean-room-subset",
-      guestFormat: ".ex",
-      scope: "Not an ID/Roc app platform.",
+      upstreamName: "Verified Example",
+      tier: "id-roc-catalog",
+      guestFormat: ".wasm",
+      scope: "",
     },
   });
-  assert.equal(
-    standalone.scope,
-    "Not an ID/Roc app platform (promotion requires #21467 conformance).",
+  assert.equal(verifiedFallback.badge, "ID App Platform");
+  assert.equal(verifiedFallback.scope, "Verified ID app execution platform (#21467).");
+  assert.doesNotMatch(verifiedFallback.badge, /ID\/Roc/i);
+  assert.doesNotMatch(verifiedFallback.meta, /ID\/Roc/i);
+  assert.doesNotMatch(verifiedFallback.scope, /ID\/Roc/i);
+});
+
+test("platform.mjs and store/store.mjs tail-stripping helpers deduplicate #21467 notices in bounded linear time (oracle: P5 I4 ReDoS & dedup regression)", async () => {
+  const { stripDuplicateNonPlatformClause } = await import("../platform.mjs");
+  const storeSrc = fs.readFileSync(path.resolve(here, "../../store/store.mjs"), "utf8");
+  const startMarker = "// BEGIN_NON_PLATFORM_NOTICE_HELPERS";
+  const endMarker = "// END_NON_PLATFORM_NOTICE_HELPERS";
+  const start = storeSrc.indexOf(startMarker);
+  const end = storeSrc.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, "missing non-platform notice helper markers in store/store.mjs");
+  const storeHelperCode = storeSrc.slice(start, end);
+  const { stripTrailingNonPlatformNotice } = await import(
+    "data:text/javascript;base64," + Buffer.from(storeHelperCode).toString("base64")
   );
+
+  for (const [name, fn] of [
+    ["platform.mjs stripDuplicateNonPlatformClause", stripDuplicateNonPlatformClause],
+    ["store/store.mjs stripTrailingNonPlatformNotice", stripTrailingNonPlatformNotice],
+  ]) {
+    assert.equal(
+      fn("Runs carts. Not an ID app platform (promotion requires #21467 conformance)."),
+      "Runs carts.",
+      `${name}: strips trailing #21467 notice`,
+    );
+    assert.equal(
+      fn("Not an ID/Roc app execution platform (promotion requires #21467 conformance)."),
+      "",
+      `${name}: strips standalone legacy notice`,
+    );
+    const probes = [
+      "a" + " ".repeat(100000) + "not an ID app platform!",
+      "not an ID app platform" + " ".repeat(50000) + "!",
+    ];
+    for (const probe of probes) {
+      const t0 = performance.now();
+      fn(probe);
+      const elapsedMs = performance.now() - t0;
+      assert.ok(elapsedMs < 50, `${name}: ReDoS probe took ${elapsedMs.toFixed(2)} ms`);
+    }
+  }
 });
 
 test("each CHIP-8 cabinet selects only its approved profile and can find the creator (#31684)", () => {

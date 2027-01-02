@@ -78,6 +78,7 @@ fn all_four_targets_lower_shared_semantic_doc_deterministically() {
     let term_opts = TerminalLowerOptions {
         width: 80,
         ansi: false,
+        unicode: true,
     };
     let term_a = lower_semantic_terminal(&doc, term_opts);
     let term_b = lower_semantic_terminal(&doc, term_opts);

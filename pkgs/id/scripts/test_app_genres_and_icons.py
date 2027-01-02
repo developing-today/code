@@ -73,7 +73,7 @@ class AppGenresAndIconsTest(unittest.TestCase):
             "aurora-reach": ["arcade", "adventure"],
             "koi-koi": ["card", "tabletop"],
             "mexican-train": ["board", "tabletop"],
-            "notion": ["productivity", "collaboration"],
+            "workspace-pages": ["productivity", "collaboration"],
             "notes-wall": ["productivity", "collaboration"],
             "recommendations": ["productivity", "collaboration"],
             "sticky-didit": ["productivity", "utility"],
@@ -174,7 +174,7 @@ class AppGenresAndIconsTest(unittest.TestCase):
             | set(platform_ids)
             | set(icons.HANDCRAFTED_BUILTIN_IDS)
         )
-        self.assertEqual(len(builtin_ids), 15)
+        self.assertEqual(len(builtin_ids), 16)
         self.assertEqual(len(platform_ids), 15)
         self.assertEqual(len(icons.HANDCRAFTED_BUILTIN_IDS), 4)
 
@@ -255,7 +255,9 @@ class AppGenresAndIconsTest(unittest.TestCase):
             icons_dir.mkdir(parents=True)
             (icons_dir / "zzz-shot-test.svg").write_text("<svg aria-label='Shot Test'/>", encoding="utf-8")
             orig_shots = enrich.SCREENSHOTS_DIR
+            orig_store = enrich.STORE_DIR
             try:
+                enrich.STORE_DIR = store_dir
                 enrich.SCREENSHOTS_DIR = shots_dir
                 entry_absent = enrich.classify_app("zzz-shot-test", manifest, None)
                 self.assertNotIn("screenshot", entry_absent)
@@ -276,6 +278,7 @@ class AppGenresAndIconsTest(unittest.TestCase):
                     with self.assertRaises(ValueError, msg=f"expected ValueError for {bad_url}"):
                         enrich.validate_entry_assets("zzz-shot-test", {**entry_absent, "screenshot": bad_url}, store_dir)
             finally:
+                enrich.STORE_DIR = orig_store
                 enrich.SCREENSHOTS_DIR = orig_shots
 
     def test_oracle_catalog_validation_fails_closed(self) -> None:

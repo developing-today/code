@@ -9,9 +9,9 @@ use std::path::Path;
 use super::{
     GeminiLowerOutput, GopherLowerOptions, SemanticDoc, SemanticDocNode, attr, attr_non_empty,
     attr_or, composite, composite_line, flatten_raw_multiline, flatten_text, has_interactive_child,
-    sanitize_gemini_base_route, sanitize_gemini_url, sanitize_gemtext_plain_line,
+    parse_table_caps, sanitize_gemini_base_route, sanitize_gemini_url, sanitize_gemtext_plain_line,
     sanitize_gemtext_pre_line, sanitize_gopher_field, sanitize_route_segment, sanitize_url,
-    strip_ansi_and_ctrl,
+    sort_table_rows, strip_ansi_and_ctrl,
 };
 
 // ---------------------------------------------------------------------------
@@ -147,13 +147,14 @@ pub(super) fn lower_gopher_node(
                 }
             }
             "table" => {
+                let table_caps = parse_table_caps(attrs);
                 if let Some(title) = attr_non_empty(attrs, "title") {
                     push_gopher_info(
                         out,
                         &format!("=== Table: {} ===", sanitize_gopher_field(title)),
                     );
                 }
-                for child in children {
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
                     lower_gopher_node(child, base_selector, host, port, out);
                 }
             }
@@ -281,7 +282,7 @@ pub(super) fn lower_gopher_node(
                     push_gopher_info(out, &format!("Note: {clean}"));
                 }
             }
-            "text" | "strong" | "emphasis" | "code" => {
+            "text" | "strong" | "emphasis" | "code" | "dim" | "opacity" => {
                 if has_interactive_child(children) {
                     lower_gopher_children(
                         text.as_deref(),
@@ -298,6 +299,22 @@ pub(super) fn lower_gopher_node(
                     if !clean.trim().is_empty() {
                         push_gopher_info(out, &clean);
                     }
+                }
+            }
+            "strike" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                let clean = sanitize_gopher_field(&t);
+                if !clean.trim().is_empty() {
+                    push_gopher_info(out, &format!("~{clean}~"));
+                }
+            }
+            "mark" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                let clean = sanitize_gopher_field(&t);
+                if !clean.trim().is_empty() {
+                    push_gopher_info(out, &format!("[!{clean}]"));
                 }
             }
             "pre" => {
@@ -451,10 +468,11 @@ pub(super) fn lower_gemini_node(
                 }
             }
             "table" => {
+                let table_caps = parse_table_caps(attrs);
                 if let Some(title) = attr_non_empty(attrs, "title") {
                     let _ = writeln!(body, "### {}", strip_ansi_and_ctrl(title));
                 }
-                for child in children {
+                for child in sort_table_rows(children, table_caps.default_sort.as_deref()) {
                     lower_gemini_node(child, clean_base, body, prompts);
                 }
             }
@@ -568,7 +586,7 @@ pub(super) fn lower_gemini_node(
                     let _ = writeln!(body, "> {t}");
                 }
             }
-            "text" | "strong" | "emphasis" => {
+            "text" | "strong" | "emphasis" | "dim" | "opacity" => {
                 if has_interactive_child(children) {
                     lower_gemini_children(text.as_deref(), children, clean_base, body, prompts);
                 } else {
@@ -577,6 +595,20 @@ pub(super) fn lower_gemini_node(
                     if !t.trim().is_empty() {
                         let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(&t));
                     }
+                }
+            }
+            "strike" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                if !t.trim().is_empty() {
+                    let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(&format!("~{t}~")));
+                }
+            }
+            "mark" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                if !t.trim().is_empty() {
+                    let _ = writeln!(body, "{}", sanitize_gemtext_plain_line(&format!("[!{t}]")));
                 }
             }
             "code" => {

@@ -79,6 +79,7 @@ M1_MANIFEST_OPTIONAL_KEYS = frozenset(
         "vendorUrl",
         "vendorRevision",
         "licenseState",
+        "boardId",
     }
 )
 M1_MANIFEST_ALLOWED_KEYS = M1_MANIFEST_REQUIRED_KEYS | M1_MANIFEST_OPTIONAL_KEYS
@@ -127,6 +128,7 @@ RAW_ROM_URL_RE = re.compile(
 RELEASE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+BOARD_ID_RE = re.compile(r"^system:([a-z0-9-]+):cart:([a-z0-9-]+)$")
 EXPECTED_COUNTS = {
     "ALLOW_BASE_CHIP8": 40,
     "ALLOW_AFTER_31680_SCHIP": 17,
@@ -665,6 +667,24 @@ def validate_manifest_entry(
                 f"{label}: deepLink mismatch (expected {expected_link!r}, got {entry.get('deepLink')!r})"
             )
 
+    if "boardId" in entry:
+        board_id = entry.get("boardId")
+        bm = BOARD_ID_RE.fullmatch(board_id) if isinstance(board_id, str) and len(board_id) <= 64 else None
+        if not bm:
+            errors.append(
+                f"{label}: boardId must match 'system:<systemId|profileId>:cart:<slug>' (<= 64 chars), got {board_id!r}"
+            )
+        else:
+            b_sys, b_slug = bm.group(1), bm.group(2)
+            if b_sys not in (profile_id, system_id):
+                errors.append(
+                    f"{label}: boardId system {b_sys!r} must match profileId {profile_id!r} or systemId {system_id!r}"
+                )
+            if eid is not None and b_slug != to_kebab_slug(eid):
+                errors.append(
+                    f"{label}: boardId slug {b_slug!r} must match {to_kebab_slug(eid)!r}"
+                )
+
     if inventory_by_id is not None and eid is not None:
         inv = inventory_by_id.get(eid)
         if inv is None:
@@ -873,7 +893,12 @@ def parse_notices_table_rows(notices_md: str) -> tuple[dict[str, str], list[str]
     return row_hashes, errors
 
 
-def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dict, dict, str, list[str]]:
+def build_artifacts(
+    inventory: dict,
+    roms_dir: Path,
+    cc0_text: str,
+    existing_cartridges: dict[str, dict] | None = None,
+) -> tuple[dict, dict, str, list[str]]:
     errors = validate_inventory(inventory)
     if errors:
         return {}, {}, "", errors
@@ -891,6 +916,7 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         slug = to_kebab_slug(eid)
         profile_id = PLATFORM_TO_PROFILE[entry["platform"]]
         system_id = profile_id
+        cid = f"{system_id}/{slug}"
         rom_file = roms_dir / f"{eid}.ch8"
         try:
             data = read_regular_bytes(rom_file)
@@ -899,9 +925,17 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
             continue
         digest = sha256_hex(data)
         vendor_url = f"{VENDOR_BLOB_PREFIX}{eid}.ch8"
+        prev = existing_cartridges.get(cid, {}) if isinstance(existing_cartridges, dict) else {}
+        quirks = prev["quirks"] if isinstance(prev.get("quirks"), dict) else entry.get("quirks", {})
+        key_map = prev["keyMap"] if isinstance(prev.get("keyMap"), dict) else entry.get("keyMap", {})
+        board_id = (
+            prev["boardId"]
+            if isinstance(prev.get("boardId"), str)
+            else f"system:{profile_id}:cart:{slug}"
+        )
         record = {
             "schema": "id.cartridge-manifest/v1",
-            "cartridgeId": f"{system_id}/{slug}",
+            "cartridgeId": cid,
             "systemId": system_id,
             "profileId": profile_id,
             "title": entry["title"],
@@ -917,9 +951,10 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
             "sizeBytes": len(data),
             "description": entry["description"],
             "licenseEvidence": entry["licenseEvidence"],
-            "quirks": entry.get("quirks", {}),
-            "keyMap": entry.get("keyMap", {}),
+            "quirks": quirks,
+            "keyMap": key_map,
             "deepLink": f"/try/system/{system_id}/cart/{slug}/?sha256={digest[:12]}",
+            "boardId": board_id,
         }
         entry_errors = validate_manifest_entry(record, data, inv_by_id)
         if entry_errors:
@@ -1018,7 +1053,24 @@ def cmd_generate(
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    manifest, notice_json, notices_md, errors = build_artifacts(inventory, roms_dir, cc0_text)
+    existing_cartridges: dict[str, dict] = {}
+    seed_manifest = (
+        manifest_path
+        if manifest_path.is_file() and not manifest_path.is_symlink()
+        else inventory_path.parent / "manifest.json"
+    )
+    if seed_manifest.is_file() and not seed_manifest.is_symlink():
+        try:
+            prior = read_regular_json(seed_manifest)
+            if isinstance(prior, dict) and isinstance(prior.get("cartridges"), list):
+                for item in prior["cartridges"]:
+                    if isinstance(item, dict) and isinstance(item.get("cartridgeId"), str):
+                        existing_cartridges[item["cartridgeId"]] = item
+        except (OSError, ValueError):
+            existing_cartridges = {}
+    manifest, notice_json, notices_md, errors = build_artifacts(
+        inventory, roms_dir, cc0_text, existing_cartridges=existing_cartridges
+    )
     if errors:
         return emit_result(False, errors, {"mode": "generate"}, emit_json, code=1)
     try:

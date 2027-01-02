@@ -1,4 +1,5 @@
 import lib.RocNum
+import primitives.Cohort
 # Eight Queens: place 8 queens on an 8x8 board so none attacks another.
 # Arcade controls: WASD/arrows move the [] cursor, X/Space toggles a
 # queen there, H jumps the cursor to a safe square (hint, costs
@@ -21,6 +22,7 @@ Model : {
     hints : U64,
     round : U64,
     banked : U64,
+    difficulty : Str,
 }
 
 Game := {}.{
@@ -59,7 +61,7 @@ with_default = |result, fallback| match result {
 }
 
 init : U64 -> Model
-init = |_seed| { queens: [], found: [], cursor: 27, moves: 0, hints: 0, round: 1, banked: 0 }
+init = |_seed| { queens: [], found: [], cursor: 27, moves: 0, hints: 0, round: 1, banked: 0, difficulty: "normal" }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
@@ -173,7 +175,8 @@ round_score : Model -> U64
 round_score = |m| {
     deductions = m.moves * (10 + (m.round - 1) * 5) + m.hints * (50 + (m.round - 1) * 25)
     base = round_base(m)
-    if deductions + 100 >= base { 100 } else { base - deductions }
+    raw = if deductions + 100 >= base { 100 } else { base - deductions }
+    Cohort.difficulty_score_bonus(raw, m.difficulty)
 }
 
 score : Model -> U64
@@ -194,16 +197,29 @@ grade = |m|
     }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, raw| {
+    trimmed_diff_ev = Str.trim(raw)
+    if Str.starts_with(trimmed_diff_ev, "difficulty ") {
+        match Cohort.parse_difficulty(Str.drop_prefix(trimmed_diff_ev, "difficulty ")) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+        }
+    } else {
+        { ..id_cohort_base_update(m, pid, raw), difficulty: m.difficulty }
+    }
+}
+
+id_cohort_base_update : Model, U64, Str -> Model
+id_cohort_base_update = |m, _pid, raw| {
     if raw == "reset" or raw == "restart" {
         # Restart the current round; banked score, round, and the
         # found-solutions collection all survive.
-        { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round, banked: m.banked }
+        { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round, banked: m.banked, difficulty: m.difficulty }
     } else if raw == "next" {
         # Only a solved board advances: bank its score and deal a
         # fresh, pricier round. Before a solve this is a no-op.
         if solved(m) {
-            { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round + 1, banked: m.banked + score(m) }
+            { queens: [], found: m.found, cursor: 27, moves: 0, hints: 0, round: m.round + 1, banked: m.banked + score(m), difficulty: m.difficulty }
         } else {
             m
         }
@@ -292,7 +308,10 @@ view = |m| {
 }
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     outcome = if solved(m) { "solved" } else { "in_progress" }
     summary = "Eight Queens round ${m.round.to_str()}, ${List.len(m.queens).to_str()} placed, ${conflicts(m.queens).to_str()} conflicts, ${List.len(m.found).to_str()} solutions found, ${m.banked.to_str()} banked"
     result = "{\"app_id\":\"eight-queens\",\"result_kind\":\"completion\",\"players\":[\"solver\"],\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}"
@@ -309,7 +328,8 @@ snapshot = |m| {
     placed = List.fold(m.queens, "", |s, pos| "${s}${enc(pos)}")
     found = List.fold(m.found, "", |s, key| "${s}.${key}")
     base = "Q1${placed}:${found}"
-    if m.round == 1 and m.banked == 0 { base } else { "${base};${m.round.to_str()}.${m.banked.to_str()}" }
+    core = if m.round == 1 and m.banked == 0 { base } else { "${base};${m.round.to_str()}.${m.banked.to_str()}" }
+    if m.difficulty != "normal" { "${core}|diff:${m.difficulty}" } else { core }
 }
 
 ## A decimal number from a snapshot suffix; junk (or an absurdly
@@ -329,8 +349,14 @@ play : Model, List(Str) -> Model
 play = |start, moves| List.fold(moves, start, |m, move| update(m, 1, move))
 
 restore : Str -> Model
-restore = |text| {
-    if !Str.starts_with(text, "Q1") {
+restore = |raw_text| {
+    diff_split = Str.split_on(raw_text, "|diff:")
+    has_diff = List.len(diff_split) == 2
+    diff_parsed = if has_diff { Cohort.parse_difficulty(List.get(diff_split, 1) ?? "") } else { Ok("normal") }
+    diff_ok = List.len(diff_split) <= 2 and (match diff_parsed { Ok(d) => !has_diff or d != "normal", Err(_) => Bool.False })
+    difficulty = match diff_parsed { Ok(d) => d, Err(_) => "normal" }
+    text = List.get(diff_split, 0) ?? raw_text
+    if !diff_ok or !Str.starts_with(text, "Q1") {
         init(0)
     } else {
         parts = Str.split_on(text, ":")
@@ -353,8 +379,8 @@ restore = |text| {
             placed_text = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(head), 2))
             queen_positions = List.map(chunks(placed_text), chunk_pos)
             found_keys = if found_text == "" { [] } else { List.drop_first(Str.split_on(found_text, "."), 1) }
-            rebuilt = List.fold(queen_positions, { queens: [], found: found_keys, cursor: 27, moves: 0, hints: 0, round: round, banked: banked }, |acc, pos| place_pos(acc, pos))
-            if snapshot(rebuilt) == text { { ..rebuilt, moves: List.len(rebuilt.queens) } } else { init(0) }
+            rebuilt = List.fold(queen_positions, { queens: [], found: found_keys, cursor: 27, moves: 0, hints: 0, round: round, banked: banked, difficulty: difficulty }, |acc, pos| place_pos(acc, pos))
+            if snapshot(rebuilt) == raw_text { { ..rebuilt, moves: List.len(rebuilt.queens) } } else { init(0) }
         }
     }
 }
@@ -444,3 +470,80 @@ expect restore("Q10012232934464959:.04752613") == play(init(0), solution_moves)
     and snapshot(play(init(0), solution_moves)) == "Q10012232934464959:.04752613"
 expect snapshot(play(play(init(0), solution_moves), ["next"])) == "Q1:.04752613;2.920"
     and restore("Q1:;2") == init(0) and restore("Q1:;1.0") == init(0) and restore("Q1:;0.5") == init(0)
+
+# Additional edge-case, alias, grading, and snapshot/restore tests.
+expect play(init(0), ["up"]).cursor == play(init(0), ["w"]).cursor
+    and play(init(0), ["down"]).cursor == play(init(0), ["s"]).cursor
+    and play(init(0), ["left"]).cursor == play(init(0), ["a"]).cursor
+    and play(init(0), ["right"]).cursor == play(init(0), ["d"]).cursor
+expect play(init(0), ["s", "s", "s", "s", "s"]).cursor == 59
+    and play(init(0), ["d", "d", "d", "d", "d"]).cursor == 31
+expect play(init(0), ["w", "w", "w", "a", "a", "a", "w", "a"]).cursor == 0
+expect play(init(0), ["space"]).queens == [27]
+    and play(init(0), ["enter"]).queens == [27]
+    and play(init(0), ["flip"]).queens == [27]
+    and play(init(0), ["space", "flip"]).queens == []
+expect play(init(0), ["hint"]) == play(init(0), ["h"])
+expect {
+    diag = play(init(0), ["00", "11", "22", "33", "44", "55", "66", "77"])
+    update(diag, 1, "h") == diag and update(diag, 1, "hint").hints == 0
+}
+expect update(init(0), 1, "undo") == init(0) and update(init(0), 1, "undo").moves == 0
+expect conflicts([0, 8]) == 1 and conflicts([0, 7]) == 1 and conflicts([7, 14]) == 1
+    and conflicts([0, 17]) == 0 and conflicts([0, 1, 2]) == 3
+expect place_pos(init(0), 64) == init(0) and place_pos(init(0), 99) == init(0)
+expect solution_key(List.map(["73", "61", "56", "42", "35", "27", "14", "00"], move_of)) == "04752613"
+expect {
+    second_sol = ["07", "13", "20", "32", "45", "51", "66", "74"]
+    two_found = play(play(play(init(0), solution_moves), ["next"]), second_sol)
+    solved(two_found) and List.len(two_found.found) == 2 and restore(snapshot(two_found)) == two_found
+}
+expect {
+    # 10 extra toggle moves + 8 placements = 18 moves -> score 820 (Grade B).
+    b_game = play(play(init(0), List.repeat("00", 10)), solution_moves)
+    solved(b_game) and score(b_game) == 820 and grade(b_game) == "B"
+}
+expect {
+    # 10 hints + 8 moves -> score 420 (Grade C).
+    c_game = play(play(init(0), List.repeat("h", 10)), solution_moves)
+    solved(c_game) and score(c_game) == 420 and grade(c_game) == "C"
+}
+expect round_score({ ..init(0), moves: 200, hints: 20 }) == 100
+expect {
+    r2 = { ..init(0), round: 2, moves: 4, hints: 2 }
+    # Base 1200 - 4*15 - 2*75 = 990.
+    round_score(r2) == 990
+}
+expect Str.contains(view(init(0)), "[--------] 0/8")
+    and Str.contains(view(play(init(0), ["00", "14"])), "[QQ------] 2/8")
+    and Str.contains(view(play(init(0), solution_moves)), "[QQQQQQQQ] 8/8")
+expect Str.contains(view(init(0)), "Safe: no queens placed yet")
+expect layout(init(0), 80, 24) == view(init(0)) and wants(init(0)) == "{}"
+expect Str.contains(records(play(init(0), ["00", "11"])), "\"outcome\":\"in_progress\"")
+    and Str.contains(records(play(init(0), ["00", "11"])), "\"conflicts\":1")
+    and Str.contains(records(play(init(0), ["00", "11"])), "\"score\":0")
+expect restore("Q2:") == init(0)
+    and restore("Q1::") == init(0)
+    and restore("Q1ab:") == init(0)
+    and restore("Q164:") == init(0)
+    and restore("Q1:.04752613;2.920.extra") == init(0)
+    and restore("Q1:.04752613;00.0") == init(0)
+expect {
+    mid_r2 = play(play(play(init(0), solution_moves), ["next"]), ["00", "14"])
+    mid_r2.round == 2 and mid_r2.banked == 920 and restore(snapshot(mid_r2)) == mid_r2
+}
+
+# Dynamic Cohort: selecting difficulty updates emitted difficulty, board_variant, and score_multiplier_pct.
+expect {
+    base = init(1)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    hard_rec = records(hard_m)
+    easy_rec = records(easy_m)
+    Str.contains(hard_rec, "\"difficulty\":\"hard\"")
+        and Str.contains(hard_rec, "\"board_variant\":\"diff:hard\"")
+        and Str.contains(hard_rec, "\"score_multiplier_pct\":150")
+        and Str.contains(easy_rec, "\"difficulty\":\"easy\"")
+        and Str.contains(easy_rec, "\"board_variant\":\"diff:easy\"")
+        and Str.contains(easy_rec, "\"score_multiplier_pct\":75")
+}

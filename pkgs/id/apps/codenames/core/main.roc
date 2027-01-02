@@ -5,5 +5,6 @@ package [App] {
     rng: "../../../packages/id-rng/package.roc",
     cards: "../../../packages/id-cards/package.roc",
     hidden: "../../../packages/id-hidden-view/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }
 import App

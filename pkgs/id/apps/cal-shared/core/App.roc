@@ -5,6 +5,8 @@ import cal.DateSet
 import cal.OccurrenceOverride
 import cal.FixedSeries
 import cal.WallSeries
+import primitives.Primitives
+import transclude.Transclude
 import lib.RocNum
 import lib.Ui
 import lib.Line
@@ -1584,7 +1586,7 @@ layout = |model, width, height| {
                 [
                     Ui.heading(1, "Shared calendar as seen by ${model.viewer}"),
                     Ui.alert("info", model.last_msg),
-                    Ui.table("From ${fmt_date(model.from)} (${U64.to_str(model.days)} days)", List.prepend(rows, header)),
+                    Ui.table_with_caps("From ${fmt_date(model.from)} (${U64.to_str(model.days)} days)", Ui.default_table_caps, List.prepend(rows, header)),
                     Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
                 ],
                 List.concat(List.concat(List.map(exception_count_lines(model), |line| Ui.text(line)), challenge_nodes), [
@@ -1662,6 +1664,7 @@ records = |model| {
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "freebusy", value: RocJson.String(freebusy_ics(model, model.viewer)) },
+        { key: "transclude_refs", value: RocJson.Array(List.map(cal_shared_transclude_refs(model), |s| RocJson.String(s))) },
         { key: "buttons", value: RocJson.String(challenge_buttons(model)) },
     ]
     counts = viewer_exception_counts(ops, model.viewer)
@@ -2682,6 +2685,29 @@ expect {
 
 # The browser supplies epoch milliseconds, beyond the twelve-digit reader.
 expect restore(snapshot(init(1766560007919))).seed == 1766560007919
+
+# --- Shared Primitives & Transclude integration -----------------------------
+
+canonical_item_uri : Str -> Str
+canonical_item_uri = |id| Primitives.canonical_uri("cal-shared", "event", id)
+
+expect {
+    u = canonical_item_uri("e-1")
+    u == "id.cal-shared/v1:event:e-1"
+        and Primitives.extract_refs("See [[note:index]]") == ["note:index"]
+        and (match Transclude.parse_directives("@ref(target=\"${u}\")") { Ok(d) => List.len(d) == 1, Err(_) => Bool.False })
+}
+
+cal_shared_transclude_refs : Model -> List(Str)
+cal_shared_transclude_refs = |model|
+    List.fold(window_view(model, model.viewer), [], |acc, seen| {
+        match Transclude.parse_directives(seen.entry.title) {
+            Ok(dirs) => List.concat(acc, List.map(dirs, |d| d.target))
+            Err(_) => acc
+        }
+    })
+
+expect Str.contains(records(init(0)), "\"transclude_refs\":")
 
 ## Named zones are converted to the same UTC operation log, including
 ## both repeated-hour instants, while preserving edit authorization.

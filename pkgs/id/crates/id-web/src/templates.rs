@@ -1067,7 +1067,7 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
         <button data-world-install class="btn btn-warning" type="button">Install Wasm module</button>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <input data-world-source class="file-input file-input-bordered" type="file" accept=".roc,text/plain" multiple aria-label="Roc world sources">
+        <input data-world-source class="file-input file-input-bordered" type="file" accept=".roc,text/plain" multiple aria-label="World sources">
         <button data-world-compile class="btn btn-warning" type="button">Compile &amp; install Roc sources</button>
       </div>
       <p class="text-xs opacity-60">Choose main.roc and up to 7 additional .roc files. Each file is limited to 128 KiB and all sources together to 256 KiB. Compilation runs on the host (up to 120 seconds).</p>
@@ -2533,6 +2533,19 @@ mod tests {
         assert!(
             html.contains("file&lt;script&gt;.bin"),
             "binary viewer should HTML-escape filename in header"
+        );
+    }
+
+    #[test]
+    fn test_render_world_page_uses_clean_world_sources_label() {
+        let html = render_world_page(&AssetUrls::default(), Some("/ws/arena"));
+        assert!(
+            html.contains("aria-label=\"World sources\""),
+            "world page source input must use clean 'World sources' aria-label"
+        );
+        assert!(
+            !html.contains("Roc world sources"),
+            "world page must not emit 'Roc world sources' in user-facing markup"
         );
     }
 }

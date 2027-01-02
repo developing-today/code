@@ -6,6 +6,8 @@
 // diagnostics-panel.mjs, and structured commercial-safe notices-panel.mjs.
 
 import { defaultRegistry } from "../platforms/system-registry.mjs";
+import { bindSidebarToggle } from "../src/ui-layout-prefs.mjs";
+import { startPlayerPresence } from "../community/presence.mjs";
 import {
   buildCartRoute,
   buildSystemRoute,
@@ -3607,9 +3609,9 @@ async function loadRocApp(entry, framingParams = null) {
     limits: { width: 80, height: 24, targetHz: 10 },
     compatibility: {
       tier: "id-roc-catalog",
-      upstreamName: "ID / Roc WebAssembly App",
+      upstreamName: "ID WebAssembly App",
       guestFormat: "roc-web-wasm (.wasm)",
-      scope: "Packaged ID/Roc app running in embedded /try/system/ stage.",
+      scope: "Packaged ID app running in embedded /try/system/ stage.",
     },
   };
 
@@ -4712,7 +4714,7 @@ export function formatRuntimeClassification(sys) {
   const compat = sys?.compatibility && typeof sys.compatibility === "object" ? sys.compatibility : null;
   const tier = nonEmptyStr(compat?.tier) || "cartridge-runtime";
   const badge = rocAppPlatform
-    ? "ID/Roc App Platform"
+    ? "ID App Platform"
     : tier === "clean-room-subset"
       ? "Cartridge Machine · Clean-Room Subset"
       : tier === "homebrew-subset"
@@ -4733,13 +4735,13 @@ export function formatRuntimeClassification(sys) {
     (safeExts.length > 0 ? safeExts.join(", ") : "cartridge");
   const meta = `Upstream: ${upstreamName} · Tier: ${tier} · Guest format: ${guestFormat}`;
   const rawScope = typeof compat?.scope === "string" ? compat.scope.trim() : "";
-  const nonPlatformNotice = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
+  const nonPlatformNotice = "Not an ID app platform (promotion requires #21467 conformance).";
   let scope;
   if (rocAppPlatform) {
-    scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
+    scope = rawScope || "Verified ID app execution platform (#21467).";
   } else if (rawScope) {
     const trailingNoticeSuffixRe =
-      /not an ID\/Roc app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+      /not an ID(?:\/Roc)? app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
     let end = rawScope.length;
     const trimTrailingSep = () => {
       while (
@@ -5892,5 +5894,22 @@ async function boot() {
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  const sidebar = document.getElementById("system-inspector-sidebar");
+  if (sidebar) {
+    bindSidebarToggle({
+      sidebar,
+      closeButton: document.getElementById("system-sidebar-close"),
+      reopenButton: document.getElementById("system-sidebar-reopen"),
+      key: "system",
+    });
+  }
+  const initialRoute = resolveRouteFromLocation();
+  const presenceAppId =
+    initialRoute.ok && initialRoute.value?.rocAppId
+      ? initialRoute.value.rocAppId
+      : initialRoute.ok && initialRoute.value?.systemId
+        ? initialRoute.value.systemId
+        : "system";
+  startPlayerPresence({ appId: presenceAppId });
   void boot();
 }

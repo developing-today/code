@@ -4,6 +4,8 @@ import kit.Tape
 import rng.Rng
 import kit.Record
 import lib.RocList
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Gravity Gunner: an orbital shooter with no direct steering.
 #
@@ -23,15 +25,15 @@ import lib.RocList
 Spot : { ring : U64, sector : U64 }
 
 Model : {
+    refused_caps : List(Str),
     seed : U64, difficulty : U64, ring : U64, sector : U64, fuel : U64, hull : U64,
     satellites : List(Spot), debris : List(Spot), shot : Spot, life : U64,
     beats : U64, kills : U64, wrecks : U64, phase : Str, notice : Str, path : Str,
-    paused : Bool, show_help : Bool, debt : U64, streak : U64,
+    paused : Bool, show_help : Bool, debt : U64, streak : U64, endless : Bool, banked : U64,
 }
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -138,11 +140,12 @@ start = |seed, difficulty| {
     s = seed % seed_count
     sky = field_for(s)
     {
+        refused_caps: [],
         seed: s, difficulty, ring: 2, sector: 0, fuel: full_fuel, hull: full_hull,
         satellites: sky.satellites, debris: List.take_first(sky.debris, difficulty), shot: none, life: 0,
         beats: 0, kills: 0, wrecks: 0, phase: "in_progress",
         notice: "Destroy the six satellites (o). The clock starts on your first input.", path: "",
-        paused: Bool.False, show_help: Bool.False, debt: 0, streak: 0,
+        paused: Bool.False, show_help: Bool.False, debt: 0, streak: 0, endless: Bool.False, banked: 0,
     }
 }
 
@@ -156,7 +159,33 @@ level = |m| Record.level_name(m.difficulty)
 
 settle : Model -> Model
 settle = |m|
-    if List.is_empty(m.satellites) { { ..m, phase: "won", notice: "WIN! Every satellite is down. Press n for the next, harder sky, or reset for a new sky." } }
+    if List.is_empty(m.satellites) {
+        if m.endless {
+            earned = score({ ..m, phase: "won" })
+            next_streak = m.streak + 1
+            sky = field_for((m.seed + next_streak) % seed_count)
+            deb_count = if m.difficulty + next_streak > 3 { 3 } else { m.difficulty + next_streak }
+            {
+                ..m,
+                ring: 2,
+                sector: 0,
+                fuel: full_fuel,
+                satellites: sky.satellites,
+                debris: List.take_first(sky.debris, deb_count),
+                shot: none,
+                life: 0,
+                beats: 0,
+                kills: 0,
+                wrecks: 0,
+                streak: next_streak,
+                banked: earned,
+                phase: "in_progress",
+                notice: "Sky cleared! Endless wave ${(next_streak + 1).to_str()} - score ${earned.to_str()} banked, faster orbits.",
+            }
+        } else {
+            { ..m, phase: "won", notice: "WIN! Every satellite is down. Press n for the next, harder sky, or reset for a new sky." }
+        }
+    }
     else if m.hull == 0 { { ..m, phase: "lost", notice: "Hull breached. Press e to ease/retry, or reset for a new sky." } }
     else if m.beats >= beat_limit { { ..m, phase: "lost", notice: "Out of time. Press e to ease/retry, or reset for a new sky." } }
     else { m }
@@ -295,10 +324,47 @@ beat = |m|
     else if !started(m) { error(m, "ERROR: the clock has not started - burn (w/s) or fire (x) first; v picks the level.") }
     else { capped(tick(m)) }
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps, notice: cap_res.notice }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps }
+        }
+    } else {
+        { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, key|
     if Str.starts_with(key, "{") { button(m, key) }
     else if key == "reset" or key == "RESET" { reset_run(m) }
     else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
+    else if key == "endless" or key == "Endless" or key == "ENDLESS" {
+        if m.phase == "won" {
+            earned = score(m)
+            next_streak = m.streak + 1
+            sky = field_for((m.seed + next_streak) % seed_count)
+            deb_count = if m.difficulty + next_streak > 3 { 3 } else { m.difficulty + next_streak }
+            {
+                ..m,
+                ring: 2, sector: 0, fuel: full_fuel, satellites: sky.satellites,
+                debris: List.take_first(sky.debris, deb_count), shot: none, life: 0,
+                beats: 0, kills: 0, wrecks: 0, streak: next_streak, banked: earned,
+                endless: Bool.True, phase: "in_progress", path: "${m.path}m",
+                notice: "Endless wave ${(next_streak + 1).to_str()}! Score ${earned.to_str()} banked.",
+            }
+        } else {
+            { ..m, endless: !m.endless, path: "${m.path}m", notice: if !m.endless { "Endless mode ON: clearing all satellites launches the next faster sky." } else { "Endless mode OFF." } }
+        }
+    }
     else if key == "n" or key == "N" {
         if m.phase == "won" { next_run(m) } else { error(m, "ERROR: n (next, harder sky) is live only after a win.") }
     }
@@ -376,7 +442,7 @@ score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 200 + 2 * (beat_limit - m.beats) + 10 * m.fuel + 50 * m.hull } else { 0 }
     scaled = (100 * m.kills + 20 * m.wrecks + bonus) * m.difficulty / 2
-    earned = scaled + 50 * m.streak
+    earned = m.banked + scaled + (if m.endless { 0 } else { 50 * m.streak })
     penalty = 25 * m.debt
     if earned > penalty { earned - penalty } else { 0 }
 }
@@ -394,7 +460,16 @@ grade = |m| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+wave_beat_ms : U64 -> U64
+wave_beat_ms = |streak| {
+    drop = streak * 40
+    if drop >= 280 { 220 } else { 500 - drop }
+}
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, wave_beat_ms(m.streak))
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -417,11 +492,11 @@ view = |m| {
     paused_note = if m.paused { "  PAUSED" } else { "" }
     goal = "GOAL destroy all 6 satellites (o): ${List.len(m.satellites).to_str()} left, by beat ${beat_limit.to_str()}"
     danger = "DANGER debris (*) ${List.len(m.debris).to_str()}  hull ${m.hull.to_str()}/${full_hull.to_str()}  fuel ${m.fuel.to_str()}/${full_fuel.to_str()}  beat ${m.beats.to_str()}/${beat_limit.to_str()}  SCORE ${score(m).to_str()} pts  GRADE ${grade(m)}${if m.debt > 0 { "  debt ${m.debt.to_str()}" } else { "" }}${if m.streak > 0 { "  streak ${m.streak.to_str()}" } else { "" }}"
-    hint = if m.paused { "resume unfreezes  reset new sky (+debt)  help controls" }
-        else if m.phase == "won" { "n next harder sky  reset new sky (+debt)  help controls" }
-        else if m.phase == "lost" { "e ease/retry (+debt)  reset new sky (+debt)  help controls" }
-        else if !started(m) { "w burn out  s burn in  x fire  v level before play  pause  ? help" }
-        else { "w burn out  s burn in  x fire  pause  ? help  reset new sky (+debt)" }
+    hint = if m.paused { "Controls: resume unfreezes  reset new sky (+debt)  help controls" }
+        else if m.phase == "won" { "Controls: n next harder sky  reset new sky (+debt)  help controls" }
+        else if m.phase == "lost" { "Controls: e ease/retry (+debt)  reset new sky (+debt)  help controls" }
+        else if !started(m) { "Controls: w burn out  s burn in  x fire  v level before play  pause  ? help" }
+        else { "Controls: w burn out  s burn in  x fire  pause  ? help  reset new sky (+debt)" }
     notice_line = if m.show_help { "Help: w burns out, s burns in, x fires along ring, v picks level before play; destroy all 6 satellites (o), avoid debris (*); pause/resume, n after a win, e after a loss, reset reshuffles with debt.${paused_note}" }
         else if m.paused { "PAUSED - resume, reset or help are live; the clock is frozen." }
         else { m.notice }
@@ -437,7 +512,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.difficulty <= 1 { "easy" } else if m.difficulty == 2 { "normal" } else { "hard" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     ar_lvl = level(m)
     ar_pts = score(m).to_str()
     ar_elig_json = if m.debt == 0 { "true" } else { "false" }
@@ -471,6 +549,7 @@ tape_key = |m, key|
             { ..m, streak, path: "${m.path}n", notice: next_notice(m.seed, m.difficulty, streak) }
         } else { m }
     }
+    else if key == "m" { update(m, 1, "endless") }
     else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
@@ -483,7 +562,7 @@ tape_key = |m, key|
 # levels to 3 and the tape to the 400-input budget, and its canonical
 # rewrite check rejects junk, dead or out-of-order inputs on the tape.
 extended : Model -> Bool
-extended = |m| m.debt > 0 or m.streak > 0
+extended = |m| m.debt > 0 or m.streak > 0 or m.endless or m.banked > 0
 
 snapshot : Model -> Str
 snapshot = |m| Tape.write(if m.paused { if extended(m) { "OA4" } else { "OA2" } } else if extended(m) { "OA3" } else { "OA1" }, m.seed, m.difficulty, m.path)
@@ -745,6 +824,37 @@ expect {
         and restore(Tape.write("OA3", 90, 2, "r")) == init(0)
         and restore(snapshot(won)) == won
         and Str.starts_with(snapshot(won), "OA1")
+}
+
+# Endless mode auto-advances past sky clear without stopping on "won", banking score, preserving hull, and escalating debris & tick speed.
+expect {
+    e0 = update(init(0), 1, "endless")
+    e2 = play(e0, route_zero)
+    e0.endless
+        and e2.phase == "in_progress"
+        and e2.streak == 1
+        and score(e2) >= 1000
+        and e2.hull == full_hull
+        and List.len(e2.debris) > List.len(init(0).debris)
+        and wave_beat_ms(e2.streak) < wave_beat_ms(0)
+        and restore(snapshot(e2)) == e2
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:500 in wants without crashing,
+# and records() emits dynamic Cohort fields matching selected difficulty.
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:500\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = { ..init(1), difficulty: 1 }
+    m_norm = { ..init(1), difficulty: 2 }
+    m_hard = { ..init(1), difficulty: 3 }
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
 }
 
 expect {

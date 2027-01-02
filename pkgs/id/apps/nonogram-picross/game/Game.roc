@@ -2,6 +2,7 @@ import lib.RocJson
 import lib.Pointer
 import lib.RocList
 import lib.RocText
+import primitives.Cohort
 
 ## Nonogram Picross: fill a square grid so every row and column matches its
 ## run-length clue, and the filled cells draw the hidden picture.
@@ -926,7 +927,10 @@ wants = |_model| "{}"
 ## The public projection: clues and the player's own marks. The hidden
 ## picture, and its name, appear only once the game is won.
 records : Model -> Str
-records = |model| RocJson.encode_or(
+records = |m| Cohort.inject_fields_json(id_raw_records(m), Cohort.cohort_for_difficulty(if m.tier >= 3 { "expert" } else if m.tier == 2 or m.size >= 10 { "hard" } else if m.size <= 5 and m.tier == 0 { "easy" } else { "normal" }))
+
+id_raw_records : Model -> Str
+id_raw_records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("nonogram-picross") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -1428,3 +1432,15 @@ expect {
 
 ## A fresh game still encodes byte-identically to the legacy format.
 expect snapshot(deal(0, 5)) == "{\"version\":1,\"seed\":0,\"size_pref\":5,\"history\":[],\"cells\":[\".....\",\".....\",\".....\",\".....\",\".....\"],\"won\":false,\"strikes\":0,\"lost\":false,\"message\":\"Fresh puzzle - fill the hidden picture, or type help.\",\"show_help\":false}"
+
+# Oracle (R4.16): records() emits dynamic Cohort fields matching puzzle size and tier.
+expect {
+    m_easy = { ..init(1), size: 5, tier: 0 }
+    m_norm = { ..init(1), size: 5, tier: 1 }
+    m_hard = { ..init(1), size: 10, tier: 0 }
+    m_exp = { ..init(1), size: 10, tier: 3 }
+    Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_exp), "\"board_variant\":\"diff:expert\"")
+}

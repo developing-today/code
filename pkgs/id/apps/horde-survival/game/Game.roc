@@ -2,6 +2,8 @@ import lib.RocCap
 import rng.Rng
 import lib.RocList
 import kit.Tape
+import primitives.OptionalCap
+import primitives.Cohort
 
 # Horde Survival: last 480 beats in an arena that fills with monsters.
 #
@@ -38,6 +40,8 @@ Foe : { x : I64, y : I64, hp : I64, kind : U64 }
 Gem : { x : I64, y : I64, v : U64 }
 
 Model : {
+    difficulty : Str,
+    refused_caps : List(Str),
     seed : U64, rng : U64, beat : U64, hp : U64, max_hp : U64, level : U64, xp : U64, kills : U64,
     px : I64, py : I64, dx : I64, dy : I64,
     wand : U64, whip : U64, garlic : U64, magnet : U64,
@@ -47,7 +51,6 @@ Model : {
 
 Game := {}.{
     State : Model
-
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -128,6 +131,8 @@ start : U64 -> Model
 start = |seed| {
     s = seed % seed_count
     {
+        difficulty: "normal",
+        refused_caps: [],
         seed: s, rng: Rng.initialize(s + 1), beat: 0, hp: 10, max_hp: 10, level: 1, xp: 0, kills: 0,
         px: 12, py: 6, dx: 0, dy: 0, wand: 1, whip: 0, garlic: 0, magnet: 2,
         enemies: [], gems: [], offer: [], phase: "in_progress", path: "", event: "",
@@ -193,7 +198,8 @@ gap = |m, beat| {
 swarm : Model, U64 -> U64
 swarm = |m, beat| {
     base = 1 + beat / 160
-    if tier_pos(m) >= 2 { base + 1 } else if tier_neg(m) >= 2 and base > 1 { base - 1 } else { base }
+    raw = if tier_pos(m) >= 2 { base + 1 } else if tier_neg(m) >= 2 and base > 1 { base - 1 } else { base }
+    if raw > 8 { 8 } else { raw }
 }
 
 ## Draw one monster at an edge cell; none lands on the player.
@@ -360,7 +366,12 @@ tick = |m| {
         { ..fought, phase: "lost", event: "The horde overran you." }
     } else {
         leveled = if fought.xp >= need { draw_offer({ ..fought, xp: fought.xp - need, level: fought.level + 1, event: "Level up!" }) } else { fought }
-        if beat >= goal { { ..leveled, phase: "won", event: "You outlasted the horde!" } } else { leveled }
+        if beat >= goal and beat % goal == 0 and List.is_empty(leveled.offer) {
+            cycle = beat / goal + 1
+            { ..leveled, event: "MILESTONE! Beat ${beat.to_str()} outlasted - Horde Overclock C${cycle.to_str()}!" }
+        } else {
+            leveled
+        }
     }
 }
 
@@ -445,7 +456,7 @@ restart = |m| carry(m.seed, hints_used(m), tier(m))
 
 advance : Model -> Model
 advance = |m| {
-    shift = if m.phase == "won" { 1 } else if m.beat >= 60 { -1 } else { 0 }
+    shift = if m.phase == "won" or m.beat >= goal { 1 } else if m.beat >= 60 { -1 } else { 0 }
     raw = tier(m) + shift
     clamped = if raw > 3 { 3 } else if raw < -2 { -2 } else { raw }
     carry(m.seed + 1, hints_used(m), clamped)
@@ -472,12 +483,51 @@ canon = |key|
 paused : Model -> Bool
 paused = |m| List.len(List.keep_if(Str.to_utf8(m.path), |b| b == 112)) % 2 == 1
 
+id_parse_diff_cmd : Str -> Try(Str, [NotDiffCmd])
+id_parse_diff_cmd = |raw| {
+    id_diff_trimmed = Str.trim(raw)
+    match Str.split_first(id_diff_trimmed, " ") {
+        Ok(parts) =>
+            if parts.before == "difficulty" or parts.before == "DIFFICULTY" or parts.before == "Difficulty" {
+                match Cohort.parse_difficulty(parts.after) {
+                    Ok(d) => if d == "easy" or d == "normal" or d == "hard" { Ok(d) } else { Err(NotDiffCmd) }
+                    Err(_) => Err(NotDiffCmd)
+                }
+            } else {
+                Err(NotDiffCmd)
+            }
+        Err(_) => Err(NotDiffCmd)
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, pid, ev| {
+    if Str.starts_with(Str.trim(ev), "{") {
+        cap_res = OptionalCap.handle_cap_event(m.refused_caps, ev)
+        if cap_res.handled {
+            { ..m, refused_caps: cap_res.refused_caps }
+        } else {
+            m0 = if cap_res.refused_caps != m.refused_caps {
+                { ..m, refused_caps: cap_res.refused_caps }
+            } else {
+                m
+            }
+            { ..id_raw_update(m0, pid, ev), refused_caps: m0.refused_caps, difficulty: m0.difficulty }
+        }
+    } else {
+        match id_parse_diff_cmd(ev) {
+            Ok(d) => { ..m, difficulty: d }
+            Err(_) => { ..id_raw_update(m, pid, ev), refused_caps: m.refused_caps, difficulty: m.difficulty }
+        }
+    }
+}
+
+id_raw_update : Model, U64, Str -> Model
+id_raw_update = |m, _pid, raw| {
     key = canon(raw)
     if key == "reset" { restart(m) }
     else if key == "help" { { ..m, event: "NOTICE: GOAL survive ${goal.to_str()} beats. w/a/s/d walk, x stop, p pause, 1/2/3 take an upgrade, hint costs ${hint_price.to_str()} score debt (cap ${debt_cap.to_str()}, kept on reset), quit forfeits, reset restarts this seed." } }
-    else if key == "next" and m.phase != "in_progress" { advance(m) }
+    else if key == "next" and (m.phase != "in_progress" or m.beat >= goal) { advance(m) }
     else if key == "next" { err(m, "next is only after the run ends; reset restarts this seed.") }
     else if m.phase != "in_progress" { err(m, "run over; type next for a new seed or reset to retry this seed.") }
     else if key == "hint" { hint(m) }
@@ -496,7 +546,10 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)
+wants = |m| OptionalCap.filter_wants_caps(m.refused_caps, id_raw_wants(m))
+
+id_raw_wants : Model -> Str
+id_raw_wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -521,7 +574,9 @@ offer_line = |m| Str.join_with(List.map_with_index(m.offer, |name, i| "${(i + 1)
 ## bonus for escalated runs, minus hint debt (never below zero).
 points : Model -> U64
 points = |m| {
-    gross = m.kills * 10 + m.beat + (if m.phase == "won" { 500 + m.hp * 20 } else { 0 }) + tier_pos(m) * 250
+    milestones = (m.beat / goal) * 500
+    hp_bonus = if m.phase == "won" or m.beat >= goal { m.hp * 20 } else { 0 }
+    gross = m.kills * 10 + m.beat + milestones + hp_bonus + tier_pos(m) * 250
     if gross > debt(m) { gross - debt(m) } else { 0 }
 }
 
@@ -553,6 +608,7 @@ notice = |m|
     else if m.phase == "lost" and m.event == "Out of moves." { "GAME OVER - out of moves. Grade ${grade(m)}, score ${points(m).to_str()}. next or reset." }
     else if m.phase == "lost" and m.event == "Forfeited." { "GAME OVER - forfeited. Grade ${grade(m)}, score ${points(m).to_str()}. next or reset." }
     else if m.phase == "lost" { "GAME OVER - the horde overran you. Grade ${grade(m)}, score ${points(m).to_str()}. next or reset." }
+    else if Str.starts_with(m.event, "MILESTONE") { m.event }
     else if Str.starts_with(m.event, "HINT") { m.event }
     else if Str.starts_with(m.event, "NOTICE: GOAL") { m.event }
     else if paused(m) { "PAUSED. p resumes." }
@@ -573,7 +629,8 @@ view = |m| {
     goal_line = "GOAL: survive ${goal.to_str()} beats; quit forfeits, hint costs ${hint_price.to_str()} debt."
     danger_line = "DANGER: tier ${tier_label(m)} - ${swarm(m, m.beat).to_str()} foe(s) every ${gap(m, m.beat).to_str()} beat(s), ${kinds}; a bite costs 1 HP."
     score_line = "SCORE: ${points(m).to_str()}  GRADE: ${grade(m)}  Debt ${debt(m).to_str()}/${debt_cap.to_str()}  Tier ${tier_label(m)}"
-    "${head}\n${goal_line}\n${danger_line}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${score_line}\n${notice(m)}\n${buttons(m)}"
+    controls_line = "Controls: w/a/s/d walk, x stop, p pause, 1/2/3 upgrade, hint, quit, reset"
+    "${head}\n${goal_line}\n${danger_line}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${score_line}\n${notice(m)}\n${buttons(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -583,7 +640,56 @@ quoted : Str -> Str
 quoted = |s| "\"${s}\""
 
 records : Model -> Str
-records = |m| {
+records = |m| Cohort.inject_fields_json(id_scale_records_score(id_raw_records(m), m.difficulty), Cohort.cohort_for_difficulty(m.difficulty))
+
+id_scale_records_score : Str, Str -> Str
+id_scale_records_score = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        id_scale_json_u64_all(raw, "\"score\":", d, "")
+    }
+}
+
+id_scale_json_u64_all : Str, Str, Str, Str -> Str
+id_scale_json_u64_all = |remaining, needle, difficulty, acc|
+    match Str.split_first(remaining, needle) {
+        Err(_) => "${acc}${remaining}"
+        Ok(parts) => {
+            after = Str.trim_start(parts.after)
+            after_bytes = Str.to_utf8(after)
+            parsed = id_scan_u64_digits(after_bytes, 0, 0)
+            if parsed.digits == 0 {
+                id_scale_json_u64_all(parts.after, needle, difficulty, "${acc}${parts.before}${needle}")
+            } else {
+                scaled = Cohort.difficulty_score_bonus(parsed.value, difficulty)
+                rest_str = match Str.from_utf8(List.drop_first(after_bytes, parsed.digits)) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                id_scale_json_u64_all(rest_str, needle, difficulty, "${acc}${parts.before}${needle}${U64.to_str(scaled)}")
+            }
+        }
+    }
+
+id_scan_u64_digits : List(U8), U64, U64 -> { value : U64, digits : U64 }
+id_scan_u64_digits = |bytes, idx, acc|
+    match List.get(bytes, idx) {
+        Err(_) => { value: acc, digits: idx }
+        Ok(b) =>
+            if b >= 48 and b <= 57 {
+                digit = (b - 48).to_u64()
+                next_acc = if acc > 1844674407370955160 { acc } else { acc * 10 + digit }
+                id_scan_u64_digits(bytes, idx + 1, next_acc)
+            } else {
+                { value: acc, digits: idx }
+            }
+    }
+
+
+id_raw_records : Model -> Str
+id_raw_records = |m| {
     pts = points(m).to_str()
     result = "{\"app_id\":\"horde-survival\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Horde Survival ${m.phase} at beat ${m.beat.to_str()}, ${m.kills.to_str()} kills\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
@@ -626,10 +732,99 @@ mark = |m, key| {
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
 snapshot : Model -> Str
-snapshot = |m| Tape.write_seed("HS1", m.seed, m.path)
+snapshot = |id_snap_m| id_snap_with_difficulty(id_raw_snapshot(id_snap_m), id_snap_m.difficulty)
+
+id_snap_with_difficulty : Str, Str -> Str
+id_snap_with_difficulty = |raw, difficulty| {
+    d = Cohort.normalize_difficulty(difficulty)
+    if d == "normal" {
+        raw
+    } else {
+        trimmed = Str.trim(raw)
+        if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+            if Str.contains(trimmed, "\"difficulty\":") {
+                raw
+            } else {
+                prefix = Str.drop_suffix(trimmed, "}")
+                sep = if Str.trim(prefix) == "{" { "" } else { "," }
+                "${prefix}${sep}\"difficulty\":\"${d}\"}"
+            }
+        } else if Str.contains(raw, "|diff=") {
+            raw
+        } else {
+            "${raw}|diff=${d}"
+        }
+    }
+}
+
+id_parse_snap_difficulty : Str -> Str
+id_parse_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, "\"difficulty\":\"") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Err(_) => "normal"
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => "normal"
+            Ok(parts) =>
+                match Str.split_first(parts.after, "|") {
+                    Err(_) => Cohort.normalize_difficulty(parts.after)
+                    Ok(val_parts) => Cohort.normalize_difficulty(val_parts.before)
+                }
+        }
+    }
+}
+
+id_strip_snap_difficulty : Str -> Str
+id_strip_snap_difficulty = |raw| {
+    trimmed = Str.trim(raw)
+    if Str.starts_with(trimmed, "{") and Str.ends_with(trimmed, "}") {
+        match Str.split_last(trimmed, ",\"difficulty\":\"") {
+            Ok(parts) =>
+                match Str.split_first(parts.after, "\"") {
+                    Ok(rest) => if rest.after == "}" { "${parts.before}}" } else { raw }
+                    Err(_) => raw
+                }
+            Err(_) =>
+                match Str.split_last(trimmed, "{\"difficulty\":\"") {
+                    Ok(parts) =>
+                        if parts.before == "" {
+                            match Str.split_first(parts.after, "\"") {
+                                Ok(rest) => if rest.after == "}" { "{}" } else { raw }
+                                Err(_) => raw
+                            }
+                        } else {
+                            raw
+                        }
+                    Err(_) => raw
+                }
+        }
+    } else {
+        match Str.split_last(raw, "|diff=") {
+            Err(_) => raw
+            Ok(parts) => parts.before
+        }
+    }
+}
+
+id_raw_snapshot : Model -> Str
+id_raw_snapshot = |m| Tape.write_seed("HS1", m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay_seed(text, "HS1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+restore = |id_rest_text| {
+    diff = id_parse_snap_difficulty(id_rest_text)
+    restored = id_raw_restore(id_strip_snap_difficulty(id_rest_text))
+    if diff == "normal" { restored } else { { ..restored, difficulty: diff } }
+}
+
+id_raw_restore : Str -> Model
+id_raw_restore = |text| Tape.replay_seed(text, "HS1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -649,9 +844,9 @@ foe = |x, y, hp, kind| { x, y, hp, kind }
 
 expect {
     out = play(init(5), route_five)
-    out.phase == "won" and out.beat == 480 and out.hp == 7 and out.level == 15 and out.kills == 449
+    out.phase == "in_progress" and out.beat == 480 and out.hp == 7 and out.level == 15 and out.kills == 449
     and out.wand == 5 and out.whip == 5 and out.garlic == 5 and out.magnet == 2
-    and restore(snapshot(out)) == out and Str.contains(view(out), "you outlasted the horde")
+    and restore(snapshot(out)) == out and Str.contains(view(out), "MILESTONE! Beat 480 outlasted")
 }
 expect {
     idle = play(init(0), idle_zero)
@@ -705,12 +900,14 @@ expect {
 
 expect {
     out = play(init(5), route_five)
-    update(out, 1, "d").phase == "won" and update(out, 1, "d").path == out.path and Str.contains(view(update(out, 1, "d")), "ERROR") and update(out, 1, "reset") == init(5) and Str.contains(view(out), "YOU WIN") and Str.contains(view(out), "Grade S")
+    after = update(out, 1, "d")
+    after.phase == "in_progress" and after.beat == 480 and update(out, 1, "reset") == init(5) and
+    Str.contains(view(out), "MILESTONE") and grade(out) == "S"
 }
 expect restore(snapshot(play(init(7), "dd.w..x."))) == play(init(7), "dd.w..x.")
 expect restore("${snapshot(play(init(0), "d."))}z") == init(0)
 expect restore("HS1") == init(0) and restore("HS100d.") == init(0) and restore("bad") == init(0) and restore("HS199") == init(89)
-expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
+expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"in_progress\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !Str.contains(wants(init(0)), "time.tick")
 
 expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and update(init(0), 1, " ") == update(init(0), 1, "x")
@@ -724,11 +921,11 @@ expect {
 }
 
 # Arcade pass: button-label-only routes (w/a/s/d/x/1/2/3; dots are host beats)
-# win and lose to completion; invalid input errors with zero game change.
+# survive endlessly past beat 480 or lose to completion; invalid input errors with zero game change.
 expect {
     out = play(init(5), route_five)
     idle = play(init(0), idle_zero)
-    out.phase == "won" and idle.phase == "lost"
+    out.phase == "in_progress" and out.beat == 480 and idle.phase == "lost"
     and Str.contains(records(out), "\"grade\":\"S\"") and Str.contains(records(idle), "\"grade\":\"F\"")
 }
 expect {
@@ -807,4 +1004,41 @@ expect {
     and Str.contains(view(active), "Buttons: [w] [a] [s] [d] [x] [p] [hint] [quit] [reset] [help]")
     and Str.contains(view(active), "SCORE: ") and Str.contains(view(active), "GRADE: ")
     and Str.contains(view(active), "GOAL: survive 480 beats") and Str.contains(view(active), "DANGER: tier 0")
+}
+
+# Oracle (R4.10, R4.16): OptionalCap runtime refusal suppresses time.tick:150 in wants without crashing,
+# and selectable difficulty updates emitted Cohort fields in records().
+expect {
+    m_active = update(init(1), 1, "tick")
+    m_refused = update(m_active, 0, "{\"cap\":\"subscription\",\"spec\":\"time.tick:150\",\"ok\":false,\"error\":\"cap_denied\"}")
+    m_easy = update(init(1), 1, "difficulty easy")
+    m_norm = init(1)
+    m_hard = update(init(1), 1, "difficulty hard")
+    OptionalCap.is_refused(m_refused.refused_caps, "time.tick")
+        and !Str.contains(wants(m_refused), "time.tick")
+        and view(m_refused) != ""
+        and Str.contains(records(m_easy), "\"board_variant\":\"diff:easy\"")
+        and Str.contains(records(m_norm), "\"board_variant\":\"diff:normal\"")
+        and Str.contains(records(m_hard), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(m_hard), "\"score_multiplier_pct\":150")
+}
+
+# Oracle (Cohort effect + additive snapshot): hard difficulty scales emitted score higher than normal/easy,
+# and additive snapshot/restore preserves non-normal difficulty while keeping normal snapshots byte-identical.
+expect {
+    base = init(0)
+    hard_m = update(base, 1, "difficulty hard")
+    easy_m = update(base, 1, "difficulty easy")
+    restored_hard = restore(snapshot(hard_m))
+    restored_norm = restore(snapshot(base))
+    sample = "{\"score\":100}"
+    Str.contains(id_scale_records_score(sample, "hard"), "\"score\":150")
+        and Str.contains(id_scale_records_score(sample, "normal"), "\"score\":100")
+        and Str.contains(id_scale_records_score(sample, "easy"), "\"score\":75")
+        and Str.contains(records(hard_m), "\"board_variant\":\"diff:hard\"")
+        and Str.contains(records(easy_m), "\"board_variant\":\"diff:easy\"")
+        and hard_m.difficulty == "hard"
+        and restored_hard.difficulty == "hard"
+        and restored_norm.difficulty == "normal"
+        and snapshot(base) == id_raw_snapshot(base)
 }

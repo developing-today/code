@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {tubeFrame,readStop,stationPoint,machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,INTERSECTION_DROP_DX,INTERSECTION_DROP_DY,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
+import {tubeFrame,readStop,stationPoint,machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,INTERSECTION_DROP_DX,INTERSECTION_DROP_DY,PIPE_HEADER_OFFSET,PIPE_GLASS_W,PIPE_RAIL_OFFSET,PIPE_RAIL_W,PIPE_ELBOW_R,PIPE_ELBOW_OUTER_R,PIPE_ELBOW_INNER_R,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -562,10 +562,11 @@ test('ORA-TUBE-KIOSK-AND-CEILING • #28269 MAP kiosk pedestal stays below housi
   for(const r of rects) assert.ok(r.y>=-82,`terminal rect above display top: y=${r.y}`)
   assert.ok(rects.some(r=>r.y===-22&&r.y+r.h>=4),'short floor pedestal connects base to housing bottom')
 
-  // Walk-in tube: extends continuously upward past y=-270 into corner bend + ceiling header, no dark top cap.
+  // Walk-in tube: extends continuously upward into unified corner bend elbow with no duplicate baked-in ceiling header stub or dark top cap.
   rects.length=0;ovals.length=0;arcs.length=0
   drawWarehouseItem(ctx,{kind:'tube',label:'Tube',x:0,y:0,w:64,h:46},{open:0,shut:0,time:0})
-  assert.ok(rects.some(r=>r.y<=-360&&r.x>=62),'ceiling header run drawn above riser')
+  assert.ok(!rects.some(r=>r.y<=-360&&r.x>=62),'duplicate baked-in ceiling header stub must not be drawn inside tube')
+  assert.ok(rects.some(r=>r.w===PIPE_GLASS_W&&r.y===-PIPE_HEADER_OFFSET+PIPE_ELBOW_R),'vertical glass riser uses unified PIPE_GLASS_W and joins elbow at Y-248')
   assert.ok(arcs.length>=3,'smooth corner bend elbow arcs connect vertical riser to ceiling header')
   assert.ok(!ovals.some(o=>o.y<-100&&o.fill==='#101c2a'),'no dark solid cap closing top of tube cylinder')
 })
@@ -800,7 +801,7 @@ test('Direction oracle • an unavailable walk-in must never be converted to a n
   assert.deepEqual(routeTrip(disc,{...dest,kind:'iris'},[dest]).map(p=>p.toKind),['tube','iris'])
 })
 
-test('Persistent tube network oracle • overhead headers, spines, and central-intersection drop shafts exist with zero active rides',()=>{
+test('Persistent tube network oracle • overhead headers stay hidden while walking and render via drawOverhead / riding paint',()=>{
   const m=model()
   assert.equal(m.floor.riding(),false)
   const objs=m.floor.objects(0,0)
@@ -815,12 +816,15 @@ test('Persistent tube network oracle • overhead headers, spines, and central-i
     arc(){arcs++},
   },{get:(o,k)=>o[k]??(()=>{})})
   m.floor.draw(ctx,0,-100,1200,900)
-  assert.ok(strokes>0,'draw() must render persistent overhead tube pipes even when no ride is active')
+  assert.equal(strokes,0,'draw() must not render overhead tube pipes while walking (riding()===false)')
+  assert.equal(arcs,0,'draw() must not render floating ceiling elbows while walking')
   strokes=0;arcs=0
   m.floor.drawOverhead(ctx,0,-310,1200,600)
   assert.ok(strokes>0,'drawOverhead() must stroke persistent ceiling headers and spines')
-  m.floor.paint(ctx,drop,{time:0})
-  assert.ok(arcs>=3,'drop shaft must draw curved elbow into ceiling header')
+  m.floor.paint(ctx,drop,{time:0,riding:false})
+  assert.equal(arcs,0,'walking drop paint must end cleanly at ceiling collar without floating elbow')
+  m.floor.paint(ctx,drop,{time:0,riding:true})
+  assert.ok(arcs>=3,'riding drop shaft must draw curved elbow into ceiling header')
 })
 
 test('Teleport abort oracle • abort() cancels active single- and multi-leg rides without resetting player or emitting cancel transit',t=>{
@@ -908,17 +912,17 @@ test('Drop shaft alignment oracle • drop elbow and riser meet Y-310 overhead h
     assert.ok(drop,`expected drop fixture at tile (${tx},${ty})`)
     const ctx=makeCtx()
     m.floor.paint(ctx,drop,{time:0})
-    const centerArc=ctx.arcs.find(a=>a.r===62)
-    const outerArc=ctx.arcs.find(a=>a.r===92)
-    const innerArc=ctx.arcs.find(a=>a.r===32)
-    const riser=ctx.rects.find(r=>r.w===62)
+    const centerArc=ctx.arcs.find(a=>a.r===PIPE_ELBOW_R)
+    const outerArc=ctx.arcs.find(a=>a.r===PIPE_ELBOW_OUTER_R)
+    const innerArc=ctx.arcs.find(a=>a.r===PIPE_ELBOW_INNER_R)
+    const riser=ctx.rects.find(r=>r.w===PIPE_GLASS_W)
     assert.ok(centerArc&&outerArc&&innerArc&&riser,'expected elbow arcs and glass riser')
-    assert.equal(centerArc.wx,drop.x+62)
-    assert.equal(centerArc.wy,Y-248)
-    assert.equal(centerArc.wy-centerArc.r,Y-310)
-    assert.equal(outerArc.wy-outerArc.r,Y-340)
-    assert.equal(innerArc.wy-innerArc.r,Y-280)
-    assert.equal(riser.wy,Y-248)
+    assert.equal(centerArc.wx,drop.x+PIPE_ELBOW_R)
+    assert.equal(centerArc.wy,Y-PIPE_HEADER_OFFSET+PIPE_ELBOW_R)
+    assert.equal(centerArc.wy-centerArc.r,Y-PIPE_HEADER_OFFSET)
+    assert.equal(outerArc.wy-outerArc.r,Y-PIPE_HEADER_OFFSET-PIPE_RAIL_OFFSET)
+    assert.equal(innerArc.wy-innerArc.r,Y-PIPE_HEADER_OFFSET+PIPE_RAIL_OFFSET)
+    assert.equal(riser.wy,Y-PIPE_HEADER_OFFSET+PIPE_ELBOW_R)
     assert.equal(riser.wy+riser.h,drop.y)
   }
 
@@ -928,11 +932,11 @@ test('Drop shaft alignment oracle • drop elbow and riser meet Y-310 overhead h
       const o={kind:'drop',x:INTERSECTION_DROP_DX,y:Y+INTERSECTION_DROP_DY,w:64,h:40,...(station?{station}:{})}
       const ctx=makeCtx()
       drawWarehouseItem(ctx,o,{time:0})
-      const centerArc=ctx.arcs.find(a=>a.r===62)
-      const riser=ctx.rects.find(r=>r.w===62)
+      const centerArc=ctx.arcs.find(a=>a.r===PIPE_ELBOW_R)
+      const riser=ctx.rects.find(r=>r.w===PIPE_GLASS_W)
       assert.ok(centerArc&&riser,`expected elbow arc and riser for Y=${Y}, station=${JSON.stringify(station)}`)
-      assert.equal(centerArc.wy-centerArc.r,Y-310,`elbow top must meet Y-310 without 76px or NaN drift (Y=${Y})`)
-      assert.equal(riser.wy,Y-248)
+      assert.equal(centerArc.wy-centerArc.r,Y-PIPE_HEADER_OFFSET,`elbow top must meet Y-310 without 76px or NaN drift (Y=${Y})`)
+      assert.equal(riser.wy,Y-PIPE_HEADER_OFFSET+PIPE_ELBOW_R)
       assert.equal(riser.wy+riser.h,Y+INTERSECTION_DROP_DY)
     }
   }
@@ -943,14 +947,73 @@ test('Drop shaft alignment oracle • drop elbow and riser meet Y-310 overhead h
     const drop=m.floor.objects(X,Y).find(o=>o.kind==='drop'&&o.station?.x===tx&&o.station?.y===ty)
     const dropCtx=makeCtx()
     m.floor.paint(dropCtx,drop,{time:0})
-    const elbowTop=dropCtx.arcs.find(a=>a.r===62).wy-62
+    const elbowTop=dropCtx.arcs.find(a=>a.r===PIPE_ELBOW_R).wy-PIPE_ELBOW_R
 
     const overheadCtx=makeCtx()
-    m.floor.drawOverhead(overheadCtx,X,Y-310,1200,600)
-    const headerSeg=overheadCtx.segments.find(s=>s.y1===Y-310&&s.y2===Y-310&&s.x1!==s.x2)
-    assert.ok(headerSeg,`expected drawOverhead horizontal header at Y-310 (${Y-310})`)
+    m.floor.drawOverhead(overheadCtx,X,Y-PIPE_HEADER_OFFSET,1200,600)
+    const headerSeg=overheadCtx.segments.find(s=>s.y1===Y-PIPE_HEADER_OFFSET&&s.y2===Y-PIPE_HEADER_OFFSET&&s.x1!==s.x2)
+    assert.ok(headerSeg,`expected drawOverhead horizontal header at Y-310 (${Y-PIPE_HEADER_OFFSET})`)
     assert.equal(elbowTop-headerSeg.y1,0)
   }
+})
+
+test('Unified vertical pipe geometry oracle • tube, drop, and drawOverhead share cross-section constants and headerTop-relative collar',()=>{
+  const capture=()=>{
+    const stack=[[0,0]]
+    const rects=[],arcs=[],ovals=[],segments=[]
+    let cur=null
+    const top=()=>stack[stack.length-1]
+    return {
+      rects,arcs,ovals,segments,
+      save(){const [tx,ty]=top();stack.push([tx,ty])},
+      restore(){if(stack.length>1)stack.pop()},
+      translate(dx,dy){const t=top();t[0]+=dx;t[1]+=dy},
+      rotate(){},scale(){},
+      beginPath(){cur=null},
+      moveTo(x,y){const [tx,ty]=top();cur=[tx+x,ty+y]},
+      lineTo(x,y){const [tx,ty]=top();const next=[tx+x,ty+y];if(cur)segments.push({x1:cur[0],y1:cur[1],x2:next[0],y2:next[1]});cur=next},
+      fillRect(x,y,w,h){const [tx,ty]=top();rects.push({x,y,w,h,wx:tx+x,wy:ty+y,fill:this.fillStyle})},
+      arc(cx,cy,r,a0,a1){const [tx,ty]=top();arcs.push({cx,cy,r,a0,a1,wx:tx+cx,wy:ty+cy})},
+      ellipse(x,y,rx,ry){const [tx,ty]=top();ovals.push({x,y,rx,ry,wx:tx+x,wy:ty+y})},
+      fill(){},stroke(){},fillText(){},measureText:()=>({width:20}),setLineDash(){},
+      createLinearGradient:()=>({addColorStop(){}}),
+      createRadialGradient:()=>({addColorStop(){}}),
+    }
+  }
+
+  const m=model()
+  const tubeCtx=capture()
+  drawWarehouseItem(tubeCtx,{kind:'tube',label:'Tube',x:0,y:0,w:64,h:46},{open:0,shut:0,time:0})
+  const dropCtx=capture()
+  drawWarehouseItem(dropCtx,{kind:'drop',x:INTERSECTION_DROP_DX,y:INTERSECTION_DROP_DY,w:64,h:40,station:{x:0,y:0}},{time:0})
+  const overheadCtx=capture()
+  m.floor.drawOverhead(overheadCtx,0,-PIPE_HEADER_OFFSET,1200,600)
+
+  // Shared glass width & elbow radii
+  assert.deepEqual(
+    tubeCtx.arcs.map(a=>a.r),
+    [PIPE_ELBOW_R,PIPE_ELBOW_OUTER_R,PIPE_ELBOW_INNER_R]
+  )
+  assert.deepEqual(
+    dropCtx.arcs.map(a=>a.r),
+    [PIPE_ELBOW_R,PIPE_ELBOW_OUTER_R,PIPE_ELBOW_INNER_R]
+  )
+  assert.ok(tubeCtx.rects.some(r=>r.w===PIPE_GLASS_W))
+  assert.ok(dropCtx.rects.some(r=>r.w===PIPE_GLASS_W))
+
+  // Shared ±PIPE_RAIL_OFFSET silver rails across tube, drop, and drawOverhead
+  const tubeRailCenters=tubeCtx.rects.filter(r=>r.fill==='#b4c6cc'&&r.w===PIPE_RAIL_W&&r.h>200).map(r=>r.x+r.w/2).sort((a,b)=>a-b)
+  const dropRailCenters=dropCtx.rects.filter(r=>r.fill==='#b4c6cc'&&r.w===PIPE_RAIL_W&&r.h>100).map(r=>r.x+r.w/2).sort((a,b)=>a-b)
+  assert.deepEqual(tubeRailCenters,[-PIPE_RAIL_OFFSET,PIPE_RAIL_OFFSET])
+  assert.deepEqual(dropRailCenters,[-PIPE_RAIL_OFFSET,PIPE_RAIL_OFFSET])
+  assert.ok(overheadCtx.segments.some(s=>s.y1===-PIPE_HEADER_OFFSET-PIPE_RAIL_OFFSET&&s.y2===-PIPE_HEADER_OFFSET-PIPE_RAIL_OFFSET))
+  assert.ok(overheadCtx.segments.some(s=>s.y1===-PIPE_HEADER_OFFSET+PIPE_RAIL_OFFSET&&s.y2===-PIPE_HEADER_OFFSET+PIPE_RAIL_OFFSET))
+
+  // Drop collar tracks headerTop instead of hardcoded -106/-110/-111
+  const expectedShaftTop=-PIPE_HEADER_OFFSET-INTERSECTION_DROP_DY+PIPE_ELBOW_R
+  const expectedCollarY=Math.round(expectedShaftTop*0.5)
+  assert.ok(dropCtx.ovals.some(o=>o.rx===33&&o.y===expectedCollarY),`expected drop collar at y=${expectedCollarY}`)
+  assert.ok(!dropCtx.ovals.some(o=>o.rx===33&&o.y===-106),'old hardcoded -106 collar must be removed')
 })
 
 test('ORA-TUBE-NO-DUPES • F8 unseeded warehouse renders each unique cabinet at most once across stations 0..45 with zero primary:false duplicates',()=>{

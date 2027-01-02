@@ -4,4 +4,5 @@ package [App] {
     foundation: "../../../packages/id-foundation/package.roc",
     shared: "../../../packages/id-portions/package.roc",
     util: "../../../packages/id-utility-kit/package.roc",
+    primitives: "../../../packages/id-app-primitives/package.roc",
 }
